@@ -9,6 +9,7 @@ out/
 apps/api/.keys/
 coverage/
 e2e/test-results/
+e2e/test-results-*/
 e2e/playwright-report/
 verify-log.txt
 apps/desktop/.dev/
