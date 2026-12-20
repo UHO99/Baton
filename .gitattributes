@@ -1,0 +1,18 @@
+# Windows/macOS 혼용: 저장소 안의 텍스트 파일은 항상 LF로 유지한다.
+# (제출 패치 생성 시 줄바꿈 차이로 diff가 깨지는 것을 막기 위함)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary
+# cmd 파일은 CRLF 유지 (UTF-8, 첫 줄에서 chcp 65001)
+verify-windows.cmd text eol=crlf
+start-desktop.cmd text eol=crlf
+qa-desktop.cmd text eol=crlf
+
+# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다
+.claude/hooks/* text eol=lf
+.githooks/* text eol=lf

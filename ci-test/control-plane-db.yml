@@ -1,0 +1,63 @@
+# Control Plane DB 파이프라인 (고객 저장소의 .github/workflows/control-plane-db.yml 로 넣는다)
+#
+# 하는 일 (실데이터는 Control Plane 서버로 가지 않는다):
+#   1) dev DB의 구조(테이블·칸·관계, 데이터 없음)를 Control Plane에 올린다 → ERD·드리프트·제출물 스키마 미리 보기의 기준
+#   2) 개인정보를 가린 덤프를 만들어 이 저장소의 Actions 아티팩트로만 남긴다(3일) → 개발자가 받아 내 PC 사본에 넣는다
+#
+# 준비 (저장소 Settings → Secrets and variables → Actions):
+#   변수 CPLANE_API_URL : Control Plane API 주소 (예: https://cp.example.com)   ※ 러너에서 닿아야 한다
+#   변수 CPLANE_PROJECT : 프로젝트 키 (예: PRJ)
+#   변수 CP_RUNNER      : (선택) dev DB에 닿는 자체 호스팅 러너 라벨 (예: self-hosted). 비우면 ubuntu-latest
+#   ※ 공개 저장소에 자체 호스팅 러너를 붙이면 남이 보낸 PR의 워크플로도 그 PC에서 돌 수 있다. 이 워크플로는 PR에서 돌지 않지만,
+#     저장소 Settings → Actions → "Fork pull request workflows" 승인 필수를 켜 두고, 시험이 끝나면 러너를 지운다.
+#   비밀 CPLANE_TOKEN   : 팀장 계정의 API 토큰 (cpat_…). 팀장 PC에서 `cplane token create --name ci-db` (클립보드로 복사됨)
+#   비밀 DEV_DB_URL     : dev DB 접속 주소 postgres://사용자:비밀번호@호스트:포트/DB (읽기 전용 계정 권장)
+#
+# 개발자가 가린 덤프를 받아 내 PC 사본에 넣기:
+#   gh run download --name masked-dev-dump
+#   cplane db restore --to postgres://app:app@localhost:5434/app masked-dump.sql --clean
+name: control-plane-db
+on:
+  schedule:
+    - cron: "17 18 * * *" # 매일 03:17 (한국 시간)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["**/*.sql", "drizzle/**", "migrations/**", "prisma/migrations/**"]
+
+concurrency:
+  group: control-plane-db
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CPLANE_API_URL: ${{ vars.CPLANE_API_URL }}
+  CPLANE_TOKEN: ${{ secrets.CPLANE_TOKEN }}
+  CPLANE_PROJECT: ${{ vars.CPLANE_PROJECT }}
+  DEV_DB_URL: ${{ secrets.DEV_DB_URL }}
+
+jobs:
+  db:
+    runs-on: ${{ vars.CP_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # 명령은 Linux·Windows 러너 어디서나 같게 돈다 (셸 변수 대신 환경변수 DEV_DB_URL·CPLANE_PROJECT를 cplane이 읽는다)
+      - name: cplane 받기
+        run: node -e "fetch(process.env.CPLANE_API_URL+'/tools/cplane.cjs').then(r=>{if(!r.ok)throw new Error('cplane 받기 실패 '+r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('cplane.cjs',Buffer.from(b)))"
+      - name: dev DB 구조 올리기 (데이터 없음)
+        run: node cplane.cjs db snapshot --source dev --label dev-db
+      - name: 개인정보를 가린 덤프 만들기 (마스킹 규칙은 Control Plane에서 받는다)
+        # 큰 테이블은 --max-rows 5000 처럼 줄일 수 있다
+        run: node cplane.cjs db dump --out masked-dump.sql
+      - name: 가린 덤프를 아티팩트로 (이 저장소 안에만, 3일)
+        uses: actions/upload-artifact@v4
+        with:
+          name: masked-dev-dump
+          path: masked-dump.sql
+          retention-days: 3
+          if-no-files-found: error

@@ -1,0 +1,19 @@
+{
+  "name": "@cp/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "playwright test",
+    "e2e:install": "playwright install chromium",
+    "e2e:report": "playwright show-report",
+    "e2e:desktop": "playwright test -c playwright.desktop.config.ts",
+    "e2e:auth": "playwright test -c playwright.auth.config.ts",
+    "e2e:desktop-auth": "playwright test -c playwright.desktop-auth.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0"
+  }
+}

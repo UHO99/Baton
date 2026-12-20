@@ -1,0 +1,12 @@
+# 배포 승인 연동 시험용 GitHub Actions 워크플로 (저장소의 .github/workflows/deploy.yml 로 넣는다)
+# production 환경을 쓰는 작업은 Control Plane에서 팀장이 승인해야 실행된다.
+name: deploy
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "승인됨 — 여기서 실제 배포 명령을 실행한다 ($GITHUB_SHA)"

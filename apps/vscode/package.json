@@ -1,0 +1,89 @@
+{
+  "name": "control-plane",
+  "displayName": "Control Plane",
+  "description": "내 티켓, draft 브랜치 동기화, 제출과 검토, Claude Code로 티켓 작업 시작",
+  "version": "0.1.0",
+  "publisher": "control-plane-local",
+  "icon": "media/icon.png",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "controlPlane", "title": "Control Plane", "icon": "media/icon.svg" }]
+    },
+    "views": {
+      "controlPlane": [{ "id": "controlPlane.tickets", "name": "내 티켓" }]
+    },
+    "viewsWelcome": [
+      {
+        "view": "controlPlane.tickets",
+        "contents": "Control Plane에 로그인하면 나에게 할당된 티켓이 보입니다.\n[로그인](command:controlPlane.login)",
+        "when": "!controlPlane.loggedIn"
+      }
+    ],
+    "commands": [
+      { "command": "controlPlane.login", "title": "로그인", "category": "Control Plane" },
+      { "command": "controlPlane.logout", "title": "로그아웃", "category": "Control Plane" },
+      { "command": "controlPlane.refresh", "title": "새로 고침", "category": "Control Plane", "icon": "$(refresh)" },
+      { "command": "controlPlane.toggleAll", "title": "내 티켓 / 프로젝트 전체 전환", "category": "Control Plane", "icon": "$(filter)" },
+      { "command": "controlPlane.sync", "title": "내 PC로 가져오기·동기화", "category": "Control Plane", "icon": "$(sync)" },
+      { "command": "controlPlane.openFolder", "title": "작업 폴더 열기 (새 창)", "category": "Control Plane", "icon": "$(folder-opened)" },
+      { "command": "controlPlane.submit", "title": "변경 제출", "category": "Control Plane", "icon": "$(cloud-upload)" },
+      { "command": "controlPlane.submissions", "title": "제출 목록·diff 보기", "category": "Control Plane", "icon": "$(diff)" },
+      { "command": "controlPlane.startClaude", "title": "Claude Code로 작업 시작", "category": "Control Plane", "icon": "$(sparkle)" },
+      { "command": "controlPlane.copyContext", "title": "티켓 맥락 복사 (AI 에이전트용)", "category": "Control Plane" },
+      { "command": "controlPlane.openInBrowser", "title": "웹에서 열기", "category": "Control Plane" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "controlPlane.refresh", "when": "view == controlPlane.tickets", "group": "navigation" },
+        { "command": "controlPlane.toggleAll", "when": "view == controlPlane.tickets", "group": "navigation" }
+      ],
+      "view/item/context": [
+        { "command": "controlPlane.startClaude", "when": "view == controlPlane.tickets && viewItem =~ /withBranch/", "group": "inline@1" },
+        { "command": "controlPlane.sync", "when": "view == controlPlane.tickets && viewItem =~ /withBranch/", "group": "inline@2" },
+        { "command": "controlPlane.submit", "when": "view == controlPlane.tickets && viewItem =~ /mine.*withBranch/", "group": "inline@3" },
+        { "command": "controlPlane.submissions", "when": "view == controlPlane.tickets && viewItem =~ /withBranch/", "group": "1_work@1" },
+        { "command": "controlPlane.openFolder", "when": "view == controlPlane.tickets && viewItem =~ /withBranch/", "group": "1_work@2" },
+        { "command": "controlPlane.copyContext", "when": "view == controlPlane.tickets && viewItem =~ /ticket/", "group": "2_more@1" },
+        { "command": "controlPlane.openInBrowser", "when": "view == controlPlane.tickets && viewItem =~ /ticket/", "group": "2_more@2" }
+      ],
+      "commandPalette": [
+        { "command": "controlPlane.sync", "when": "false" },
+        { "command": "controlPlane.openFolder", "when": "false" },
+        { "command": "controlPlane.submit", "when": "false" },
+        { "command": "controlPlane.submissions", "when": "false" },
+        { "command": "controlPlane.startClaude", "when": "false" },
+        { "command": "controlPlane.copyContext", "when": "false" },
+        { "command": "controlPlane.openInBrowser", "when": "false" }
+      ]
+    },
+    "configuration": {
+      "title": "Control Plane",
+      "properties": {
+        "controlPlane.apiUrl": { "type": "string", "default": "http://localhost:4310", "description": "Control Plane API 서버 주소" },
+        "controlPlane.webUrl": { "type": "string", "default": "http://localhost:5173", "description": "웹 화면 주소 (웹에서 열기)" },
+        "controlPlane.workspaceDir": { "type": "string", "default": "", "description": "작업 폴더 위치. 비우면 문서/Control Plane (데스크톱 앱·CLI와 같은 곳)" }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "package": "node build.mjs && vsce package --no-dependencies --skip-license -o control-plane.vsix"
+  },
+  "devDependencies": {
+    "@cp/agent": "workspace:*",
+    "@types/node": "^22.15.0",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0"
+  }
+}

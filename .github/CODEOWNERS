@@ -1,0 +1,5 @@
+# 경로별 담당자 (Control Plane 키트 틀). 아래 예시를 팀에 맞게 바꾸세요.
+# 형식: <경로> @사용자 또는 @조직/팀
+# *            @owner
+# /.github/    @owner
+# /.claude/    @owner

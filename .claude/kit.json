@@ -1,0 +1,15 @@
+{
+  "$comment": "Control Plane 키트 설정. 훅과 .githooks/pre-push 가 읽습니다. 고쳐도 됩니다 (다시 넣어도 이 파일은 그대로 둡니다)",
+  "version": "1",
+  "protectedBranches": [
+    "main",
+    "master"
+  ],
+  "checkCommand": "pnpm run typecheck",
+  "lintCommand": "",
+  "testCommand": "pnpm run test",
+  "dbGuard": false,
+  "mergeGate": true,
+  "blockPrToProtected": false,
+  "sensitiveWords": []
+}

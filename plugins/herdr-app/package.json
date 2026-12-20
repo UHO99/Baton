@@ -1,0 +1,14 @@
+{
+  "name": "@cp/herdr-app-mod",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Control Plane mod for the Herdr desktop app (~/.config/herdr-app/mods/control-plane)",
+  "scripts": {
+    "test": "vitest run",
+    "install-mod": "node install.mjs"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@cp/agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "데스크톱 앱·CLI·VS Code 확장·herdr 플러그인이 함께 쓰는 로컬 에이전트 기능 (작업 폴더 동기화, 제출, 로그인, API 클라이언트)",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0",
+    "@types/pg": "^8.15.0",
+    "@electric-sql/pglite": "^0.3.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./db": {
+      "types": "./dist/db/index.d.ts",
+      "default": "./dist/db/index.js"
+    }
+  },
+  "dependencies": {
+    "pg": "^8.16.0"
+  }
+}

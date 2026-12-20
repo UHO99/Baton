@@ -1,0 +1,25 @@
+{
+  "name": "@cp/kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "프로젝트에 넣는 공통 Claude Code 키트 (스킬·에이전트·훅·CI·PR 틀)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "gen": "node gen.mjs",
+    "build": "node gen.mjs && tsc -p tsconfig.json",
+    "typecheck": "node gen.mjs && tsc -p tsconfig.json --noEmit",
+    "test": "node gen.mjs && vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0"
+  }
+}

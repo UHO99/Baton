@@ -1,0 +1,26 @@
+{
+  "name": "@cp/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Control Plane 명령줄 도구 (cplane). VS Code 확장·herdr 플러그인도 이 기능을 쓴다.",
+  "bin": {
+    "cplane": "bin/cplane.js"
+  },
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node bundle.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "bundle": "node bundle.mjs"
+  },
+  "dependencies": {
+    "@cp/agent": "workspace:*",
+    "@cp/kit": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.25.12",
+    "typescript": "^5.8.0",
+    "vitest": "^3.2.0"
+  }
+}

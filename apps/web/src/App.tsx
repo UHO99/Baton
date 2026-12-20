@@ -1,0 +1,906 @@
+﻿import { can, canViewLogs, TICKET_STATUSES, type TicketStatus } from "@cp/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  authConfig,
+  client,
+  devProjects,
+  fetchMe,
+  loginUrl,
+  logout,
+  type Member,
+  type Project,
+  setAuthMode,
+  type Spec,
+  type SpecDraft,
+  type Ticket,
+  AGENT_LABEL,
+} from "./api";
+import { DecisionBar } from "./DraftReview";
+import { Settings } from "./TemplateSettings";
+import { ApprovalBadge, Deploys } from "./Deploy";
+import { DevAccounts } from "./DevAccounts";
+import { DbCopies } from "./DbCopies";
+import { Onboarding } from "./Onboarding";
+import { Icon } from "./Icon";
+import { Palette } from "./Palette";
+import { Erd, type ErdPreset } from "./Erd";
+import { Mindmap } from "./Mindmap";
+import { Logs, type LogsPreset } from "./Logs";
+import { Bell, useRealtime, useToasts } from "./Realtime";
+import { Modal } from "./ui";
+import { Reports } from "./Reports";
+import { NewProjectDialog, rememberedProject, rememberProject } from "./Projects";
+import { getMotionPref, type MotionPref, setMotionPref, systemReduces } from "./motion";
+import { STATUS_LABEL, TicketPanel } from "./TicketPanel";
+const BOARD: TicketStatus[] = ["backlog", "assigned", "in_progress", "review", "done"];
+const NEXT: Partial<Record<TicketStatus, TicketStatus>> = {
+  assigned: "in_progress",
+  in_progress: "review",
+  review: "done",
+};
+const ROLE_LABEL = { lead: "팀장", developer: "개발자", planner: "기획자" } as const;
+
+export function App() {
+  const cfg = useQuery({ queryKey: ["auth-config"], queryFn: authConfig });
+  if (cfg.error) return <Unreachable message={cfg.error.message} retry={() => cfg.refetch()} />;
+  if (!cfg.data) return <p className="loading" role="status">불러오는 중…</p>;
+  setAuthMode(cfg.data.mode);
+  return cfg.data.mode === "dev" ? <DevApp /> : <GithubApp />;
+}
+
+function Unreachable({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div className="unreachable">
+      <p className="error" role="alert">{message}</p>
+      <button onClick={retry}>다시 연결</button>
+    </div>
+  );
+}
+
+/** 개발 모드: 로그인 없이 사용자를 바꿔 가며 쓴다. */
+function DevApp() {
+  const projects = useQuery({ queryKey: ["dev-projects"], queryFn: devProjects });
+  const [userId, setUserId] = useState<string>();
+  if (projects.error) return <Unreachable message={projects.error.message} retry={() => projects.refetch()} />;
+  if (!projects.data) return <p className="loading" role="status">불러오는 중…</p>;
+  if (projects.data.length === 0) return <p className="unreachable">프로젝트가 없습니다. pnpm db:seed를 먼저 실행하세요.</p>;
+  return (
+    <Shell
+      projects={projects.data}
+      meFor={(p) => p.members.find((m) => m.userId === userId) ?? p.members[0]!}
+      right={(p, me) => (
+        <label className="who" htmlFor="dev-user">
+          개발용 사용자 전환
+          <select id="dev-user" value={me.userId} onChange={(e) => setUserId(e.target.value)}>
+            {p.members.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {m.name} ({ROLE_LABEL[m.role]})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    />
+  );
+}
+
+/** GitHub 로그인 모드 */
+function GithubApp() {
+  const qc = useQueryClient();
+  const me = useQuery({ queryKey: ["me"], queryFn: fetchMe });
+  const out = useMutation({
+    mutationFn: logout,
+    onSuccess: () => qc.resetQueries(),
+  });
+  if (me.error) return <Unreachable message={me.error.message} retry={() => me.refetch()} />;
+  if (me.data === undefined) return <p className="loading" role="status">불러오는 중…</p>;
+  if (me.data === null) return <LoginPage onLoggedIn={() => void me.refetch()} />;
+  const user = me.data.user;
+  const userBox = (
+    <div className="who">
+      <span>
+        {user.name} (@{user.login})
+      </span>
+      <button onClick={() => out.mutate()}>로그아웃</button>
+    </div>
+  );
+  if (me.data.projects.length === 0) {
+    return (
+      <div className="app">
+        <header>
+          <strong>Control Plane</strong>
+          {userBox}
+        </header>
+        <main className="specs">
+          <section className="card" aria-label="참여 중인 프로젝트 없음">
+            <h3>아직 참여 중인 프로젝트가 없습니다</h3>
+            <p>
+              팀장에게 GitHub 아이디 <strong>{user.login}</strong> 로 초대를 요청하세요. 초대되면 이 화면을 새로 고치면 됩니다.
+            </p>
+            <div className="actions">
+              <button onClick={() => void me.refetch()}>새로 고침</button>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+  return (
+    <Shell
+      projects={me.data.projects}
+      meFor={(p) => p.members.find((m) => m.userId === user.id)!}
+      right={() => userBox}
+    />
+  );
+}
+
+function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
+  const params = new URLSearchParams(location.search);
+  const [error, setError] = useState(params.get("login_error") ?? undefined);
+  const desktop = useMutation({
+    mutationFn: () => window.cp!.auth!.login(),
+    onSuccess: onLoggedIn,
+    onError: (e: Error) => setError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "")),
+  });
+  const start = () => {
+    setError(undefined);
+    if (window.cp?.auth) return desktop.mutate();
+    // 로그인 후 지금 화면으로 돌아온다. (지난 실패 표시는 빼고)
+    const back = new URL(location.href);
+    back.searchParams.delete("login_error");
+    location.href = loginUrl(back.toString());
+  };
+  return (
+    <main className="login">
+      <section className="card" aria-label="로그인">
+        <h2>Control Plane</h2>
+        {params.get("setup") === "github_app" && (
+          <p className="hint" role="status">
+            GitHub App({params.get("slug")})을 만들었습니다. GitHub으로 로그인한 뒤 설정에서 App을 저장소에 설치하세요.
+          </p>
+        )}
+        <p>GitHub 계정으로 로그인합니다. 저장소 권한은 요청하지 않고, 아이디와 이름만 확인합니다.</p>
+        {error && (
+          <p className="error" role="alert">
+            로그인하지 못했습니다: {error}
+          </p>
+        )}
+        <button className="primary" disabled={desktop.isPending} onClick={start}>
+          {desktop.isPending ? "브라우저에서 로그인을 마치세요…" : "GitHub으로 로그인"}
+        </button>
+        {window.cp?.auth && <p className="hint">기본 브라우저가 열립니다. 로그인을 마치면 이 앱으로 자동으로 돌아옵니다.</p>}
+      </section>
+    </main>
+  );
+}
+
+type ShellProject = Project;
+function Shell({
+  projects,
+  meFor,
+  right,
+}: {
+  projects: ShellProject[];
+  meFor: (p: ShellProject) => Member;
+  right: (p: ShellProject, me: Member) => ReactNode;
+}) {
+  // 마지막으로 고른 프로젝트를 기억한다 (없거나 이제 멤버가 아니면 첫 프로젝트)
+  const [projectId, setProjectIdRaw] = useState<string | undefined>(rememberedProject);
+  const setProjectId = (id: string) => {
+    setProjectIdRaw(id);
+    rememberProject(id);
+  };
+  const [newProject, setNewProject] = useState(false);
+  // GitHub App 설치에서 돌아오면 설정 탭을 연다.
+  const [tab, setTab] = useState<"board" | "mindmap" | "erd" | "deploys" | "logs" | "accounts" | "db" | "reports" | "settings" | "start">(() =>
+    /[?&](github|github_error|github_pick|setup_error|vercel|vercel_error)=/.test(location.search) ? "settings" : "board",
+  );
+  const project = projects.find((p) => p.id === projectId) ?? projects[0]!;
+  const me = meFor(project);
+  // 알림에서 티켓을 누르면 보드로 가서 그 티켓 상세를 연다
+  const [openReq, setOpenReq] = useState<{ id: string; at: number }>();
+  const openTicket = (id: string) => {
+    setTab("board");
+    setOpenReq({ id, at: Date.now() });
+  };
+  const toasts = useToasts(openTicket);
+  // 티켓 상세의 "이후 로그" → 로그 탭
+  const [logsPreset, setLogsPreset] = useState<LogsPreset>();
+  const [erdPreset, setErdPreset] = useState<ErdPreset>();
+  useEffect(() => {
+    const on = (e: Event) => {
+      setLogsPreset((e as CustomEvent<LogsPreset>).detail);
+      setTab("logs");
+    };
+    const onErd = (e: Event) => {
+      setErdPreset((e as CustomEvent<ErdPreset>).detail);
+      setTab("erd");
+    };
+    window.addEventListener("cp:open-logs", on);
+    window.addEventListener("cp:open-erd", onErd);
+    return () => {
+      window.removeEventListener("cp:open-logs", on);
+      window.removeEventListener("cp:open-erd", onErd);
+    };
+  }, []);
+  const live = useRealtime(project, me, toasts.show);
+
+  const [palette, setPalette] = useState(false);
+  // 기획서 = 탭이 아니라 티켓 화면에서 여는 창. 사용자를 바꿔도 열린 채로 둔다 (예전 탭과 같게)
+  const [specsOpen, setSpecsOpen] = useState(false);
+  const openSpecs = () => {
+    setTab("board");
+    setSpecsOpen(true);
+  };
+  type Tab = typeof tab;
+  const views: { id: Tab; label: string; icon: string; show: boolean }[] = [
+    { id: "board", label: "티켓", icon: "board", show: true },
+    { id: "mindmap", label: "마인드맵", icon: "tree", show: true },
+    { id: "erd", label: "ERD", icon: "erd", show: can(me.role, "erd.view") },
+    { id: "deploys", label: "배포", icon: "rocket", show: true },
+    { id: "logs", label: "로그", icon: "logs", show: canViewLogs(me.role, "dev") },
+    { id: "accounts", label: "개발 계정", icon: "key", show: true },
+    { id: "db", label: "DB", icon: "db", show: true },
+    { id: "reports", label: "보고서", icon: "report", show: true },
+    { id: "settings", label: "설정", icon: "gear", show: can(me.role, "topic.manage") },
+  ];
+  const shown = views.filter((v) => v.show);
+  const title = tab === "start" ? "시작하기" : (views.find((v) => v.id === tab)?.label ?? "");
+
+  return (
+    <div className="app shell">
+      <aside className="sidebar" aria-label="메뉴">
+        <div className="brand">
+          <span className="brand-dot" aria-hidden="true" />
+          Control Plane
+        </div>
+        <button className="search-pill" onClick={() => setPalette(true)} aria-label="검색 또는 이동 (Ctrl+K)">
+          <Icon name="search" />
+          <span>검색 또는 이동</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <div className="side-head side-head-row">
+          프로젝트
+          {can(me.role, "project.manage") && (
+            <button className="side-add" aria-label="새로 만들기" title="새 프로젝트 만들기" onClick={() => setNewProject(true)}>
+              <Icon name="plus" />
+            </button>
+          )}
+        </div>
+        <select className="side-select" aria-label="프로젝트" value={project.id} onChange={(e) => setProjectId(e.target.value)}>
+          {projects.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.key} · {p.name}
+            </option>
+          ))}
+        </select>
+        {newProject && (
+          <NewProjectDialog
+            project={project}
+            me={me}
+            onClose={() => setNewProject(false)}
+            onCreated={(id) => {
+              setNewProject(false);
+              setProjectId(id);
+              setTab("settings");
+            }}
+          />
+        )}
+        <div className="side-head">보기</div>
+        <nav>
+          {shown.map((v) => (
+            <button key={v.id} className={tab === v.id ? "on" : ""} onClick={() => setTab(v.id)}>
+              <Icon name={v.icon} />
+              {v.label}
+            </button>
+          ))}
+          {can(me.role, "repo.manage") && <StartTab key={me.userId + project.id} project={project} me={me} on={tab === "start"} onClick={() => setTab("start")} />}
+        </nav>
+        <div className="side-foot">
+          <span className={`live ${live ? "on" : "off"}`} role={live ? undefined : "status"} title={live ? "서버와 실시간 연결됨" : "서버와 실시간 연결이 끊겨 다시 연결하는 중입니다. 화면은 새로 고침해야 최신이 됩니다"}>
+            {live ? "실시간 연결됨" : "실시간 끊김"}
+          </span>
+          <MotionSetting />
+          {right(project, me)}
+        </div>
+      </aside>
+      <Palette
+        project={project}
+        me={me}
+        views={[
+          ...shown,
+          { id: "specs" as Tab, label: "기획서 제출·검토", icon: "doc", show: true },
+          ...(can(me.role, "repo.manage") ? [{ id: "start" as Tab, label: "시작하기", icon: "flag", show: true }] : []),
+        ]}
+        onView={(id) => ((id as string) === "specs" ? openSpecs() : setTab(id as Tab))}
+        onTicket={openTicket}
+        open={palette}
+        setOpen={setPalette}
+      />
+      <div className="main-col">
+      <header className="topbar">
+        <h1>{title}</h1>
+        <span className="crumb">{project.key} · {project.name}</span>
+        <div className="top-actions">
+          <ApprovalBadge key={`ab${me.userId}${project.id}`} project={project} me={me} onClick={() => setTab("deploys")} />
+          <Bell key={me.userId + project.id} project={project} me={me} onOpen={openTicket} />
+        </div>
+      </header>
+      {toasts.view}
+      {window.cp && <EnvCheck />}
+      {tab === "board" ? (
+        <Board key={me.userId + project.id} project={project} me={me} open={openReq} onSpecs={() => setSpecsOpen(true)} />
+      ) : tab === "accounts" ? (
+        <DevAccounts key={me.userId + project.id} project={project} me={me} />
+      ) : tab === "mindmap" ? (
+        <Mindmap key={me.userId + project.id} project={project} me={me} onOpenTicket={openTicket} />
+      ) : tab === "erd" ? (
+        <Erd key={me.userId + project.id} project={project} me={me} preset={erdPreset} />
+      ) : tab === "reports" ? (
+        <Reports key={me.userId + project.id} project={project} me={me} />
+      ) : tab === "db" ? (
+        <DbCopies key={me.userId + project.id} project={project} me={me} />
+      ) : tab === "logs" && canViewLogs(me.role, "dev") ? (
+        <Logs key={me.userId + project.id} project={project} me={me} preset={logsPreset} />
+      ) : tab === "deploys" ? (
+        <Deploys key={me.userId + project.id} project={project} me={me} onOpenTicket={openTicket} />
+      ) : tab === "start" && can(me.role, "repo.manage") ? (
+        <Onboarding key={me.userId + project.id} project={project} me={me} go={(t) => setTab(t)} />
+      ) : tab === "settings" && can(me.role, "topic.manage") ? (
+        <Settings key={me.userId + project.id} project={project} me={me} />
+      ) : (
+        <Board key={me.userId + project.id} project={project} me={me} open={openReq} onSpecs={() => setSpecsOpen(true)} />
+      )}
+      {specsOpen && <SpecsDialog key={`specs-${me.userId}${project.id}`} project={project} me={me} onClose={() => setSpecsOpen(false)} />}
+      </div>
+    </div>
+  );
+}
+
+/** 화면 움직임: Windows 「애니메이션 효과」를 꺼 두면 앱도 움직임을 줄이는데, 여기서 따로 켤 수 있다 */
+function MotionSetting() {
+  const [pref, setPref] = useState<MotionPref>(getMotionPref);
+  return (
+    <label className="side-setting" title="창·목록이 나타날 때의 움직임. «시스템 설정 따름»은 Windows 애니메이션 효과가 꺼져 있으면 짧은 페이드로 줄입니다. 티켓 서랍은 «줄이기»를 고를 때만 줄입니다.">
+      <span>움직임</span>
+      <select
+        aria-label="움직임"
+        value={pref}
+        onChange={(e) => {
+          const v = e.target.value as MotionPref;
+          setMotionPref(v);
+          setPref(v);
+        }}
+      >
+        <option value="system">시스템 설정 따름{systemReduces() ? " (줄임)" : ""}</option>
+        <option value="full">항상 켜기</option>
+        <option value="reduce">줄이기</option>
+      </select>
+    </label>
+  );
+}
+
+/** 팀장 메뉴: 시작하기 (필수 단계가 남았으면 수를 보여 준다) */
+function StartTab({ project, me, on, onClick }: { project: Project; me: Member; on: boolean; onClick: () => void }) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const q = useQuery({ queryKey: ["onboarding", project.id, me.userId], queryFn: () => api.onboarding(project.id), staleTime: 30_000 });
+  const n = q.data?.remaining ?? 0;
+  return (
+    <button className={on ? "on" : ""} onClick={onClick} aria-label={n ? `시작하기 (${n}개 남음)` : "시작하기"}>
+      <Icon name="flag" />
+      시작하기{n ? <span className="badge">{n}</span> : null}
+    </button>
+  );
+}
+
+/** 데스크톱 앱에서만: docker·git·claude 설치 상태 점검 */
+function EnvCheck() {
+  const env = useQuery({ queryKey: ["env"], queryFn: () => window.cp!.agent.checkEnvironment() });
+  const problems = env.data?.filter((t) => !t.ok) ?? [];
+  if (problems.length === 0) return null;
+  const blocking = problems.some((t) => t.severity !== "warning");
+  return (
+    <div className={blocking ? "error" : "warning"} role="status">
+      {problems.map((t) => (
+        <div key={t.name}>
+          {t.name}: {t.hint}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function useErrorMessage() {
+  const [message, setMessage] = useState<string>();
+  // Electron IPC 오류는 "Error invoking remote method '...': Error: " 접두어가 붙어 온다. 사용자에게는 본문만 보여 준다.
+  const tidy = (m: string) => m.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+  return { message, onError: (e: Error) => setMessage(tidy(e.message)), clear: () => setMessage(undefined) };
+}
+
+function Board({ project, me, open, onSpecs }: { project: Project; me: Member; open?: { id: string; at: number }; onSpecs: () => void }) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const qc = useQueryClient();
+  const [topic, setTopic] = useState("");
+  const [mine, setMine] = useState(false);
+  const [title, setTitle] = useState("");
+  const [selected, setSelected] = useState<string>();
+  useEffect(() => {
+    if (open) setSelected(open.id);
+  }, [open]);
+  const err = useErrorMessage();
+
+  const q: Record<string, string> = {};
+  if (topic) q.topic = topic;
+  if (mine) q.assigneeId = me.userId;
+  // 기획서 단추의 숫자: 팀장은 결정을 기다리는 초안, 다른 사람은 내 기획서 중 아직 끝나지 않은 것
+  const specs = useQuery({ queryKey: ["specs", project.id, me.userId], queryFn: () => api.specs(project.id) });
+  const specCount = can(me.role, "draft.decide")
+    ? (specs.data?.filter((s) => s.status === "drafted").length ?? 0)
+    : (specs.data?.filter((s) => s.authorId === me.userId && (s.status === "submitted" || s.status === "drafted")).length ?? 0);
+  const tickets = useQuery({
+    queryKey: ["tickets", project.id, me.userId, q],
+    queryFn: () => api.tickets(project.id, q),
+  });
+  const template = useQuery({ queryKey: ["template", project.id, me.userId], queryFn: () => api.template(project.id) });
+  const deployed = useQuery({ queryKey: ["deploy-board", project.id, me.userId], queryFn: () => api.deployBoard(project.id) });
+  const agents = useQuery({ queryKey: ["agents", project.id, me.userId], queryFn: () => api.agents(project.id), refetchInterval: 5000 });
+  const agentOf = (id: string) => agents.data?.find((a) => a.ticketId === id);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["tickets", project.id] });
+
+  const claim = useMutation({ mutationFn: (t: Ticket) => api.claim(project.id, t.id), onSuccess: refresh, onError: err.onError });
+  const move = useMutation({
+    mutationFn: ({ t, s }: { t: Ticket; s: TicketStatus }) => api.setStatus(project.id, t, s),
+    onSuccess: () => {
+      refresh();
+      qc.invalidateQueries({ queryKey: ["ticket"] });
+    },
+    onError: err.onError,
+  });
+  const create = useMutation({
+    mutationFn: () => api.createTicket(project.id, { title, topics: topic ? [topic] : [] }),
+    onSuccess: () => {
+      setTitle("");
+      refresh();
+    },
+    onError: err.onError,
+  });
+
+  const nameOf = (id: string | null) => project.members.find((m) => m.userId === id)?.name ?? "미할당";
+
+  return (
+    <main>
+      <div className="toolbar">
+        <select aria-label="토픽 필터" value={topic} onChange={(e) => setTopic(e.target.value)}>
+          <option value="">모든 토픽</option>
+          {template.data?.template.topics.map((t) => (
+            <option key={t}>{t}</option>
+          ))}
+        </select>
+        <label>
+          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> 내 티켓만
+        </label>
+        <div className="toolbar-end">
+          {can(me.role, "ticket.create") && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (title.trim()) create.mutate();
+              }}
+            >
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="새 티켓 제목 (팀장)" aria-label="새 티켓 제목" />
+              <button disabled={!title.trim() || create.isPending}>추가</button>
+            </form>
+          )}
+          <button
+            className={can(me.role, "ticket.create") ? "" : "primary"}
+            aria-label="기획서"
+            title={specCount ? (can(me.role, "draft.decide") ? `결정을 기다리는 초안 ${specCount}개` : `진행 중인 내 기획서 ${specCount}개`) : "기획서를 제출하고 초안을 검토합니다"}
+            onClick={onSpecs}
+          >
+            <Icon name="doc" />
+            기획서
+            {specCount > 0 && <span className="btn-count">{specCount}</span>}
+          </button>
+        </div>
+      </div>
+      {err.message && (
+        <p className="error dismiss" role="alert" title="눌러서 닫기" onClick={err.clear}>
+          {err.message}
+        </p>
+      )}
+      <div className="board">
+        {BOARD.map((status) => (
+          <section key={status}>
+            <h3>
+              {STATUS_LABEL[status]} <span className="col-count" aria-hidden="true">{tickets.data?.filter((t) => t.status === status).length ?? 0}</span>
+            </h3>
+            {tickets.data
+              ?.filter((t) => t.status === status)
+              .map((t) => (
+                <article key={t.id} className={t.parentId ? "child" : ""}>
+                  <small>
+                    {t.key}
+                    {t.parentId ? " · 하위" : ""}
+                  </small>
+                  <button className="link" onClick={() => setSelected(t.id)}>
+                    {t.title}
+                  </button>
+                  <div className="chips">
+                    {t.topics.map((tp) => (
+                      <span key={tp}>{tp}</span>
+                    ))}
+                    {agentOf(t.id) && agentOf(t.id)!.state !== "stopped" && (
+                      <span className={`agent agent-${agentOf(t.id)!.state}`} title={`${agentOf(t.id)!.tool} · ${agentOf(t.id)!.user}`}>
+                        {AGENT_LABEL[agentOf(t.id)!.state]}
+                      </span>
+                    )}
+                    {deployed.data?.[t.id]?.map((d) => (
+                      <span key={d.name + d.environment} className={`env env-${d.environment}`} title="배포됨">
+                        {d.name} {d.environment}
+                      </span>
+                    ))}
+                  </div>
+                  <small>{nameOf(t.assigneeId)}</small>
+                  <div className="actions">
+                    {/* 하위 티켓은 상위 담당 개발자가 위임하는 것이라 공용 수집 대상이 아니다 (서버도 거부) */}
+                    {status === "backlog" && !t.assigneeId && !t.parentId && can(me.role, "ticket.claim") && (
+                      <button onClick={() => claim.mutate(t)}>가져오기</button>
+                    )}
+                    {NEXT[status] &&
+                      (t.assigneeId === me.userId || me.role === "lead") &&
+                      !(me.role === "planner" && NEXT[status] === "done") && (
+                      <button onClick={() => move.mutate({ t, s: NEXT[status]! })}>
+                        → {STATUS_LABEL[NEXT[status]!]}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              ))}
+          </section>
+        ))}
+      </div>
+      <p className="hint">
+        카드 제목을 누르면 상세(담당자·하위 티켓·위임·이력)가 열립니다. 보류·취소: {TICKET_STATUSES.filter((s) => !BOARD.includes(s)).map((s) => STATUS_LABEL[s]).join(" · ")}
+      </p>
+      <TicketPanel project={project} me={me} ticketId={selected} onClose={() => setSelected(undefined)} onError={err.onError} onOk={err.clear} />
+    </main>
+  );
+}
+
+const SPEC_STATUS = { submitted: "제출됨", drafted: "초안 검토 대기", approved: "승인됨", rejected: "반려됨" } as const;
+const DECISION_LABEL: Record<string, string> = {
+  approved: "승인",
+  rejected: "반려",
+  changes_requested: "수정 요청",
+  superseded: "새 초안으로 대체",
+};
+
+const DRAFT_EXAMPLE = JSON.stringify(
+  {
+    ticket: {
+      title: "티켓 제목",
+      background: "배경",
+      acceptanceCriteria: ["완료 조건"],
+      topics: ["결제"],
+      impact: ["front"],
+      priority: "medium",
+      children: [],
+    },
+    questions: [],
+  },
+  null,
+  2,
+);
+
+/** 기획서 창: 왼쪽 = 새 기획서, 오른쪽 = 제출한 기획서와 초안 검토. 창 크기는 내용과 상관없이 고정 (키트 §10) */
+function SpecsDialog({ project, me, onClose }: { project: Project; me: Member; onClose: () => void }) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const qc = useQueryClient();
+  const err = useErrorMessage();
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const specs = useQuery({ queryKey: ["specs", project.id, me.userId], queryFn: () => api.specs(project.id) });
+  const submit = useMutation({
+    mutationFn: () => api.submitSpec(project.id, { title, body }),
+    onSuccess: () => {
+      setTitle("");
+      setBody("");
+      qc.invalidateQueries({ queryKey: ["specs", project.id] });
+    },
+    onError: err.onError,
+  });
+
+  const list = specs.data ?? [];
+  return (
+    <Modal title="기획서" onClose={onClose} width={1080} height="min(86vh, 820px)" className="specs-modal">
+      <div className="specs-split">
+        <form
+          className="spec-new"
+          aria-label="새 기획서"
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit.mutate();
+          }}
+        >
+          <h3>새 기획서</h3>
+          <label className="field">
+            <span>제목</span>
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예: 환불 사유를 선택형으로" />
+          </label>
+          <label className="field grow">
+            <span>기획 내용</span>
+            <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="배경, 바라는 동작, 완료 조건을 적어 주세요" />
+          </label>
+          <p className="hint">{window.cp ? "제출하면 오른쪽 목록에서 Claude 스킬로 티켓 초안을 만들 수 있습니다." : "데스크톱 앱에서는 제출 후 Claude 스킬로 티켓 초안을 만들 수 있습니다."}</p>
+          <button className="primary" disabled={!title.trim() || !body.trim() || submit.isPending}>
+            {submit.isPending ? "제출하는 중…" : "제출"}
+          </button>
+        </form>
+        <section className="spec-list" aria-label="제출한 기획서">
+          <div className="spec-list-head">
+            <h3>제출한 기획서</h3>
+            <span className="col-count">{list.length}</span>
+          </div>
+          {err.message && (
+            <p className="error dismiss" role="alert" title="눌러서 닫기" onClick={err.clear}>
+              {err.message}
+            </p>
+          )}
+          {specs.isLoading ? (
+            <p className="hint">불러오는 중…</p>
+          ) : specs.error ? (
+            <p className="error" role="alert">기획서 목록을 불러오지 못했습니다. {(specs.error as Error).message}</p>
+          ) : list.length === 0 ? (
+            <div className="empty-state">아직 제출한 기획서가 없습니다. 왼쪽에서 첫 기획서를 제출하세요.</div>
+          ) : (
+            list.map((s) => <SpecRow key={s.id} spec={s} project={project} me={me} onError={err.onError} />)
+          )}
+        </section>
+      </div>
+    </Modal>
+  );
+}
+
+function SpecRow({ spec, project, me, onError }: { spec: Spec; project: Project; me: Member; onError: (e: Error) => void }) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const qc = useQueryClient();
+  const [manual, setManual] = useState(DRAFT_EXAMPLE);
+  const drafts = useQuery({ queryKey: ["drafts", spec.id, me.userId], queryFn: () => api.drafts(project.id, spec.id) });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["drafts", spec.id] });
+    qc.invalidateQueries({ queryKey: ["specs", project.id] });
+    qc.invalidateQueries({ queryKey: ["tickets", project.id] });
+  };
+  const upload = useMutation({
+    mutationFn: () => {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(manual);
+      } catch {
+        throw new Error("JSON 형식이 올바르지 않습니다. 따옴표와 쉼표를 확인하세요.");
+      }
+      return api.uploadDraft(project.id, spec.id, parsed, drafts.data?.[0]?.id);
+    },
+    onSuccess: refresh,
+    onError,
+  });
+  const canDecide = can(me.role, "draft.decide");
+  const template = useQuery({
+    queryKey: ["template", project.id, me.userId],
+    queryFn: () => api.template(project.id),
+    enabled: canDecide,
+  });
+  const skill = useMutation({
+    mutationFn: async (basedOnDraftId?: string) => {
+      if (!window.cp) throw new Error("Claude 스킬 실행은 데스크톱 앱에서만 가능합니다");
+      return window.cp.agent.runTicketSkill({
+        projectId: project.id,
+        specId: spec.id,
+        userId: me.userId,
+        title: spec.title,
+        body: spec.body,
+        basedOnDraftId,
+      });
+    },
+    onSuccess: refresh,
+    onError,
+  });
+  const latest = drafts.data?.[0];
+  const older = drafts.data?.slice(1) ?? [];
+  // 앞선 초안에서 받은 답변(최근 것 우선). 다시 만들 때 Claude에게도 함께 넘어간다.
+  const earlierAnswers = [
+    ...new Map(
+      older
+        .flatMap((d) => d.answers ?? [])
+        .reverse()
+        .map((a) => [a.question, a.answer] as const),
+    ),
+  ].reverse();
+  const isAuthor = spec.authorId === me.userId;
+  const regenerating = skill.isPending && !!skill.variables;
+  // 팀장 의견(수정 요청·반려 사유)이 있으면 질문에 답하지 않아도 다시 만들 수 있다.
+  const hasLeadNote = !!latest?.decisionNote && (latest.decision === "changes_requested" || latest.decision === "rejected");
+  const canRegenerate = isAuthor && spec.status !== "approved" && !!window.cp && !!latest;
+
+  return (
+    <div className="card">
+      <h4>
+        {spec.title} <span className="badge">{SPEC_STATUS[spec.status]}</span>
+      </h4>
+      <p className="spec-body">{spec.body}</p>
+      {isAuthor && spec.status !== "approved" && window.cp && (
+        <button disabled={skill.isPending} onClick={() => skill.mutate(undefined)}>
+          {skill.isPending && !regenerating ? "Claude 스킬 실행 중…" : "Claude 스킬로 티켓 초안 만들기"}
+        </button>
+      )}
+      {spec.authorId === me.userId && spec.status !== "approved" && (
+        <details>
+          <summary>수동 양식으로 티켓 초안 올리기 (스킬 대체 경로)</summary>
+          <textarea value={manual} onChange={(e) => setManual(e.target.value)} rows={12} />
+          <button onClick={() => upload.mutate()}>초안 업로드</button>
+        </details>
+      )}
+      {latest && (
+        <div className="draft">
+          <strong>초안:</strong> {latest.outputJson.ticket.title} (하위 {latest.outputJson.ticket.children.length}개,{" "}
+          {latest.generatedBy === "skill" ? "스킬" : "수동"}
+          {latest.basedOnDraftId ? ", 답변 반영본" : ""})
+          {latest.outputJson.questions.length > 0 && (
+            <QuestionAnswers
+              key={latest.id}
+              draft={latest}
+              editable={
+                isAuthor &&
+                spec.status !== "approved" &&
+                (!latest.decision || latest.decision === "changes_requested" || latest.decision === "rejected")
+              }
+              leadNote={hasLeadNote}
+              save={(answers) => api.answerDraft(project.id, latest.id, answers)}
+              regenerate={
+                window.cp
+                  ? async (answers) => {
+                      await api.answerDraft(project.id, latest.id, answers);
+                      await skill.mutateAsync(latest.id);
+                    }
+                  : undefined
+              }
+              regenerating={regenerating}
+              busy={skill.isPending}
+              onSaved={refresh}
+              onError={onError}
+            />
+          )}
+          {!latest.decision && canDecide && (
+            <DecisionBar
+              key={latest.id}
+              draft={latest}
+              template={template.data?.template}
+              decide={(body) => api.decide(project.id, latest.id, body)}
+              onDone={refresh}
+              onError={onError}
+            />
+          )}
+          {latest.decision && (
+            <div>
+              결정: {DECISION_LABEL[latest.decision] ?? latest.decision}
+              {latest.editedJson ? " (팀장이 고쳐서 승인)" : ""}
+            </div>
+          )}
+          {latest.decisionNote && <div className="decision-note-view">팀장 의견: {latest.decisionNote}</div>}
+          {hasLeadNote && canRegenerate && latest.outputJson.questions.length === 0 && (
+            <button disabled={skill.isPending} onClick={() => skill.mutate(latest.id)}>
+              {regenerating ? "답변 반영해서 다시 만드는 중…" : "팀장 의견 반영해서 초안 다시 만들기"}
+            </button>
+          )}
+          {earlierAnswers.length > 0 && (
+            <details className="earlier-answers">
+              <summary>앞선 초안에서 받은 답변 {earlierAnswers.length}개</summary>
+              <ul>
+                {earlierAnswers.map(([q, a]) => (
+                  <li key={q}>
+                    {q} <span className="answer">→ {a}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {older.length > 0 && (
+            <small className="hint">
+              이전 초안 {older.length}개: {older.map((d) => (d.decision ? DECISION_LABEL[d.decision] : "결정 전")).join(", ")}
+            </small>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type Answer = { question: string; answer: string };
+
+/**
+ * 초안의 질문 목록. 작성자는 답을 달아 저장하거나, 답을 반영해 스킬로 초안을 다시 만든다.
+ * 팀장 등 다른 사람에게는 질문과 저장된 답이 읽기 전용으로 보인다.
+ */
+function QuestionAnswers({
+  draft,
+  editable,
+  save,
+  regenerate,
+  regenerating,
+  busy,
+  onSaved,
+  onError,
+  leadNote = false,
+}: {
+  draft: SpecDraft;
+  editable: boolean;
+  leadNote?: boolean;
+  save: (a: Answer[]) => Promise<unknown>;
+  regenerate?: (a: Answer[]) => Promise<unknown>;
+  regenerating: boolean;
+  busy: boolean;
+  onSaved: () => void;
+  onError: (e: Error) => void;
+}) {
+  const saved = new Map((draft.answers ?? []).map((a) => [a.question, a.answer]));
+  const [values, setValues] = useState<string[]>(() => draft.outputJson.questions.map((q) => saved.get(q) ?? ""));
+  const [savedAt, setSavedAt] = useState<string>();
+  const answers = draft.outputJson.questions.map((question, i) => ({ question, answer: values[i] ?? "" }));
+  const filled = answers.filter((a) => a.answer.trim()).length;
+  const saveMut = useMutation({
+    mutationFn: () => save(answers),
+    onSuccess: () => {
+      setSavedAt(new Date().toLocaleTimeString());
+      onSaved();
+    },
+    onError,
+  });
+
+  return (
+    <div className="questions">
+      <div>질문 {draft.outputJson.questions.length}개{editable ? " · 답을 달면 다시 만들 때 반영됩니다" : ""}</div>
+      <ol>
+        {draft.outputJson.questions.map((q, i) => (
+          <li key={q}>
+            <span>{q}</span>
+            {editable ? (
+              <textarea
+                aria-label={`질문 ${i + 1} 답변`}
+                rows={2}
+                maxLength={2000}
+                value={values[i]}
+                placeholder="답변 (모르면 비워 두세요)"
+                onChange={(e) => setValues((v) => v.map((x, j) => (j === i ? e.target.value : x)))}
+              />
+            ) : (
+              <p className={saved.get(q) ? "answer" : "answer none"}>{saved.get(q) ?? "답변 없음"}</p>
+            )}
+          </li>
+        ))}
+      </ol>
+      {editable && (
+        <div className="actions">
+          <button disabled={saveMut.isPending || busy} onClick={() => saveMut.mutate()}>
+            답변 저장
+          </button>
+          {regenerate && (
+            <button
+              disabled={busy || (filled === 0 && !leadNote)}
+              title={filled === 0 && !leadNote ? "답을 하나 이상 적어야 합니다" : undefined}
+              onClick={() => regenerate(answers).catch(onError)}
+            >
+              {regenerating
+                ? "답변 반영해서 다시 만드는 중…"
+                : filled === 0 && !leadNote
+                  ? "답을 적으면 초안을 다시 만들 수 있습니다"
+                  : [filled > 0 ? `답변 ${filled}개` : "", leadNote ? "팀장 의견" : ""].filter(Boolean).join("와 ") +
+                    " 반영해서 초안 다시 만들기"}
+            </button>
+          )}
+          {savedAt && <small className="hint">저장됨 {savedAt}</small>}
+        </div>
+      )}
+    </div>
+  );
+}

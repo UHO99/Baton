@@ -1,0 +1,141 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { client, type KitModule, type Member, type Project } from "./api";
+
+const ACTION = { create: "새로", update: "고침", merge: "합침", same: "그대로", skip: "건너뜀" } as const;
+const ORDER: KitModule[] = ["claude", "githooks", "ci", "pr"];
+
+/**
+ * 설정 → Claude 공통 키트. 어느 프로젝트에나 도움이 되는 규칙·스킬·에이전트·안전 훅과 push 전 검사·CI·PR 틀을
+ * 연결된 저장소에 PR 로 넣는다. 머지는 사람이 한다. 로컬에서는 cplane kit 으로 같은 것을 넣을 수 있다.
+ */
+export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["kit", project.id, me.userId], queryFn: () => api.kit(project.id), retry: false });
+  const s = q.data;
+  const [mods, setMods] = useState<KitModule[]>(ORDER);
+  const [check, setCheck] = useState("");
+  const [lint, setLint] = useState("");
+  const [test, setTest] = useState("");
+  const [branches, setBranches] = useState("");
+  const [dbGuard, setDbGuard] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string; url?: string }>();
+  const [showFiles, setShowFiles] = useState(false);
+
+  useEffect(() => {
+    if (!s) return;
+    setCheck(s.options.checkCommand);
+    setLint(s.options.lintCommand);
+    setTest(s.options.testCommand);
+    setBranches(s.options.protectedBranches.join(", "));
+    setDbGuard(s.options.dbGuard);
+  }, [s]);
+
+  const go = useMutation({
+    mutationFn: () =>
+      api.installKit(project.id, {
+        modules: mods,
+        checkCommand: check,
+        lintCommand: lint,
+        testCommand: test,
+        protectedBranches: branches.split(/[,\s]+/).filter(Boolean),
+        dbGuard,
+      }),
+    onSuccess: (r) => {
+      setMsg({ kind: "ok", text: r.message, url: r.pull?.url });
+      void qc.invalidateQueries({ queryKey: ["kit", project.id] });
+    },
+    onError: (e: Error) => setMsg({ kind: "error", text: e.message }),
+  });
+
+  const toggle = (m: KitModule) => setMods((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : ORDER.filter((x) => x === m || cur.includes(x))));
+  const changed = s?.files.filter((f) => f.action !== "same") ?? [];
+
+  return (
+    <section className="card" aria-label="Claude 공통 키트">
+      <h3>Claude 공통 키트</h3>
+      <p className="hint">
+        Claude Code 로 일할 때 어느 프로젝트에나 도움이 되는 것들을 저장소에 넣습니다. 검증은 실행한 증거로만 하는 규칙, QA·기획 스킬과 에이전트, .env 출력·보호 브랜치 push·DB 쓰기·민감 정보
+        로그를 막는 훅, push 전 검사와 CI 가 들어 있습니다. PR 로 열리므로 머지 전에 확인할 수 있습니다. 내 PC 폴더에 바로 넣으려면 <code>cplane kit</code>.
+      </p>
+      {q.error && <p className="hint">{(q.error as Error).message}</p>}
+      {msg && (
+        <p className={msg.kind === "error" ? "error dismiss" : "notice"} role={msg.kind === "error" ? "alert" : "status"} onClick={() => setMsg(undefined)} title="눌러서 닫기">
+          {msg.text}{" "}
+          {msg.url && (
+            <a href={msg.url} target="_blank" rel="noreferrer">
+              PR 열기
+            </a>
+          )}
+        </p>
+      )}
+      {s && (
+        <div className="kit">
+          <div className="nt-row">
+            <span className="hint">{s.repo}</span>
+            <span className={`pill ${s.installed === s.latest ? "pill-ok" : s.installed ? "pill-warn" : ""}`}>{s.installed ? `${s.branch} 에 v${s.installed}` : `${s.branch} 에 아직 없음`}</span>
+            {s.pull && (
+              <a href={s.pull.url} target="_blank" rel="noreferrer">
+                열린 PR #{s.pull.number}
+              </a>
+            )}
+          </div>
+          <fieldset className="kit-mods">
+            <legend>넣을 묶음</legend>
+            {ORDER.map((m) => (
+              <label key={m} className="kit-mod">
+                <input type="checkbox" checked={mods.includes(m)} onChange={() => toggle(m)} />
+                <span>
+                  <b>{s.modules[m].label}</b>
+                  <span className="hint">{s.modules[m].detail}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <div className="kit-cmds">
+            <label>
+              타입 검사 명령
+              <input aria-label="타입 검사 명령" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="예: pnpm run typecheck (비우면 건너뜀)" />
+            </label>
+            <label>
+              린트 명령
+              <input aria-label="린트 명령" value={lint} onChange={(e) => setLint(e.target.value)} placeholder="예: pnpm run lint" />
+            </label>
+            <label>
+              시험 명령
+              <input aria-label="시험 명령" value={test} onChange={(e) => setTest(e.target.value)} placeholder="예: pnpm run test" />
+            </label>
+            <label>
+              보호 브랜치
+              <input aria-label="보호 브랜치" value={branches} onChange={(e) => setBranches(e.target.value)} placeholder="main, develop" />
+            </label>
+          </div>
+          <label className="nt-auto">
+            <input type="checkbox" checked={dbGuard} onChange={(e) => setDbGuard(e.target.checked)} /> AI 의 DB 쓰기 명령 막기 (마이그레이션 적용·psql 쓰기 등)
+          </label>
+          <div className="nt-actions">
+            <button type="button" className="link" onClick={() => setShowFiles((v) => !v)} aria-expanded={showFiles}>
+              바뀔 파일 {changed.length}개 {showFiles ? "접기" : "보기"}
+            </button>
+            <span className="erd-bar-push" />
+            <button className="primary" onClick={() => go.mutate()} disabled={!mods.length || go.isPending}>
+              {go.isPending ? "PR 만드는 중…" : s.pull ? "PR 갱신" : "PR 열기"}
+            </button>
+          </div>
+          {showFiles && (
+            <ul className="kit-files" aria-label="바뀔 파일">
+              {changed.map((f) => (
+                <li key={f.path}>
+                  <span className={`kit-act ${f.action}`}>{ACTION[f.action]}</span>
+                  <code>{f.path}</code>
+                  {f.note && <span className="hint">{f.note}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

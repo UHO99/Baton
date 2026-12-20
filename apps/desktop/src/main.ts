@@ -1,0 +1,436 @@
+import { app, BrowserWindow, ipcMain, session, shell } from "electron";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { checkEnvironment, type DraftLineage, regenerationInput, runTicketSkill } from "./agent";
+import {
+  type AgentState,
+  attachCommand,
+  collectChanges,
+  desktopLogin,
+  type Exec,
+  findHerdr,
+  openTicketTab,
+  pollStates,
+  SyncBlocked,
+  syncWorkspace,
+  ticketContext,
+  ticketDir,
+  writeContextFile,
+} from "@cp/agent";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const API_URL = process.env.CP_API_URL ?? "http://localhost:4000";
+const WEB_URL = process.env.CP_WEB_URL ?? "http://localhost:5173";
+const SKILL_FILE =
+  process.env.CP_SKILL_FILE ??
+  join(__dirname, "..", "..", "..", "skills", "ticket-template", "SKILL.md");
+const ALLOWED_ORIGIN = new URL(WEB_URL).origin;
+/** 앱 아이콘. Windows는 작은 크기가 따로 들어 있는 .ico, 나머지는 1024px PNG */
+const APP_ICON = join(__dirname, "..", "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
+/** 티켓 작업 폴더를 받는 곳. 기본값: 문서\Control Plane */
+const workspaceRoot = () => process.env.CP_WORKSPACE_DIR ?? join(app.getPath("documents"), "Control Plane");
+
+/**
+ * 메인 프로세스에서 API를 부른다.
+ * - GitHub 로그인 모드: 이 앱의 쿠키 저장소에 있는 세션 쿠키를 싣는다. (Node fetch는 Electron 쿠키를 자동으로 싣지 않는다)
+ * - 개발 모드: 화면이 넘긴 사용자 ID를 x-user-id로 싣는다. (서버가 github 모드면 무시)
+ * 상태를 바꾸는 요청을 위해 CSRF 헤더도 항상 붙인다.
+ */
+async function apiFetch(path: string, userId: string | undefined, init: { method?: string; body?: unknown } = {}) {
+  const cookies = await session.defaultSession.cookies.get({ url: API_URL, name: "cp_session" });
+  const res = await fetch(`${API_URL}${path}`, {
+    method: init.method ?? "GET",
+    headers: {
+      "x-cp-csrf": "1",
+      ...(userId ? { "x-user-id": userId } : {}),
+      ...(cookies[0] ? { cookie: `cp_session=${cookies[0].value}` } : {}),
+      ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown> & { message?: string };
+  if (!res.ok) throw new Error(json.message ?? `API 오류 (${res.status})`);
+  return json;
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    title: "Control Plane",
+    icon: APP_ICON,
+    // 다크 테마: 창이 뜰 때 흰 화면이 번쩍이지 않게, 제목 표시줄도 어둡게
+    backgroundColor: "#0d0e10", // styles.css --chrome
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#111215", symbolColor: "#b6b8be", height: 48 }, // 위쪽 띠 = styles.css --canvas
+    webPreferences: {
+      preload: join(__dirname, "preload.js"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  // 자사 화면 외의 이동은 막고, 외부 링크는 기본 브라우저로 연다.
+  win.webContents.on("will-navigate", (e, url) => {
+    if (new URL(url).origin !== ALLOWED_ORIGIN) {
+      e.preventDefault();
+      void shell.openExternal(url);
+    }
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  void win.loadURL(WEB_URL);
+  if (!app.isPackaged) win.webContents.once("did-finish-load", () => void writeStartupReport(win));
+}
+
+/**
+ * 개발 모드 전용: 창이 뜬 직후의 화면과 상태를 apps/desktop/.dev 에 남긴다.
+ * 원격 지원이나 CI처럼 창을 직접 볼 수 없는 상황에서 "앱이 제대로 떴는지"를 확인하는 용도.
+ */
+async function writeStartupReport(win: BrowserWindow) {
+  await new Promise((r) => setTimeout(r, 4000));
+  const dir = join(__dirname, "..", ".dev");
+  await mkdir(dir, { recursive: true });
+  const image = await win.webContents.capturePage();
+  await writeFile(join(dir, "last-start.png"), image.toPNG());
+  const page = await win.webContents.executeJavaScript(
+    `({ hasDesktopApi: !!window.cp, title: document.title, text: document.body.innerText.slice(0, 500) })`,
+  );
+  const report = { at: new Date().toISOString(), webUrl: WEB_URL, apiUrl: API_URL, platform: process.platform, ...page };
+  await writeFile(join(dir, "last-start.json"), JSON.stringify(report, null, 2));
+}
+
+/** IPC 호출이 자사 화면에서 온 것인지 확인한다. */
+function assertSender(e: Electron.IpcMainInvokeEvent) {
+  const origin = e.senderFrame ? new URL(e.senderFrame.url).origin : "";
+  if (origin !== ALLOWED_ORIGIN) throw new Error("허용되지 않은 호출입니다");
+}
+
+ipcMain.handle("agent:checkEnvironment", async (e) => {
+  assertSender(e);
+  return checkEnvironment();
+});
+
+/**
+ * 기획서 → 티켓 초안: 템플릿을 받아 로컬 Claude Code 스킬로 변환하고 서버에 업로드한다.
+ * userId는 개발용 인증(x-user-id)이며 GitHub OAuth 도입 시 토큰으로 바뀐다.
+ */
+ipcMain.handle(
+  "agent:runTicketSkill",
+  async (
+    e,
+    args: { projectId: string; specId: string; userId: string; title: string; body: string; basedOnDraftId?: string },
+  ) => {
+    assertSender(e);
+    const { jsonSchema } = (await apiFetch(`/projects/${args.projectId}/ticket-template`, args.userId).catch((err: Error) => {
+      throw new Error(`티켓 템플릿을 받을 수 없습니다: ${err.message}`);
+    })) as { jsonSchema: Record<string, unknown> };
+
+    // 다시 만들기: 답변은 화면이 넘긴 값이 아니라 서버에 저장된 값을 쓴다. 팀장이 보는 답변과 Claude가 받은 답변이 같게.
+    // 다시 만들기: 답변·팀장 의견은 화면이 넘긴 값이 아니라 서버에 저장된 값을 쓴다. 팀장이 보는 내용과 Claude가 받는 내용이 같게.
+    let extra: ReturnType<typeof regenerationInput> | undefined;
+    if (args.basedOnDraftId) {
+      const drafts = await apiFetch(`/projects/${args.projectId}/specs/${args.specId}/drafts`, args.userId);
+      extra = regenerationInput(drafts as unknown as DraftLineage[], args.basedOnDraftId);
+    }
+
+    const { output } = await runTicketSkill({
+      specTitle: args.title,
+      specBody: args.body,
+      ...extra,
+      jsonSchema,
+      skillFile: SKILL_FILE,
+      // 개발 모드에서만 실패 원인 확인용 기록을 apps/desktop/.dev 에 남긴다.
+      debug: app.isPackaged ? undefined : { dir: join(__dirname, "..", ".dev") },
+    });
+
+    return apiFetch(`/projects/${args.projectId}/specs/${args.specId}/drafts`, args.userId, {
+      method: "POST",
+      body: { output, generatedBy: "skill", skillVersion: "ticket-template@2", basedOnDraftId: args.basedOnDraftId },
+    }).catch((err: Error) => {
+      throw new Error(`초안 업로드 실패: ${err.message}`);
+    });
+  },
+);
+
+/**
+ * GitHub 로그인: 시스템 브라우저로 로그인하고, 받은 세션 토큰을 이 앱의 쿠키 저장소에 넣는다.
+ * 쿠키는 HttpOnly라 화면(렌더러)의 스크립트는 읽을 수 없고, API 호출에만 실린다.
+ */
+ipcMain.handle("auth:login", async (e) => {
+  assertSender(e);
+  const qaLogin = !app.isPackaged ? process.env.CP_QA_LOGIN_AS : undefined;
+  const result = await desktopLogin({
+    apiUrl: API_URL,
+    open: async (url) => {
+      if (!url.startsWith(`${API_URL}/auth/github/start?`)) throw new Error("허용되지 않은 로그인 주소입니다");
+      if (qaLogin) {
+        // 자동 QA 전용(개발 빌드에서만): 브라우저 대신 리다이렉트를 따라가 가짜 GitHub 로그인을 끝낸다.
+        await fetch(`${url}&login=${encodeURIComponent(qaLogin)}`);
+        return;
+      }
+      await shell.openExternal(url);
+    },
+  });
+  await session.defaultSession.cookies.set({
+    url: API_URL,
+    name: result.cookieName ?? "cp_session",
+    value: result.token,
+    httpOnly: true,
+    sameSite: "lax",
+    secure: API_URL.startsWith("https://"),
+    expirationDate: Math.floor(Date.parse(result.expiresAt) / 1000),
+  });
+});
+
+/**
+ * 티켓의 draft 브랜치를 내 PC 작업 폴더로 가져오거나 최신으로 맞춘다.
+ * 서버에서 읽기 전용 토큰(이 저장소 하나, 1시간)을 받아 그때만 git에 넘기고 저장하지 않는다.
+ */
+ipcMain.handle("workspace:sync", async (e, args: { projectId: string; ticketId: string; userId?: string }) => {
+  assertSender(e);
+  return syncTicket(args);
+});
+
+async function syncTicket(args: { projectId: string; ticketId: string; userId?: string }) {
+  const detail = (await apiFetch(`/projects/${args.projectId}/tickets/${args.ticketId}`, args.userId)) as {
+    ticket: { branch: string | null; key: string };
+  };
+  if (!detail.ticket.branch) throw new Error("이 티켓에는 아직 draft 브랜치가 없습니다");
+  const t = (await apiFetch(`/projects/${args.projectId}/github/read-token`, args.userId, { method: "POST" })) as {
+    token: string;
+    cloneUrl: string;
+    fullName: string;
+  };
+  try {
+    return await syncWorkspace({
+      root: workspaceRoot(),
+      fullName: t.fullName,
+      cloneUrl: t.cloneUrl,
+      branch: detail.ticket.branch,
+      token: t.token,
+    });
+  } catch (err) {
+    // 로컬 변경 보호로 멈춘 것은 사용자가 바로 이해할 수 있게 그대로 보여 준다.
+    if (err instanceof SyncBlocked) throw new Error(err.message);
+    throw err;
+  }
+}
+
+// ───────────── Herdr 연동: Control Plane이 Herdr 탭을 열고, 에이전트 상태를 티켓에 알린다 ─────────────
+
+const herdrExec: Exec = (bin, args) =>
+  new Promise((ok) =>
+    execFile(bin, args, { windowsHide: true, maxBuffer: 16 << 20, timeout: 20_000 }, (err, out, errOut) => ok({ ok: !err, out: String(out), err: String(errOut) })),
+  );
+type Watch = { projectId: string; ticketId: string; userId?: string; key: string; last: AgentState | null; turn?: number };
+const watchFile = () => join(app.getPath("userData"), "herdr-watch.json");
+let watches: Watch[] = [];
+try {
+  watches = JSON.parse(readFileSync(watchFile(), "utf8")) as Watch[];
+} catch {
+  watches = [];
+}
+const saveWatches = () => void writeFile(watchFile(), JSON.stringify(watches)).catch(() => undefined);
+
+/** Herdr가 이 PC에 있는가 (화면에 "Herdr에서 작업 시작" 버튼을 보일지) */
+ipcMain.handle("herdr:available", (e) => {
+  assertSender(e);
+  return { available: !!findHerdr() };
+});
+
+/** 티켓 작업을 Herdr에서 시작: 동기화 → 티켓 맥락 파일 → Herdr 탭(작업 폴더, Claude Code) → 상태 지켜보기 */
+ipcMain.handle("herdr:start", async (e, args: { projectId: string; ticketId: string; userId?: string }) => {
+  assertSender(e);
+  const bins = findHerdr();
+  if (!bins) throw new Error("이 PC에서 Herdr 앱을 찾지 못했습니다. Herdr를 설치하거나 HERDR_APP_BIN에 위치를 알려 주세요");
+  const synced = await syncTicket(args);
+  const detail = (await apiFetch(`/projects/${args.projectId}/tickets/${args.ticketId}`, args.userId)) as {
+    ticket: Parameters<typeof ticketContext>[0];
+  };
+  const t = detail.ticket;
+  const ctxFile = writeContextFile(t.key, ticketContext(t, { dir: synced.dir }));
+  const tab = await openTicketTab(herdrExec, bins, { key: t.key, folder: synced.dir, contextFile: ctxFile });
+  if (!watches.some((w) => w.ticketId === args.ticketId)) watches.push({ ...args, key: t.key, last: null });
+  saveWatches();
+  void herdrTick();
+  return { ...tab, dir: synced.dir, action: synced.action };
+});
+
+let ticking = false;
+async function herdrTick() {
+  if (ticking || !watches.length) return;
+  const bins = findHerdr();
+  if (!bins) return;
+  ticking = true;
+  try {
+    const changes = await pollStates(herdrExec, bins, watches);
+    for (const c of changes) {
+      const w = watches.find((x) => x.key === c.key)!;
+      try {
+        await apiFetch(`/projects/${w.projectId}/tickets/${w.ticketId}/agent`, w.userId, { method: "POST", body: { state: c.state, tool: "herdr" } });
+        w.last = c.state;
+        if (c.turn !== undefined) w.turn = c.turn;
+      } catch {
+        /* 서버가 잠깐 꺼져 있으면 다음에 다시 */
+      }
+    }
+    // 탭이 닫혀 멈춘 티켓은 그만 지켜본다
+    watches = watches.filter((w) => w.last !== "stopped");
+    if (changes.length) saveWatches();
+  } catch {
+    /* Herdr가 꺼져 있으면 다음에 다시 */
+  } finally {
+    ticking = false;
+  }
+}
+setInterval(() => void herdrTick(), 5000).unref();
+
+// ───────────── Control Plane 안에서 보기 (선택안 C): 티켓의 Herdr 터미널에 붙어 화면에 그린다 ─────────────
+// node-pty(Windows용 미리 빌드된 파일 포함)로 `hc attach <터미널>`을 돌린다. 창을 닫으면 붙기만 끝나고 에이전트는 Herdr에서 계속 돈다.
+
+interface Pty {
+  onData(cb: (d: string) => void): void;
+  onExit(cb: (e: { exitCode: number }) => void): void;
+  write(d: string): void;
+  resize(cols: number, rows: number): void;
+  kill(): void;
+}
+type Spawn = (file: string, args: string[], opts: { name: string; cols: number; rows: number; cwd: string; env: NodeJS.ProcessEnv }) => Pty;
+let ptySpawn: Spawn | null | undefined;
+function loadPty(): Spawn | null {
+  if (ptySpawn !== undefined) return ptySpawn;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    ptySpawn = (require("node-pty") as { spawn: Spawn }).spawn;
+  } catch {
+    ptySpawn = null;
+  }
+  return ptySpawn;
+}
+const terms = new Map<string, { pty: Pty; owner: Electron.WebContents }>();
+const clampDim = (n: unknown, lo: number, hi: number, d: number) => (typeof n === "number" && Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.floor(n))) : d);
+
+ipcMain.handle("term:available", (e) => {
+  assertSender(e);
+  const bins = findHerdr();
+  return { available: !!bins?.hc && !!loadPty() };
+});
+
+/** 티켓의 Herdr 터미널에 붙는다. 반환한 id로 쓰기·크기·닫기 */
+ipcMain.handle("term:open", async (e, args: { projectId: string; ticketId: string; userId?: string; cols?: number; rows?: number }) => {
+  assertSender(e);
+  const bins = findHerdr();
+  const spawn = loadPty();
+  if (!bins?.hc || !spawn) throw new Error("이 PC에서 Herdr 코어(hc)나 터미널 모듈을 찾지 못했습니다");
+  const detail = (await apiFetch(`/projects/${args.projectId}/tickets/${args.ticketId}`, args.userId)) as { ticket: { key: string } };
+  const cmd = await attachCommand(herdrExec, bins, detail.ticket.key);
+  if (!cmd) throw new Error(`Herdr에 ${detail.ticket.key} 탭이 없습니다. 먼저 "Herdr에서 작업 시작"을 누르세요`);
+  const id = randomUUID();
+  const pty = spawn(cmd.file, cmd.args, {
+    name: "xterm-256color",
+    cols: clampDim(args.cols, 20, 400, 120),
+    rows: clampDim(args.rows, 5, 200, 32),
+    cwd: app.getPath("home"),
+    env: process.env,
+  });
+  const owner = e.sender;
+  terms.set(id, { pty, owner });
+  pty.onData((d) => {
+    if (!owner.isDestroyed()) owner.send("term:data", id, d);
+  });
+  pty.onExit(({ exitCode }) => {
+    terms.delete(id);
+    if (!owner.isDestroyed()) owner.send("term:exit", id, exitCode);
+  });
+  owner.once("destroyed", () => {
+    terms.get(id)?.pty.kill();
+    terms.delete(id);
+  });
+  return { id, terminal: cmd.terminal, key: detail.ticket.key };
+});
+
+ipcMain.on("term:write", (e, id: string, data: string) => {
+  const t = terms.get(id);
+  if (t && t.owner === e.sender && typeof data === "string" && data.length <= 64 * 1024) t.pty.write(data);
+});
+ipcMain.on("term:resize", (e, id: string, cols: number, rows: number) => {
+  const t = terms.get(id);
+  if (t && t.owner === e.sender) t.pty.resize(clampDim(cols, 20, 400, 120), clampDim(rows, 5, 200, 32));
+});
+ipcMain.handle("term:close", (e, id: string) => {
+  assertSender(e);
+  const t = terms.get(id);
+  if (t && t.owner === e.sender) {
+    t.pty.kill();
+    terms.delete(id);
+  }
+  return { closed: true };
+});
+
+/** 제출 대상: 티켓의 draft 브랜치와 연결된 저장소 이름 */
+async function submitTarget(args: { projectId: string; ticketId: string; userId?: string }) {
+  const detail = (await apiFetch(`/projects/${args.projectId}/tickets/${args.ticketId}`, args.userId)) as {
+    ticket: { branch: string | null };
+  };
+  if (!detail.ticket.branch) throw new Error("이 티켓에는 아직 draft 브랜치가 없습니다");
+  const gh = (await apiFetch(`/projects/${args.projectId}/github`, args.userId)) as { link?: { fullName: string } | null };
+  if (!gh.link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
+  return { branch: detail.ticket.branch, fullName: gh.link.fullName };
+}
+
+const blocked = (err: unknown): never => {
+  if (err instanceof SyncBlocked) throw new Error(err.message);
+  throw err;
+};
+
+/** 제출 전 미리보기: 바뀐 파일 목록 (내용은 보내지 않는다) */
+ipcMain.handle("workspace:changes", async (e, args: { projectId: string; ticketId: string; userId?: string }) => {
+  assertSender(e);
+  const target = await submitTarget(args);
+  const r = await collectChanges({ root: workspaceRoot(), ...target }).catch(blocked);
+  return { baseSha: r.baseSha, changes: r.changes.map(({ path, action, bytes }) => ({ path, action, bytes })) };
+});
+
+/** 작업 폴더의 변경을 티켓에 제출한다. 서버가 GitHub 원본과 비교해 diff를 만든다. */
+ipcMain.handle(
+  "workspace:submit",
+  async (e, args: { projectId: string; ticketId: string; userId?: string; message: string }) => {
+    assertSender(e);
+    const target = await submitTarget(args);
+    const r = await collectChanges({ root: workspaceRoot(), ...target }).catch(blocked);
+    if (r.changes.length === 0) throw new Error("바뀐 파일이 없습니다");
+    return apiFetch(`/projects/${args.projectId}/tickets/${args.ticketId}/submissions`, args.userId, {
+      method: "POST",
+      body: {
+        baseSha: r.baseSha,
+        message: args.message,
+        changes: r.changes.map(({ path, action, contentBase64 }) => ({ path, action, contentBase64 })),
+      },
+    });
+  },
+);
+
+/** 티켓 작업 폴더를 탐색기(Finder)로 연다. 경로는 화면이 아니라 서버의 티켓·저장소 정보로 다시 계산한다. */
+ipcMain.handle("workspace:open", async (e, args: { projectId: string; ticketId: string; userId?: string }) => {
+  assertSender(e);
+  const t = await submitTarget(args);
+  const err = await shell.openPath(ticketDir(workspaceRoot(), t.fullName, t.branch));
+  if (err) throw new Error(`폴더를 열 수 없습니다: ${err}`);
+});
+
+void app.whenReady().then(() => {
+  // macOS 개발 실행에서는 Dock에 Electron 기본 아이콘이 뜨므로 직접 바꾼다.
+  app.dock?.setIcon(APP_ICON);
+  createWindow();
+});
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});

@@ -1,0 +1,1 @@
+ALTER TABLE "spec_drafts" ADD COLUMN "decision_note" text;

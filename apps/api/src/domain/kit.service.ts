@@ -1,0 +1,134 @@
+/**
+ * 공통 Claude Code 키트를 연결된 저장소에 PR 로 넣는다 (GitHub App).
+ * 기본 브랜치의 파일을 읽어 옵션을 짐작하고(@cp/kit detect), 넣을 파일을 계획한 뒤(plan),
+ * control-plane/claude-kit 브랜치에 커밋 하나로 올리고 PR 을 연다. 머지는 사람이 한다.
+ * 권한: 보기·넣기 모두 repo.manage (팀장).
+ */
+import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan } from "@cp/kit";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import type { Db } from "../db/client.js";
+import { repoLinks } from "../db/schema.js";
+import { GithubError, type GithubAppClient } from "../github/app-client.js";
+import { type Actor, require } from "./access.js";
+import { invalid } from "./errors.js";
+
+export const KIT_BRANCH = "control-plane/claude-kit";
+
+const cmd = z.string().trim().max(300);
+export const InstallKit = z.object({
+  modules: z.array(z.enum(Object.keys(MODULES) as [KitModule, ...KitModule[]])).min(1, "넣을 묶음을 하나 이상 고르세요"),
+  checkCommand: cmd.optional(),
+  lintCommand: cmd.optional(),
+  testCommand: cmd.optional(),
+  protectedBranches: z.array(z.string().trim().min(1).max(100)).max(10).optional(),
+  dbGuard: z.boolean().optional(),
+});
+
+/** 계획에 필요한 파일만 읽는다 */
+const PROBE = ["package.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", ".nvmrc", "drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js"];
+
+export class KitService {
+  constructor(
+    private readonly db: Db,
+    private readonly gh: GithubAppClient | null,
+  ) {}
+
+  private why(e: unknown) {
+    if (e instanceof GithubError) {
+      if (e.status === 403 || (e.status === 422 && /not granted/i.test(e.message)))
+        return `GitHub App 권한이 모자랍니다 (${e.message}). App 설정에서 Contents·Pull requests·Workflows 를 Read and write 로 켜고 설치 화면에서 수락하세요`;
+      return `GitHub 오류 ${e.status}: ${e.message}`;
+    }
+    return (e as Error).message;
+  }
+
+  private async ctx(actor: Actor) {
+    require(actor, "repo.manage");
+    if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
+    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    if (!link) throw invalid("먼저 설정 → GitHub 저장소에서 저장소를 연결하세요");
+    return { gh: this.gh, link, ids: [link.installationId, link.repoId, link.fullName] as const };
+  }
+
+  /** 기본 브랜치의 파일을 읽는 함수 (계획에 쓰이는 파일만 미리 받아 둔다) */
+  private async reader(actor: Actor) {
+    const { gh, link, ids } = await this.ctx(actor);
+    const head = await gh.branchSha(...ids, link.defaultBranch);
+    const { files } = await gh.treeOf(...ids, head);
+    const want = new Set([...PROBE, ...plan({ ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] }, () => null).map((f) => f.path)]);
+    const text = new Map<string, string>();
+    await Promise.all(
+      [...want].filter((p) => files.has(p)).map(async (p) => {
+        text.set(p, (await gh.blob(...ids, files.get(p)!)).toString("utf8"));
+      }),
+    );
+    return { read: (p: string) => text.get(p) ?? null, link, gh, ids, head };
+  }
+
+  /** 지금 상태와, 넣으면 바뀔 파일 미리 보기 */
+  async status(actor: Actor) {
+    const { read, link, gh, ids } = await this.reader(actor).catch((e) => {
+      throw e instanceof GithubError ? invalid(this.why(e)) : e;
+    });
+    const options = detect(read);
+    const files = plan(options, read);
+    const pull = await gh.findPull(...ids, KIT_BRANCH, link.defaultBranch).catch(() => null);
+    return {
+      repo: link.fullName,
+      branch: link.defaultBranch,
+      installed: installedVersion(read),
+      latest: KIT_VERSION,
+      options,
+      modules: MODULES,
+      files: files.map(({ path, action, note }) => ({ path, action, note: note ?? null })),
+      pull,
+    };
+  }
+
+  async install(actor: Actor, input: z.infer<typeof InstallKit>) {
+    const r = await this.reader(actor).catch((e) => {
+      throw e instanceof GithubError ? invalid(this.why(e)) : e;
+    });
+    const { read, link, gh, ids, head } = r;
+    const options = { ...detect(read), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as ReturnType<typeof detect>;
+    const todo = changes(plan(options, read));
+    if (!todo.length) return { ok: true, pull: null, files: [], message: `${link.defaultBranch} 에 이미 최신 키트가 있습니다` };
+    try {
+      await gh.createBranch(...ids, KIT_BRANCH, head);
+      const branchHead = await gh.branchSha(...ids, KIT_BRANCH);
+      const { tree } = await gh.treeOf(...ids, branchHead);
+      await gh.commitChanges(...ids, {
+        branch: KIT_BRANCH,
+        baseSha: branchHead,
+        baseTree: tree,
+        message: `Control Plane 공통 키트 v${KIT_VERSION} 넣기 (${input.modules.join(", ")})`,
+        author: { name: "Control Plane", email: "control-plane@users.noreply.github.com" },
+        changes: todo.map((f) => ({ path: f.path, contentBase64: Buffer.from(f.text, "utf8").toString("base64"), ...(f.executable ? { mode: "100755" } : {}) })),
+      });
+      const pull = await gh.openPull(...ids, {
+        head: KIT_BRANCH,
+        base: link.defaultBranch,
+        title: `Control Plane 공통 키트 v${KIT_VERSION}`,
+        body: [
+          "Control Plane 이 만든 PR 입니다. 머지하면 이 저장소에서 Claude Code 를 쓸 때 공통 규칙·스킬·안전 훅이 켜집니다.",
+          "",
+          ...input.modules.map((m) => `- **${MODULES[m].label}**: ${MODULES[m].detail}`),
+          "",
+          "| 파일 | 변경 |",
+          "|---|---|",
+          ...todo.map((f) => `| \`${f.path}\` | ${{ create: "새로", update: "고침", merge: "합침" }[f.action as "create"]}${f.note ? ` - ${f.note}` : ""} |`),
+          "",
+          `검사 명령: 타입 \`${options.checkCommand || "없음"}\` · 린트 \`${options.lintCommand || "없음"}\` · 시험 \`${options.testCommand || "없음"}\` (\`.claude/kit.json\` 에서 고칠 수 있습니다)`,
+          ...(input.modules.includes("githooks") ? ["", "push 전 검사를 켜려면 각자 한 번: `git config core.hooksPath .githooks` (또는 `cplane kit`)"] : []),
+          "",
+          "훅은 Node 로 돌아 Windows·macOS·Linux 에서 같게 동작합니다. 머지 전에 내용을 확인하세요.",
+        ].join("\n"),
+      });
+      return { ok: true, pull, files: todo.map((f) => ({ path: f.path, action: f.action })), message: `PR #${pull.number}${pull.created ? "을 열었습니다" : "을 갱신했습니다"}. 머지하면 들어갑니다` };
+    } catch (e) {
+      if (e instanceof GithubError) throw invalid(this.why(e));
+      throw e;
+    }
+  }
+}

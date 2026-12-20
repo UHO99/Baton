@@ -1,0 +1,615 @@
+/**
+ * 4단계 GitHub 연동.
+ * - 설치: 팀장이 설치를 시작하고, 돌아올 때 "그 사용자가 이 설치에 접근할 수 있는지"를 GitHub에 확인한 뒤 조직에 연결한다.
+ *   (설치 번호는 주소창으로 누구나 바꿔 보낼 수 있으므로, 확인 없이 받으면 남의 저장소를 연결할 수 있다)
+ * - 저장소 연결, 기본 브랜치 보호(Ruleset), 티켓 draft 브랜치, 읽기 전용 토큰
+ * - 웹훅: 서명 검증 + 중복 제거 후 PR·푸시 이벤트로 티켓 상태를 바꾼다.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { and, eq, gt, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { draftBranchName } from "@cp/shared";
+import type { Db } from "../db/client.js";
+import { ApprovalsService } from "./approvals.service.js";
+import {
+  githubInstallations,
+  githubInstallStates,
+  projects,
+  repoLinks,
+  submissions,
+  ticketEvents,
+  tickets,
+  users,
+  webhookDeliveries,
+} from "../db/schema.js";
+import { type GithubAppClient, GithubError, verifyWebhookSignature } from "../github/app-client.js";
+import { type Actor, require } from "./access.js";
+import { assertId, conflict, DomainError, forbidden, invalid, notFound } from "./errors.js";
+
+const hash = (v: string) => createHash("sha256").update(v).digest("hex");
+
+function notConfigured(): never {
+  throw new DomainError("not_found", "GitHub App이 설정되지 않았습니다. 관리자에게 GITHUB_APP_ID 등 설정을 요청하세요");
+}
+
+/** GitHub API 오류를 사용자에게 보일 도메인 오류로 바꾼다. */
+function wrap(e: unknown): never {
+  if (e instanceof GithubError) {
+    if (e.status === 403 || e.status === 401) {
+      throw forbidden(`GitHub이 거부했습니다: ${e.message}. App 권한(Contents·Administration)을 확인하세요`);
+    }
+    if (e.status === 404) throw notFound(`GitHub에서 찾을 수 없습니다: ${e.message}`);
+    throw invalid(`GitHub 오류: ${e.message}`);
+  }
+  throw e;
+}
+
+export class GithubService {
+  constructor(
+    private readonly db: Db,
+    private readonly gh: GithubAppClient | null,
+  ) {}
+
+  private client(): GithubAppClient {
+    return this.gh ?? notConfigured();
+  }
+
+  // ───────────── 설치 ─────────────
+
+  private async newState(actor: Actor, redirect: string): Promise<string> {
+    require(actor, "repo.manage");
+    this.client();
+    const state = randomBytes(32).toString("base64url");
+    await this.db.insert(githubInstallStates).values({
+      stateHash: hash(state),
+      projectId: actor.projectId,
+      userId: actor.userId,
+      redirect,
+      expiresAt: new Date(Date.now() + 30 * 60_000),
+    });
+    return state;
+  }
+
+  /** 팀장이 App 설치를 시작한다. 설치 후 setup 주소로 돌아오면 state로 요청자를 확인한다. */
+  async installUrl(actor: Actor, redirect: string): Promise<string> {
+    const state = await this.newState(actor, redirect);
+    const gh = this.client();
+    return `${gh.cfg.webBase}/apps/${gh.cfg.slug}/installations/new?state=${encodeURIComponent(state)}`;
+  }
+
+  /**
+   * 이미 GitHub에 설치된 App을 이 조직으로 가져온다. (다시 설치하지 않고)
+   * App 사용자 인증을 거쳐 돌아오면, 그 사용자가 접근할 수 있는 설치만 후보로 삼는다.
+   */
+  async connectUrl(actor: Actor, redirect: string): Promise<string> {
+    return this.client().authorizeUrl(await this.newState(actor, redirect));
+  }
+
+  /** 설치를 조직에 붙인다. 다른 조직 것이면 오류 문구를 돌려준다. */
+  private async attach(orgId: string, userId: string, inst: { id: number; account: string }): Promise<string | null> {
+    const [existing] = await this.db.select().from(githubInstallations).where(eq(githubInstallations.installationId, inst.id));
+    if (existing && existing.orgId !== orgId) return "이 설치는 이미 다른 조직에 연결되어 있습니다";
+    if (!existing) {
+      await this.db.insert(githubInstallations).values({ installationId: inst.id, orgId, accountLogin: inst.account, createdBy: userId });
+    }
+    return null;
+  }
+
+  /** GitHub 설치 화면(또는 App 사용자 인증)에서 돌아왔을 때. 돌아갈 웹 주소를 돌려준다. */
+  async completeInstall(q: { installation_id?: string; state?: string; code?: string }): Promise<string> {
+    const gh = this.client();
+    if (!q.state) throw invalid("state가 없습니다. 설정 화면에서 설치를 다시 시작하세요");
+    const [st] = await this.db
+      .update(githubInstallStates)
+      .set({ usedAt: new Date() })
+      .where(
+        and(
+          eq(githubInstallStates.stateHash, hash(q.state)),
+          isNull(githubInstallStates.usedAt),
+          gt(githubInstallStates.expiresAt, new Date()),
+        ),
+      )
+      .returning();
+    if (!st) throw invalid("설치 요청이 만료되었거나 이미 처리되었습니다. 설정 화면에서 다시 시작하세요");
+    const back = (params: Record<string, string>) => {
+      const u = new URL(st.redirect);
+      for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+      return u.toString();
+    };
+    const [p] = await this.db.select({ orgId: projects.orgId }).from(projects).where(eq(projects.id, st.projectId));
+    const orgId = p!.orgId;
+
+    // 설치 번호 없이 code만 왔다 = "이미 설치한 App 가져오기" (App 사용자 인증)
+    if (!q.installation_id && q.code) {
+      try {
+        const all = await gh.userInstallations(q.code);
+        const mineOrFree: { id: number; account: string }[] = [];
+        for (const i of all) {
+          const [ex] = await this.db.select().from(githubInstallations).where(eq(githubInstallations.installationId, i.id));
+          if (!ex || ex.orgId === orgId) mineOrFree.push(i);
+        }
+        if (!mineOrFree.length) {
+          return back({
+            github_error: all.length
+              ? "이 계정이 접근할 수 있는 설치는 모두 다른 조직에 연결되어 있습니다"
+              : "이 GitHub 계정으로 접근할 수 있는 App 설치가 없습니다. 'GitHub App 설치'로 먼저 설치하세요",
+          });
+        }
+        if (mineOrFree.length === 1) {
+          await this.attach(orgId, st.userId, mineOrFree[0]!);
+          return back({ github: "installed" });
+        }
+        // 여럿이면 화면에서 고르게 한다. 후보는 GitHub이 확인해 준 것만 저장해 둔다.
+        await this.db.update(githubInstallStates).set({ candidates: mineOrFree }).where(eq(githubInstallStates.stateHash, st.stateHash));
+        return back({ github_pick: q.state });
+      } catch (e) {
+        return back({ github_error: (e as Error).message });
+      }
+    }
+
+    const id = Number(q.installation_id);
+    if (!Number.isSafeInteger(id) || id <= 0) return back({ github_error: "설치 번호가 없습니다" });
+    if (!q.code) {
+      return back({ github_error: "GitHub App 설정에서 'Request user authorization (OAuth) during installation'을 켜야 합니다" });
+    }
+    try {
+      // 이 사용자가 실제로 이 설치에 접근할 수 있는지 GitHub에 확인한다.
+      const mine = await gh.userInstallationIds(q.code);
+      if (!mine.includes(id)) return back({ github_error: "이 설치에 접근 권한이 없는 계정입니다" });
+      const inst = await gh.installation(id);
+      const err = await this.attach(orgId, st.userId, { id, account: inst.account.login });
+      return back(err ? { github_error: err } : { github: "installed" });
+    } catch (e) {
+      return back({ github_error: (e as Error).message });
+    }
+  }
+
+  /** "가져오기"에서 고를 설치가 여럿일 때의 후보. 요청한 본인·프로젝트만, 30분 안에 볼 수 있다 */
+  private async pickRow(actor: Actor, token: string) {
+    require(actor, "repo.manage");
+    const [st] = await this.db
+      .select()
+      .from(githubInstallStates)
+      .where(
+        and(
+          eq(githubInstallStates.stateHash, hash(token)),
+          eq(githubInstallStates.userId, actor.userId),
+          eq(githubInstallStates.projectId, actor.projectId),
+          gt(githubInstallStates.expiresAt, new Date()),
+        ),
+      );
+    if (!st?.candidates) throw notFound("고를 설치가 없거나 시간이 지났습니다. '이미 설치한 App 가져오기'를 다시 누르세요");
+    return st;
+  }
+
+  async pickCandidates(actor: Actor, token: string) {
+    return (await this.pickRow(actor, token)).candidates!;
+  }
+
+  async pick(actor: Actor, token: string, installationIds: number[]) {
+    const st = await this.pickRow(actor, token);
+    const chosen = st.candidates!.filter((c) => installationIds.includes(c.id));
+    if (!chosen.length || chosen.length !== new Set(installationIds).size) throw invalid("후보에 없는 설치입니다");
+    const errors: string[] = [];
+    for (const c of chosen) {
+      const err = await this.attach(actor.orgId, actor.userId, c);
+      if (err) errors.push(`${c.account}: ${err}`);
+    }
+    await this.db.update(githubInstallStates).set({ candidates: null }).where(eq(githubInstallStates.stateHash, st.stateHash));
+    if (errors.length) throw conflict(errors.join(", "));
+    return { installations: chosen };
+  }
+
+  // ───────────── 저장소 ─────────────
+
+  async status(actor: Actor) {
+    if (!this.gh) return { configured: false as const };
+    const installs = await this.db.select().from(githubInstallations).where(eq(githubInstallations.orgId, actor.orgId));
+    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    return {
+      configured: true as const,
+      installations: installs.map((i) => ({ id: i.installationId, account: i.accountLogin, lastWebhookAt: i.lastWebhookAt })),
+      link: link
+        ? { fullName: link.fullName, defaultBranch: link.defaultBranch, protected: link.rulesetId !== null }
+        : null,
+    };
+  }
+
+  async repos(actor: Actor) {
+    require(actor, "repo.manage");
+    const gh = this.client();
+    const installs = await this.db.select().from(githubInstallations).where(eq(githubInstallations.orgId, actor.orgId));
+    const out: { installationId: number; id: number; fullName: string; defaultBranch: string; private: boolean }[] = [];
+    try {
+      for (const i of installs) {
+        for (const r of await gh.repos(i.installationId)) {
+          out.push({ installationId: i.installationId, id: r.id, fullName: r.full_name, defaultBranch: r.default_branch, private: r.private });
+        }
+      }
+    } catch (e) {
+      wrap(e);
+    }
+    return out.sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+
+  async link(actor: Actor, input: { installationId: number; repoId: number }) {
+    require(actor, "repo.manage");
+    const [inst] = await this.db
+      .select()
+      .from(githubInstallations)
+      .where(and(eq(githubInstallations.installationId, input.installationId), eq(githubInstallations.orgId, actor.orgId)));
+    if (!inst) throw forbidden("이 조직에 연결된 설치가 아닙니다");
+    // 설치가 실제로 접근할 수 있는 저장소인지 GitHub 목록으로 확인한다. (요청 값을 그대로 믿지 않는다)
+    let repo;
+    try {
+      repo = (await this.client().repos(inst.installationId)).find((r) => r.id === input.repoId);
+    } catch (e) {
+      wrap(e);
+    }
+    if (!repo) throw notFound("설치된 App이 접근할 수 없는 저장소입니다");
+    const [taken] = await this.db
+      .select({ projectId: repoLinks.projectId })
+      .from(repoLinks)
+      .where(and(eq(repoLinks.repoId, repo.id), sql`${repoLinks.projectId} <> ${actor.projectId}`));
+    if (taken) throw conflict("이 저장소는 이미 다른 프로젝트에 연결되어 있습니다");
+    const values = {
+      projectId: actor.projectId,
+      orgId: actor.orgId,
+      installationId: inst.installationId,
+      repoId: repo.id,
+      fullName: repo.full_name,
+      defaultBranch: repo.default_branch,
+      rulesetId: null,
+      linkedBy: actor.userId,
+    };
+    await this.db.insert(repoLinks).values(values).onConflictDoUpdate({ target: repoLinks.projectId, set: values });
+    return { fullName: repo.full_name, defaultBranch: repo.default_branch, protected: false };
+  }
+
+  private async linkOf(actor: Actor) {
+    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    if (!link) throw notFound("이 프로젝트에 연결된 저장소가 없습니다. 팀장이 설정에서 연결하세요");
+    return link;
+  }
+
+  /** 기본 브랜치 보호 규칙을 건다. 이미 걸려 있으면 그대로 둔다. */
+  async protect(actor: Actor) {
+    require(actor, "repo.manage");
+    const gh = this.client();
+    const link = await this.linkOf(actor);
+    try {
+      if (link.rulesetId !== null) {
+        try {
+          const r = await gh.ruleset(link.installationId, link.repoId, link.fullName, link.rulesetId);
+          if (r.enforcement === "active") return { protected: true, rulesetId: r.id, created: false };
+        } catch (e) {
+          // 누가 GitHub에서 규칙을 지웠으면 다시 만든다.
+          if (!(e instanceof GithubError && e.status === 404)) throw e;
+        }
+      }
+      const r = await gh.createDefaultBranchRuleset(link.installationId, link.repoId, link.fullName);
+      await this.db.update(repoLinks).set({ rulesetId: r.id }).where(eq(repoLinks.projectId, actor.projectId));
+      return { protected: true, rulesetId: r.id, created: true };
+    } catch (e) {
+      wrap(e);
+    }
+  }
+
+  // ───────────── 티켓 브랜치·토큰 ─────────────
+
+  /**
+   * 티켓의 draft 브랜치를 기본 브랜치에서 만든다. 이름: draft/<티켓키>-<담당자 GitHub 아이디>
+   * 팀장·개발자, 또는 그 티켓의 담당자만 만들 수 있다.
+   */
+  async createBranch(actor: Actor, ticketId: string) {
+    assertId(ticketId, "티켓");
+    const [t] = await this.db
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), eq(tickets.projectId, actor.projectId)));
+    if (!t) throw notFound("티켓이 없습니다");
+    if (actor.role === "planner" && t.assigneeId !== actor.userId) throw forbidden("자기 티켓의 브랜치만 만들 수 있습니다");
+    if (!t.assigneeId) throw invalid("담당자를 먼저 정하세요. 브랜치 이름에 담당자 아이디가 들어갑니다");
+    if (t.status === "done" || t.status === "cancelled") throw conflict("완료·취소된 티켓에는 브랜치를 만들 수 없습니다");
+    const link = await this.linkOf(actor);
+    const [owner] = await this.db.select({ login: users.githubLogin }).from(users).where(eq(users.id, t.assigneeId));
+    const name = t.branch ?? draftBranchName(t.key, owner!.login);
+    const gh = this.client();
+    let created: boolean;
+    try {
+      const sha = await gh.branchSha(link.installationId, link.repoId, link.fullName, link.defaultBranch);
+      created = (await gh.createBranch(link.installationId, link.repoId, link.fullName, name, sha)).created;
+    } catch (e) {
+      wrap(e);
+    }
+    if (!t.branch) {
+      await this.db.update(tickets).set({ branch: name, version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
+      await this.db.insert(ticketEvents).values({
+        orgId: actor.orgId,
+        ticketId: t.id,
+        type: "branch_created",
+        actorId: actor.userId,
+        payload: { branch: name, repo: link.fullName },
+      });
+    }
+    return { branch: name, created, url: `${gh.cfg.webBase}/${link.fullName}/tree/${name}` };
+  }
+
+  // ───────────── main 따라잡기·충돌 경고 ─────────────
+
+  private async ticketWithBranch(actor: Actor, ticketId: string) {
+    assertId(ticketId, "티켓");
+    const [t] = await this.db
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), eq(tickets.projectId, actor.projectId)));
+    if (!t) throw notFound("티켓이 없습니다");
+    if (!t.branch) throw invalid("이 티켓에는 아직 draft 브랜치가 없습니다");
+    return { t, branch: t.branch, link: await this.linkOf(actor) };
+  }
+
+  /**
+   * draft 브랜치가 기본 브랜치(main)보다 얼마나 뒤처졌는지, 겹치는 파일이 있는지 알려 준다.
+   * - mainFiles: draft가 갈라진 뒤 main에서 바뀐 파일
+   * - draftFiles: 이 티켓 draft에서 바뀐 파일 (+ 검토 대기 중인 제출 파일)
+   * - overlap: 둘 다 바뀐 파일 → main을 합칠 때 충돌할 수 있다
+   * - others: 같은 파일을 고치는 다른 진행 중 티켓
+   */
+  async branchStatus(actor: Actor, ticketId: string) {
+    const { t, branch, link } = await this.ticketWithBranch(actor, ticketId);
+    const gh = this.client();
+    try {
+      let fromMain, ofDraft;
+      try {
+        // 두 방향 비교를 동시에 (GitHub 왕복이 느려 화면 대기를 줄인다)
+        [fromMain, ofDraft] = await Promise.all([
+          gh.compare(link.installationId, link.repoId, link.fullName, branch, link.defaultBranch),
+          gh.compare(link.installationId, link.repoId, link.fullName, link.defaultBranch, branch),
+        ]);
+      } catch (e) {
+        if (e instanceof GithubError && e.status === 404) {
+          throw invalid(`draft 브랜치(${branch})를 찾을 수 없거나 ${link.defaultBranch}와 공통 기록이 없어 비교할 수 없습니다`);
+        }
+        throw e;
+      }
+      const pending = await this.db
+        .select({ files: submissions.files })
+        .from(submissions)
+        .where(and(eq(submissions.ticketId, t.id), eq(submissions.status, "pending")));
+      const draftFiles = [...new Set([...ofDraft.files, ...pending.flatMap((p) => p.files.map((f) => f.path))])].sort();
+      const overlap = fromMain.files.filter((f) => draftFiles.includes(f));
+
+      // 같은 파일을 고치는 다른 티켓 (진행 중인 것, 최대 20개)
+      const others: { key: string; title: string; files: string[] }[] = [];
+      if (draftFiles.length) {
+        const open = await this.db
+          .select()
+          .from(tickets)
+          .where(
+            and(
+              eq(tickets.projectId, actor.projectId),
+              sql`${tickets.id} <> ${t.id}`,
+              sql`${tickets.branch} is not null`,
+              notInArray(tickets.status, ["done", "cancelled"]),
+            ),
+          )
+          .limit(20);
+        const results = await Promise.all(
+          open.map(async (o) => {
+            let files: string[] = [];
+            try {
+              files = (await gh.compare(link.installationId, link.repoId, link.fullName, link.defaultBranch, o.branch!)).files;
+            } catch (e) {
+              if (e instanceof GithubError && e.status === 404) return null; // 브랜치가 지워졌거나 비교할 수 없으면 건너뛴다
+              throw e;
+            }
+            const ps = await this.db
+              .select({ files: submissions.files })
+              .from(submissions)
+              .where(and(eq(submissions.ticketId, o.id), eq(submissions.status, "pending")));
+            const all = new Set([...files, ...ps.flatMap((p) => p.files.map((f) => f.path))]);
+            const same = draftFiles.filter((f) => all.has(f));
+            return same.length ? { key: o.key, title: o.title, files: same } : null;
+          }),
+        );
+        for (const r of results) if (r) others.push(r);
+      }
+      return {
+        branch,
+        defaultBranch: link.defaultBranch,
+        behindBy: fromMain.aheadBy,
+        aheadBy: ofDraft.aheadBy,
+        mainFiles: fromMain.files,
+        draftFiles,
+        overlap,
+        others,
+      };
+    } catch (e) {
+      wrap(e);
+    }
+  }
+
+  /**
+   * main의 새 커밋을 draft 브랜치에 합친다. (GitHub 서버에서 합치기 커밋을 만든다)
+   * 검토 대기 중인 제출이 있으면 그 제출의 기준이 바뀌므로 막는다. 겹치는 수정이 있으면 자동으로 합치지 않는다.
+   */
+  async catchUp(actor: Actor, ticketId: string) {
+    const { t, branch, link } = await this.ticketWithBranch(actor, ticketId);
+    if (actor.role === "planner" && t.assigneeId !== actor.userId) throw forbidden("자기 티켓만 main을 합칠 수 있습니다");
+    if (t.status === "done" || t.status === "cancelled") throw conflict("완료·취소된 티켓입니다");
+    const [pending] = await this.db
+      .select({ number: submissions.number })
+      .from(submissions)
+      .where(and(eq(submissions.ticketId, t.id), eq(submissions.status, "pending")));
+    if (pending) throw conflict(`검토 대기 중인 제출 #${pending.number}이 있습니다. 수락·반려된 뒤에 main을 합치세요`);
+    const gh = this.client();
+    let r;
+    try {
+      r = await gh.merge(link.installationId, link.repoId, link.fullName, {
+        base: branch,
+        head: link.defaultBranch,
+        message: `${t.key}: ${link.defaultBranch}의 최신 변경 합치기`,
+      });
+    } catch (e) {
+      wrap(e);
+    }
+    if (r.result === "conflict") {
+      throw conflict(
+        `${link.defaultBranch}와 같은 파일을 서로 다르게 고쳐 자동으로 합칠 수 없습니다. ` +
+          "개발자가 GitHub에서 PR의 충돌 해결(Resolve conflicts)로 정리해야 합니다",
+      );
+    }
+    if (r.result === "merged") {
+      await this.db.update(tickets).set({ version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
+      await this.db.insert(ticketEvents).values({
+        orgId: actor.orgId,
+        ticketId: t.id,
+        type: "main_merged",
+        actorId: actor.userId,
+        payload: { branch, from: link.defaultBranch, sha: r.sha },
+      });
+    }
+    return r.result === "merged" ? { result: "merged" as const, sha: r.sha } : { result: "upToDate" as const };
+  }
+
+  /**
+   * 데스크톱 clone용 읽기 전용 토큰. 이 저장소 하나, contents:read 권한만 담는다. (1시간 만료)
+   * 쓰기는 6단계 "제출 흐름"으로만 들어간다.
+   */
+  async readToken(actor: Actor) {
+    const link = await this.linkOf(actor);
+    try {
+      const t = await this.client().installationToken(link.installationId, {
+        repositoryIds: [link.repoId],
+        permissions: { contents: "read", metadata: "read" },
+      });
+      return {
+        token: t.token,
+        expiresAt: new Date(t.expiresAt).toISOString(),
+        cloneUrl: `${this.client().cfg.webBase}/${link.fullName}.git`,
+        fullName: link.fullName,
+        username: "x-access-token",
+      };
+    } catch (e) {
+      wrap(e);
+    }
+  }
+
+  // ───────────── 웹훅 ─────────────
+
+  async webhook(headers: Record<string, string | string[] | undefined>, raw: Buffer | undefined) {
+    const gh = this.client();
+    const sig = headers["x-hub-signature-256"];
+    if (!raw || !verifyWebhookSignature(gh.cfg.webhookSecret, raw, typeof sig === "string" ? sig : undefined)) {
+      throw new DomainError("unauthorized", "웹훅 서명이 올바르지 않습니다");
+    }
+    const delivery = headers["x-github-delivery"];
+    const event = String(headers["x-github-event"] ?? "");
+    if (typeof delivery !== "string" || !delivery) throw invalid("X-GitHub-Delivery 헤더가 없습니다");
+    const fresh = await this.db.insert(webhookDeliveries).values({ deliveryId: delivery, event }).onConflictDoNothing().returning();
+    if (!fresh.length) return { handled: "duplicate" };
+    const body = JSON.parse(raw.toString("utf8")) as Record<string, any>;
+    const instId = Number(body.installation?.id);
+    if (Number.isSafeInteger(instId) && instId > 0) {
+      await this.db.update(githubInstallations).set({ lastWebhookAt: new Date() }).where(eq(githubInstallations.installationId, instId));
+    }
+
+    switch (event) {
+      case "ping":
+        return { handled: "ping" };
+      case "installation":
+        if (body.action === "deleted" || body.action === "suspend") {
+          const id = Number(body.installation?.id);
+          await this.db.delete(repoLinks).where(eq(repoLinks.installationId, id));
+          await this.db.delete(githubInstallations).where(eq(githubInstallations.installationId, id));
+          return { handled: `installation_${body.action}` };
+        }
+        return { handled: "ignored" };
+      case "installation_repositories": {
+        const removed = ((body.repositories_removed ?? []) as { id: number }[]).map((r) => r.id);
+        if (removed.length) await this.db.delete(repoLinks).where(inArray(repoLinks.repoId, removed));
+        return { handled: "repositories_removed", count: removed.length };
+      }
+      case "pull_request":
+        return this.onPullRequest(body);
+      case "push":
+        return this.onPush(body);
+      case "deployment_protection_rule":
+        return body.action === "requested" ? new ApprovalsService(this.db, this.gh).onRequested(body) : { handled: "ignored" };
+      default:
+        return { handled: "ignored" };
+    }
+  }
+
+  /** 저장소 → 프로젝트, 브랜치·제목의 티켓 키 → 티켓 */
+  private async findTicket(repoId: number, branch: string, title = "") {
+    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.repoId, repoId));
+    if (!link) return null;
+    const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, link.projectId));
+    const re = new RegExp(`(?:^|[^A-Za-z0-9])(${p!.key}-\\d+)(?![0-9])`);
+    const key = re.exec(branch.replace(/^draft\//, " "))?.[1] ?? re.exec(` ${title}`)?.[1];
+    if (!key) return null;
+    const [t] = await this.db
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.projectId, link.projectId), eq(tickets.key, key)));
+    return t ? { ticket: t, orgId: link.orgId } : null;
+  }
+
+  private async move(
+    found: { ticket: typeof tickets.$inferSelect; orgId: string },
+    to: (typeof tickets.$inferSelect)["status"] | null,
+    type: string,
+    payload: Record<string, unknown>,
+    extra: Partial<typeof tickets.$inferInsert> = {},
+  ) {
+    const t = found.ticket;
+    await this.db
+      .update(tickets)
+      .set({ ...(to ? { status: to } : {}), ...extra, version: sql`${tickets.version} + 1` })
+      .where(eq(tickets.id, t.id));
+    // GitHub이 바꾼 것이므로 actorId는 비운다. (화면에는 "GitHub"으로 표시)
+    await this.db.insert(ticketEvents).values({
+      orgId: found.orgId,
+      ticketId: t.id,
+      type,
+      actorId: null,
+      payload: { ...payload, ...(to && to !== t.status ? { from: t.status, to } : {}) },
+    });
+    return { handled: type, ticket: t.key, status: to ?? t.status };
+  }
+
+  private async onPullRequest(body: Record<string, any>) {
+    const pr = body.pull_request;
+    const found = await this.findTicket(Number(body.repository?.id), String(pr?.head?.ref ?? ""), String(pr?.title ?? ""));
+    if (!found) return { handled: "no_ticket" };
+    const status = found.ticket.status;
+    const info = { number: pr.number, url: pr.html_url, title: pr.title };
+    const prCols = { prNumber: pr.number as number, prUrl: pr.html_url as string };
+    const closed = status === "done" || status === "cancelled";
+    switch (body.action) {
+      case "opened":
+      case "reopened":
+      case "ready_for_review":
+        if (pr.draft) return this.move(found, null, "pr_draft_opened", info, prCols);
+        return this.move(found, !closed && status !== "on_hold" ? "review" : null, "pr_opened", info, prCols);
+      case "closed":
+        if (pr.merged) {
+          const mergeSha = typeof pr.merge_commit_sha === "string" ? pr.merge_commit_sha : null;
+          return this.move(found, status === "cancelled" ? null : "done", "pr_merged", { ...info, mergeSha }, { ...prCols, mergeSha });
+        }
+        return this.move(found, status === "review" ? "in_progress" : null, "pr_closed", info, prCols);
+      default:
+        return { handled: "ignored" };
+    }
+  }
+
+  private async onPush(body: Record<string, any>) {
+    const ref = String(body.ref ?? "");
+    if (!ref.startsWith("refs/heads/draft/") || body.deleted) return { handled: "ignored" };
+    const found = await this.findTicket(Number(body.repository?.id), ref.slice("refs/heads/".length));
+    if (!found) return { handled: "no_ticket" };
+    // 담당자가 처음 푸시하면 "진행 중"으로. 그 밖의 상태는 건드리지 않는다.
+    if (found.ticket.status !== "assigned") return { handled: "push_noop", ticket: found.ticket.key };
+    return this.move(found, "in_progress", "pushed", { commits: (body.commits ?? []).length });
+  }
+}

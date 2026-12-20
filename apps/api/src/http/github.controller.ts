@@ -1,0 +1,156 @@
+/** 4단계 GitHub 연동 HTTP 엔드포인트 */
+import { Body, Controller, Get, Headers, Inject, Param, Post, Query, Req, Res } from "@nestjs/common";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { checkRedirect } from "../auth/auth.service.js";
+import type { AuthConfig } from "../auth/config.js";
+import type { Db } from "../db/client.js";
+import { resolveActor } from "../domain/access.js";
+import { DomainError } from "../domain/errors.js";
+import { GithubService } from "../domain/github.service.js";
+import { SubmissionsService } from "../domain/submissions.service.js";
+import { AUTH_CONFIG, currentUserId, DB_TOKEN } from "./auth.controller.js";
+
+@Controller()
+export class GithubController {
+  constructor(
+    @Inject(DB_TOKEN) private readonly db: Db,
+    @Inject(AUTH_CONFIG) private readonly cfg: AuthConfig,
+    @Inject(GithubService) private readonly github: GithubService,
+    @Inject(SubmissionsService) private readonly subs: SubmissionsService,
+  ) {}
+
+  @Post("projects/:projectId/tickets/:ticketId/submissions")
+  async submit(
+    @Req() req: FastifyRequest,
+    @Param("projectId") projectId: string,
+    @Param("ticketId") ticketId: string,
+    @Body() body: unknown,
+  ) {
+    const r = z
+      .object({
+        baseSha: z.string(),
+        message: z.string(),
+        changes: z.array(
+          z.object({
+            path: z.string(),
+            action: z.enum(["add", "modify", "delete"]),
+            contentBase64: z.string().nullable().optional(),
+          }),
+        ),
+      })
+      .safeParse(body);
+    if (!r.success) throw new DomainError("invalid", "제출 형식이 올바르지 않습니다");
+    return this.subs.submit(await this.actor(req, projectId), ticketId, r.data);
+  }
+
+  @Get("projects/:projectId/tickets/:ticketId/submissions")
+  async submissions(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Param("ticketId") ticketId: string) {
+    return this.subs.list(await this.actor(req, projectId), ticketId);
+  }
+
+  @Post("projects/:projectId/submissions/:id/review")
+  async review(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Param("id") id: string, @Body() body: unknown) {
+    const r = z.object({ decision: z.enum(["accept", "reject"]), note: z.string().max(2000).optional() }).safeParse(body);
+    if (!r.success) throw new DomainError("invalid", "수락 또는 반려를 골라 주세요");
+    return this.subs.review(await this.actor(req, projectId), id, r.data);
+  }
+
+  private async actor(req: FastifyRequest, projectId: string) {
+    const id = currentUserId(req);
+    if (!id) throw new DomainError("unauthorized", "로그인이 필요합니다");
+    return resolveActor(this.db, id, projectId);
+  }
+
+  @Get("projects/:projectId/github")
+  async status(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
+    return this.github.status(await this.actor(req, projectId));
+  }
+
+  @Post("projects/:projectId/github/install")
+  async install(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Body() body: unknown) {
+    const r = z.object({ redirect: z.string() }).safeParse(body);
+    if (!r.success) throw new DomainError("invalid", "돌아올 주소가 필요합니다");
+    const redirect = checkRedirect(this.cfg, "web", r.data.redirect);
+    return { url: await this.github.installUrl(await this.actor(req, projectId), redirect) };
+  }
+
+  /** 이미 설치된 App 가져오기: App 사용자 인증 화면 주소 */
+  @Post("projects/:projectId/github/connect")
+  async connect(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Body() body: unknown) {
+    const r = z.object({ redirect: z.string() }).safeParse(body);
+    if (!r.success) throw new DomainError("invalid", "돌아올 주소가 필요합니다");
+    const redirect = checkRedirect(this.cfg, "web", r.data.redirect);
+    return { url: await this.github.connectUrl(await this.actor(req, projectId), redirect) };
+  }
+
+  @Get("projects/:projectId/github/pick")
+  async pickCandidates(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Query("token") token: string) {
+    if (typeof token !== "string" || !token) throw new DomainError("invalid", "token이 필요합니다");
+    return this.github.pickCandidates(await this.actor(req, projectId), token);
+  }
+
+  @Post("projects/:projectId/github/pick")
+  async pick(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Body() body: unknown) {
+    const r = z.object({ token: z.string().min(1), installationIds: z.array(z.number().int().positive()).min(1).max(50) }).safeParse(body);
+    if (!r.success) throw new DomainError("invalid", "고를 설치를 하나 이상 고르세요");
+    return this.github.pick(await this.actor(req, projectId), r.data.token, r.data.installationIds);
+  }
+
+  /** GitHub App 설정의 Setup URL. 설치를 마친 브라우저가 여기로 돌아온다. */
+  @Get("github/setup")
+  async setup(@Query() q: Record<string, string>, @Res() reply: FastifyReply) {
+    try {
+      return reply.status(302).header("location", await this.github.completeInstall(q)).send();
+    } catch (e) {
+      const msg = (e as Error).message.replace(/[<>&"]/g, (c) => `&#${c.charCodeAt(0)};`);
+      return reply
+        .status(400)
+        .header("content-type", "text/html; charset=utf-8")
+        .send(`<!doctype html><meta charset="utf-8"><p>GitHub App 설치를 마무리하지 못했습니다: ${msg}</p>`);
+    }
+  }
+
+  @Get("projects/:projectId/github/repos")
+  async repos(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
+    return this.github.repos(await this.actor(req, projectId));
+  }
+
+  @Post("projects/:projectId/github/link")
+  async link(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Body() body: unknown) {
+    const r = z.object({ installationId: z.number().int().positive(), repoId: z.number().int().positive() }).safeParse(body);
+    if (!r.success) throw new DomainError("invalid", "설치 번호와 저장소 번호가 필요합니다");
+    return this.github.link(await this.actor(req, projectId), r.data);
+  }
+
+  @Post("projects/:projectId/github/protect")
+  async protect(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
+    return this.github.protect(await this.actor(req, projectId));
+  }
+
+  @Post("projects/:projectId/github/read-token")
+  async readToken(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
+    return this.github.readToken(await this.actor(req, projectId));
+  }
+
+  @Post("projects/:projectId/tickets/:ticketId/branch")
+  async branch(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Param("ticketId") ticketId: string) {
+    return this.github.createBranch(await this.actor(req, projectId), ticketId);
+  }
+
+  @Get("projects/:projectId/tickets/:ticketId/branch-status")
+  async branchStatus(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Param("ticketId") ticketId: string) {
+    return this.github.branchStatus(await this.actor(req, projectId), ticketId);
+  }
+
+  @Post("projects/:projectId/tickets/:ticketId/catch-up")
+  async catchUp(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Param("ticketId") ticketId: string) {
+    return this.github.catchUp(await this.actor(req, projectId), ticketId);
+  }
+
+  /** GitHub 웹훅. 서명(X-Hub-Signature-256)으로만 인증한다. */
+  @Post("github/webhook")
+  async webhook(@Req() req: FastifyRequest, @Headers() headers: Record<string, string>) {
+    return this.github.webhook(headers, (req as FastifyRequest & { rawBody?: Buffer }).rawBody);
+  }
+}

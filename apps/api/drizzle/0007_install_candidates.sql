@@ -1,0 +1,1 @@
+ALTER TABLE "github_install_states" ADD COLUMN "candidates" jsonb;
