@@ -970,3 +970,18 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .side-add svg { width: 14px; height: 14px; }
 .proj-form { display: grid; grid-template-columns: 140px minmax(200px, 360px) auto; gap: 12px; align-items: end; }
 @media (max-width: 720px) { .proj-form { grid-template-columns: 1fr; } }
+
+/* 티켓 상세: 출처 기획서, 작업 안내 */
+.spec-src { margin-top: 6px; }
+.spec-src-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.spec-src-title { font-weight: 600; color: var(--fg); margin: 2px 0 6px; }
+.spec-src-body { position: relative; }
+.spec-src-body.folded { max-height: 220px; overflow: hidden; }
+.spec-src-body.folded::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; background: linear-gradient(transparent, var(--surface)); pointer-events: none; }
+.report-doc.spec-doc { padding: 12px 14px; font-size: var(--fs-sm); }
+.report-doc.spec-doc h2 { font-size: 15px; }
+.report-doc.spec-doc h3, .report-doc.spec-doc h4 { font-size: 13px; }
+.work-guide { margin: 8px 0 4px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: var(--r); font-size: var(--fs-sm); }
+.work-guide b { display: block; margin-bottom: 4px; color: var(--fg); }
+.work-guide ol { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--fg-2); }
+.work-guide .mono { font-family: var(--mono, ui-monospace, monospace); }

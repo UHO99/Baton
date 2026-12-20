@@ -448,7 +448,16 @@ function Board({ project, me, open, onSpecs }: { project: Project; me: Member; o
   const agentOf = (id: string) => agents.data?.find((a) => a.ticketId === id);
   const refresh = () => qc.invalidateQueries({ queryKey: ["tickets", project.id] });
 
-  const claim = useMutation({ mutationFn: (t: Ticket) => api.claim(project.id, t.id), onSuccess: refresh, onError: err.onError });
+  // 가져오면 그 티켓을 바로 열어 기획서와 작업 안내를 보여 준다
+  const claim = useMutation({
+    mutationFn: (t: Ticket) => api.claim(project.id, t.id),
+    onSuccess: (_r, t) => {
+      void refresh();
+      void qc.invalidateQueries({ queryKey: ["ticket"] });
+      setSelected(t.id);
+    },
+    onError: err.onError,
+  });
   const move = useMutation({
     mutationFn: ({ t, s }: { t: Ticket; s: TicketStatus }) => api.setStatus(project.id, t, s),
     onSuccess: () => {

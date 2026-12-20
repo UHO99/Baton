@@ -230,8 +230,8 @@ class Extension {
       if ((await currentBranch(dir)) !== t.branch) throw e;
       void vscode.window.showWarningMessage(`${e.message} → 동기화하지 않고 지금 작업 폴더에서 시작합니다.`);
     }
-    const { ticket } = await c.ticket(t.projectId, t.id);
-    const file = writeContextFile(t.key, ticketContext(ticket, { repo: fullName, dir }));
+    const { ticket, spec } = await c.ticket(t.projectId, t.id);
+    const file = writeContextFile(t.key, ticketContext(ticket, { repo: fullName, dir, spec }));
     const term = vscode.window.createTerminal({ name: `${t.key} · Claude`, cwd: dir });
     term.show();
     term.sendText(`claude --append-system-prompt-file "${file}"`);
@@ -279,8 +279,8 @@ export function activate(ctx: vscode.ExtensionContext) {
     onTicket(async (t) => {
       const c = await ext.client();
       if (!c) return;
-      const { ticket } = await c.ticket(t.projectId, t.id);
-      await vscode.env.clipboard.writeText(ticketContext(ticket));
+      const { ticket, spec } = await c.ticket(t.projectId, t.id);
+      await vscode.env.clipboard.writeText(ticketContext(ticket, { spec }));
       void vscode.window.showInformationMessage(`${t.key} 맥락을 복사했습니다.`);
     }),
   );

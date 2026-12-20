@@ -14,6 +14,7 @@ import {
   SyncBlocked,
   syncWorkspace,
   ticketContext,
+  type TicketSpec,
   ticketDir,
   writeContextFile,
 } from "@cp/agent";
@@ -251,9 +252,10 @@ ipcMain.handle("herdr:start", async (e, args: { projectId: string; ticketId: str
   const synced = await syncTicket(args);
   const detail = (await apiFetch(`/projects/${args.projectId}/tickets/${args.ticketId}`, args.userId)) as {
     ticket: Parameters<typeof ticketContext>[0];
+    spec?: TicketSpec | null;
   };
   const t = detail.ticket;
-  const ctxFile = writeContextFile(t.key, ticketContext(t, { dir: synced.dir }));
+  const ctxFile = writeContextFile(t.key, ticketContext(t, { dir: synced.dir, spec: detail.spec }));
   const tab = await openTicketTab(herdrExec, bins, { key: t.key, folder: synced.dir, contextFile: ctxFile });
   if (!watches.some((w) => w.ticketId === args.ticketId)) watches.push({ ...args, key: t.key, last: null });
   saveWatches();

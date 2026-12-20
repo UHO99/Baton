@@ -235,7 +235,7 @@ class TicketsController {
       this.tickets.events(actor, id),
       this.tickets.list(actor, { parentId: id }),
     ]);
-    return { ticket, events, children };
+    return { ticket, events, children, spec: await this.tickets.sourceSpec(actor, ticket) };
   }
 
   @Post("tickets/:id/children")

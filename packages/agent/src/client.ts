@@ -120,7 +120,7 @@ export class CpClient {
     return this.call<Ticket[]>("GET", `/projects/${projectId}/tickets?${new URLSearchParams(q)}`);
   }
   ticket(projectId: string, id: string) {
-    return this.call<{ ticket: Ticket & { acceptanceCriteria: string[] }; children: Ticket[] }>("GET", `/projects/${projectId}/tickets/${id}`);
+    return this.call<{ ticket: Ticket & { acceptanceCriteria: string[] }; children: Ticket[]; spec?: TicketSpec | null }>("GET", `/projects/${projectId}/tickets/${id}`);
   }
   github(projectId: string) {
     return this.call<{ configured: boolean; link?: { fullName: string; defaultBranch: string } | null }>("GET", `/projects/${projectId}/github`);
@@ -170,7 +170,7 @@ export class CpClient {
    * 티켓 키(PRJ-12)로 프로젝트와 티켓을 찾는다. 키의 앞부분이 프로젝트 키다.
    * 내 프로젝트에 없으면 오류.
    */
-  async findTicket(key: string): Promise<{ project: Project; ticket: Ticket & { acceptanceCriteria: string[] }; me: { id: string; login: string } }> {
+  async findTicket(key: string): Promise<{ project: Project; ticket: Ticket & { acceptanceCriteria: string[] }; spec: TicketSpec | null; me: { id: string; login: string } }> {
     const m = /^([A-Za-z][A-Za-z0-9]*)-(\d+)$/.exec(key.trim());
     if (!m) throw new ApiError(400, `티켓 키 형식이 아닙니다: ${key} (예: PRJ-12)`);
     const me = await this.me();
@@ -179,31 +179,52 @@ export class CpClient {
     const all = await this.tickets(project.id);
     const hit = all.find((t) => t.key.toUpperCase() === key.trim().toUpperCase());
     if (!hit) throw new ApiError(404, `티켓이 없습니다: ${key}`);
-    const { ticket } = await this.ticket(project.id, hit.id);
-    return { project, ticket, me: me.user };
+    const { ticket, spec } = await this.ticket(project.id, hit.id);
+    return { project, ticket, spec: spec ?? null, me: me.user };
   }
 }
 
+/** 티켓을 만든 기획서 (볼 권한이 없으면 hidden) */
+export type TicketSpec =
+  | { id: string; hidden: true }
+  | { id: string; hidden: false; title: string; body: string; author: string; createdAt: string };
+
+/** 맥락에 넣는 기획서 원문 최대 길이 (너무 길면 앞부분만, 나머지는 화면에서) */
+export const SPEC_CONTEXT_LIMIT = 20_000;
+
 /**
  * Claude Code 등 AI 에이전트에게 넘길 티켓 맥락. (작업 폴더에 파일로 쓰지 않는다: 쓰면 제출 대상에 섞인다)
+ * 기획서에서 나온 티켓이면 기획서 원문을 함께 넣고, 원문을 기준으로 일하게 한다.
  */
-export function ticketContext(t: Ticket & { acceptanceCriteria?: string[] }, extra: { repo?: string; dir?: string } = {}): string {
+export function ticketContext(
+  t: Ticket & { acceptanceCriteria?: string[] },
+  extra: { repo?: string; dir?: string; spec?: TicketSpec | null } = {},
+): string {
+  const spec = extra.spec && !extra.spec.hidden ? extra.spec : null;
+  const body = spec ? (spec.body.length > SPEC_CONTEXT_LIMIT ? `${spec.body.slice(0, SPEC_CONTEXT_LIMIT)}\n\n…(길어서 여기까지. 나머지는 Control Plane 티켓 상세의 기획서에서 보세요)` : spec.body) : "";
   return [
     `# 작업 중인 티켓: ${t.key} ${t.title}`,
     "",
     `- 상태: ${STATUS_LABEL[t.status] ?? t.status}`,
-    t.topics.length ? `- 토픽: ${t.topics.join(", ")}` : "",
-    t.branch ? `- 브랜치: ${t.branch}` : "",
-    extra.repo ? `- 저장소: ${extra.repo}` : "",
+    t.topics.length ? `- 토픽: ${t.topics.join(", ")}` : null,
+    t.branch ? `- 브랜치: ${t.branch}` : null,
+    extra.repo ? `- 저장소: ${extra.repo}` : null,
+    spec ? `- 출처 기획서: ${spec.title} (${spec.author})` : null,
+    t.parentId && spec ? "- 이 티켓은 위 기획서를 나눈 하위 티켓입니다. 기획서 전체가 아니라 이 티켓의 범위만 합니다." : null,
     "",
-    t.description ? `## 배경\n\n${t.description}\n` : "",
-    t.acceptanceCriteria?.length ? `## 완료 조건\n\n${t.acceptanceCriteria.map((c) => `- [ ] ${c}`).join("\n")}\n` : "",
+    t.description ? `## 배경\n\n${t.description}\n` : null,
+    t.acceptanceCriteria?.length ? `## 완료 조건\n\n${t.acceptanceCriteria.map((c) => `- [ ] ${c}`).join("\n")}\n` : null,
+    spec ? `## 기획서 원문: ${spec.title}\n\n<spec>\n${body}\n</spec>\n` : null,
+    extra.spec?.hidden ? "## 기획서\n\n이 티켓은 기획서에서 나왔지만 볼 권한이 없습니다. 필요하면 팀장에게 내용을 요청하세요.\n" : null,
     "## 작업 규칙",
     "",
     "- 이 티켓의 완료 조건에 해당하는 변경만 한다.",
+    spec ? "- 시작하기 전에 기획서 원문을 읽고, 무엇을 만들지 두세 줄로 요약해 사용자에게 확인받는다." : null,
+    spec ? "- 기획서 원문이 기준이다. 완료 조건·배경과 원문이 다르거나 원문에 없는 결정이 필요하면, 추측하지 말고 먼저 묻는다." : null,
     "- git commit·push는 하지 않는다. 변경은 Control Plane의 '제출'로 올리고, 검토를 거쳐 커밋된다.",
     "- 완료 조건을 다 채웠다고 판단되면 무엇을 바꿨는지 요약해 알려 준다.",
   ]
+    .filter((l): l is string => l !== null)
     .filter((l, i, a) => !(l === "" && a[i - 1] === ""))
     .join("\n")
     .trim();

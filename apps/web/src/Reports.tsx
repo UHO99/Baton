@@ -38,7 +38,7 @@ function inline(s: string): ReactNode[] {
 }
 
 /** 보고서 마크다운(#, ##, -, 문단)을 그대로 보여 준다. 보낼 때 Slack·Notion 에서 보이는 모양과 같은 단위 */
-export function ReportView({ md }: { md: string }) {
+export function ReportView({ md, className = "report-doc" }: { md: string; className?: string }) {
   const blocks: ReactNode[] = [];
   let list: string[] = [];
   const flush = () => {
@@ -47,7 +47,7 @@ export function ReportView({ md }: { md: string }) {
   };
   for (const raw of md.split("\n")) {
     const l = raw.trimEnd();
-    const b = l.match(/^\s*- (.*)$/);
+    const b = l.match(/^\s*(?:[-*]|\d+[.)]) (.*)$/);
     if (b) {
       list.push(b[1]!);
       continue;
@@ -55,10 +55,11 @@ export function ReportView({ md }: { md: string }) {
     flush();
     if (l.startsWith("# ")) blocks.push(<h2 key={blocks.length}>{inline(l.slice(2))}</h2>);
     else if (l.startsWith("## ")) blocks.push(<h3 key={blocks.length}>{inline(l.slice(3))}</h3>);
+    else if (/^#{3,6} /.test(l)) blocks.push(<h4 key={blocks.length}>{inline(l.replace(/^#+ /, ""))}</h4>);
     else if (l.trim()) blocks.push(<p key={blocks.length}>{inline(l)}</p>);
   }
   flush();
-  return <div className="report-doc">{blocks}</div>;
+  return <div className={className}>{blocks}</div>;
 }
 
 /** 보고서 탭: 일일·주간 보고서를 만들어 고치고 저장한 뒤 Slack·Notion 으로 보낸다 */

@@ -1,7 +1,8 @@
 import { can, canViewLogs, type TicketStatus } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { AGENT_LABEL, client, type Member, type Project, type Ticket } from "./api";
+import { AGENT_LABEL, client, type Member, type Project, type Ticket, type TicketSpec } from "./api";
+import { ReportView } from "./Reports";
 import { Submissions } from "./Submissions";
 import { TicketTimeline } from "./TicketTimeline";
 import { openLogs } from "./Logs";
@@ -222,7 +223,7 @@ function TicketPanelBody({
       </aside>
     );
   }
-  const { ticket: t, events, children } = detail.data!;
+  const { ticket: t, events, children, spec } = detail.data!;
   const options = statusOptions(me, t, parent.data?.ticket.assigneeId ?? null);
   const canAddChild =
     !t.parentId &&
@@ -242,6 +243,7 @@ function TicketPanelBody({
         </button>
       </div>
       <h3>{t.title}</h3>
+      {t.assigneeId === me.userId && (t.status === "assigned" || t.status === "in_progress") && <WorkGuide ticket={t} spec={spec ?? null} />}
       {t.description && <p>{t.description}</p>}
       {t.acceptanceCriteria.length > 0 && (
         <>
@@ -253,6 +255,7 @@ function TicketPanelBody({
           </ul>
         </>
       )}
+      {spec && <SpecSource key={spec.id} spec={spec} />}
 
       <h4>담당자</h4>
       {me.role === "lead" ? (
@@ -501,6 +504,85 @@ function BranchHealth(props: {
           {props.done}
         </p>
       )}
+    </div>
+  );
+}
+
+/** 티켓을 만든 기획서 원문. 길면 접어 두고 펼쳐 본다 */
+function SpecSource({ spec }: { spec: TicketSpec }) {
+  const [open, setOpen] = useState(false);
+  if (spec.hidden)
+    return (
+      <>
+        <h4>기획서</h4>
+        <p className="hint">기획서에서 나온 티켓이지만 볼 권한이 없습니다. 필요하면 팀장에게 요청하세요.</p>
+      </>
+    );
+  const long = spec.body.length > 600 || spec.body.split("\n").length > 12;
+  return (
+    <section className="spec-src" aria-label="출처 기획서" id="spec-src">
+      <div className="spec-src-head">
+        <h4>기획서</h4>
+        <span className="hint">
+          {spec.author} · {new Date(spec.createdAt).toLocaleDateString("ko-KR")}
+        </span>
+      </div>
+      <div className="spec-src-title">{spec.title}</div>
+      <div className={`spec-src-body${long && !open ? " folded" : ""}`}>
+        <ReportView md={spec.body} className="report-doc spec-doc" />
+      </div>
+      {long && (
+        <button className="link" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          {open ? "접기" : "기획서 전체 보기"}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** 내가 맡은 티켓을 열면 맨 위에: 무엇을 먼저 보고 어떻게 시작하는지 */
+function WorkGuide({ ticket: t, spec }: { ticket: Ticket & { acceptanceCriteria: string[] }; spec: TicketSpec | null }) {
+  const [copied, setCopied] = useState(false);
+  const cmd = `cplane start ${t.key}`;
+  const readable = spec && !spec.hidden ? spec : null;
+  return (
+    <div className="work-guide" role="note" aria-label="작업 안내">
+      <b>작업 안내</b>
+      <ol>
+        {readable ? (
+          <li>
+            <a
+              href="#spec-src"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById("spec-src")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            >
+              기획서 «{readable.title}»
+            </a>
+            를 먼저 읽으세요.{t.parentId ? " 이 티켓은 그 기획서의 일부라 이 티켓 범위만 합니다." : ""}
+          </li>
+        ) : spec?.hidden ? (
+          <li>기획서에서 나온 티켓입니다. 원문은 팀장에게 요청하세요.</li>
+        ) : null}
+        {t.acceptanceCriteria.length > 0 && <li>완료 조건 {t.acceptanceCriteria.length}개를 모두 채우면 끝입니다.</li>}
+        <li>
+          {!t.branch ? (
+            <>아래 GitHub 칸에서 draft 브랜치를 만든 뒤 시작합니다.</>
+          ) : window.cp ? (
+            <>아래 «내 PC로 가져오기» 또는 «Herdr에서 작업 시작»으로 시작합니다.</>
+          ) : (
+            <>
+              터미널에서{" "}
+              <button className="link mono" title="눌러서 복사" onClick={() => void navigator.clipboard?.writeText(cmd).then(() => setCopied(true))}>
+                {cmd}
+              </button>
+              {copied ? " (복사됨)" : ""} 로 시작합니다.
+            </>
+          )}{" "}
+          {readable ? "AI에게는 기획서 원문과 완료 조건이 함께 전달됩니다." : "AI에게는 완료 조건이 함께 전달됩니다."}
+        </li>
+      </ol>
     </div>
   );
 }

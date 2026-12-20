@@ -486,3 +486,29 @@ describe("기획자 페르소나", () => {
     expect((await call(PLANNER, "PATCH", `/projects/${P}/tickets/${t.id}/status`, { status: "in_progress", version: t.version })).status).toBe(403);
   });
 });
+
+describe("티켓의 출처 기획서", () => {
+  it("상위·하위 티켓 상세에 기획서 원문이 붙고, 기획자는 본인 기획서이거나 맡은 티켓일 때만 본다", async () => {
+    const body = "# 환불 개선\n\n- 부분 환불을 지원한다\n- 사유를 5종으로 고른다";
+    const s = (await call(PLANNER, "POST", `/projects/${P}/specs`, { title: "환불 개선 기획", body })).json;
+    const d = (await call(PLANNER, "POST", `/projects/${P}/specs/${s.id}/drafts`, { output: draftOf(), generatedBy: "manual" })).json;
+    const { tickets } = (await call(LEAD, "POST", `/projects/${P}/drafts/${d.id}/decision`, { decision: "approved" })).json as { tickets: { id: string; parentId: string | null }[] };
+    const root = tickets.find((t) => !t.parentId)!;
+    const child = tickets.find((t) => t.parentId)!;
+
+    for (const id of [root.id, child.id]) {
+      const r = (await call(DEV, "GET", `/projects/${P}/tickets/${id}`)).json;
+      expect(r.spec).toMatchObject({ id: s.id, hidden: false, title: "환불 개선 기획", body, author: expect.any(String) });
+    }
+    // 작성자인 기획자는 본다. 다른 기획자는 제목·본문 없이 hidden
+    expect((await call(PLANNER, "GET", `/projects/${P}/tickets/${child.id}`)).json.spec.hidden).toBe(false);
+    const other = (await call(PLANNER2, "GET", `/projects/${P}/tickets/${child.id}`)).json.spec;
+    expect(other).toEqual({ id: s.id, hidden: true });
+    // 그 기획자에게 하위 티켓을 맡기면 원문을 본다
+    await call(LEAD, "POST", `/projects/${P}/tickets/${child.id}/assign`, { assigneeId: PLANNER2 });
+    expect((await call(PLANNER2, "GET", `/projects/${P}/tickets/${child.id}`)).json.spec).toMatchObject({ hidden: false, body });
+    // 기획서 없이 만든 티켓은 null
+    const plain = (await call(LEAD, "POST", `/projects/${P}/tickets`, { title: "직접 만든 티켓" })).json;
+    expect((await call(LEAD, "GET", `/projects/${P}/tickets/${plain.id}`)).json.spec).toBeNull();
+  });
+});

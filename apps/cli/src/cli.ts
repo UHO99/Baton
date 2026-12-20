@@ -240,7 +240,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
       case "context": {
         const c = await session();
         const tg = await target(c).catch(async () => ({ ...(await c.findTicket(keyArg())), fullName: undefined }));
-        io.out(ticketContext(tg.ticket, { repo: tg.fullName }));
+        io.out(ticketContext(tg.ticket, { repo: tg.fullName, spec: tg.spec }));
         return 0;
       }
 
@@ -280,7 +280,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         }
         if (!existsSync(join(r.dir, ".claude", "kit.json")))
           io.err("이 저장소에는 공통 키트(안전 훅·QA 스킬)가 없습니다. 넣으려면: cplane kit (또는 팀장이 설정 → Claude 공통 키트에서 PR)");
-        const ctxFile = writeContextFile(tg.ticket.key, ticketContext(tg.ticket, { repo: tg.fullName, dir: r.dir }));
+        const ctxFile = writeContextFile(tg.ticket.key, ticketContext(tg.ticket, { repo: tg.fullName, dir: r.dir, spec: tg.spec }));
         if (flags["no-claude"]) {
           // 다른 도구(herdr 등)가 Claude를 직접 띄울 때: 작업 폴더와 맥락 파일만 알려 준다
           io.out(json ? JSON.stringify({ dir: r.dir, contextFile: ctxFile, ticket: tg.ticket.key }) : r.dir);

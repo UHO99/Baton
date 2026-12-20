@@ -1,11 +1,14 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { can, type Priority, type TicketStatus } from "@cp/shared";
 import type { Db } from "../db/client.js";
-import { memberships, projects, ticketEvents, tickets } from "../db/schema.js";
+import { memberships, projects, specs, ticketEvents, tickets, users } from "../db/schema.js";
 import { type Actor, require } from "./access.js";
 import { assertId, conflict, forbidden, invalid, notFound } from "./errors.js";
 
 export type Ticket = typeof tickets.$inferSelect;
+export type TicketSpec =
+  | { id: string; hidden: true }
+  | { id: string; hidden: false; title: string; body: string; author: string; createdAt: string };
 
 export interface NewTicketInput {
   title: string;
@@ -52,6 +55,23 @@ export class TicketsService {
       .where(and(eq(tickets.id, id), eq(tickets.projectId, actor.projectId)));
     if (!t) throw notFound("티켓이 없습니다");
     return t;
+  }
+
+  /**
+   * 티켓을 만든 기획서 원문. 기획자는 본인 기획서만 볼 수 있지만, 그 티켓을 맡은 사람이면 본다 (일하려면 원문이 필요하다).
+   * 하위 티켓도 상위와 같은 기획서를 가리킨다.
+   */
+  async sourceSpec(actor: Actor, t: Ticket): Promise<TicketSpec | null> {
+    if (!t.sourceSpecId) return null;
+    const [s] = await this.db
+      .select({ id: specs.id, title: specs.title, body: specs.body, authorId: specs.authorId, author: users.name, createdAt: specs.createdAt })
+      .from(specs)
+      .innerJoin(users, eq(users.id, specs.authorId))
+      .where(and(eq(specs.id, t.sourceSpecId), eq(specs.projectId, actor.projectId)));
+    if (!s) return null;
+    const visible = actor.role !== "planner" || s.authorId === actor.userId || t.assigneeId === actor.userId;
+    if (!visible) return { id: s.id, hidden: true };
+    return { id: s.id, hidden: false, title: s.title, body: s.body, author: s.author, createdAt: s.createdAt.toISOString() };
   }
 
   /** 팀장의 직접 생성. 기획서 승인 경로는 SpecsService가 createInternal을 쓴다. */

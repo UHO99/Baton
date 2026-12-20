@@ -103,7 +103,12 @@ export interface TicketDetail {
   ticket: Ticket & { acceptanceCriteria: string[] };
   events: TicketEvent[];
   children: Ticket[];
+  /** 이 티켓을 만든 기획서 원문 (볼 권한이 없으면 hidden) */
+  spec?: TicketSpec | null;
 }
+export type TicketSpec =
+  | { id: string; hidden: true }
+  | { id: string; hidden: false; title: string; body: string; author: string; createdAt: string };
 export interface Spec {
   id: string;
   title: string;
