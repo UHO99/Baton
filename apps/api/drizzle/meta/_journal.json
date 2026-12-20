@@ -134,6 +134,13 @@
       "when": 1797781726255,
       "tag": "0018_notion_ticket_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797786511729,
+      "tag": "0019_notion_pull",
+      "breakpoints": true
     }
   ]
 }

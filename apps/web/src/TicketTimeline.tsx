@@ -116,7 +116,7 @@ export function TicketTimeline({
           const l = line(i, nameOf);
           return (
             <li key={`${i.type}-${i.at}-${n}`} className={`tl-${i.group}`}>
-              {new Date(i.at).toLocaleString("ko-KR")} · {i.actor?.name ?? (i.type === "draft" || i.type === "child" ? "Control Plane" : "GitHub")} · {l.what}
+              {new Date(i.at).toLocaleString("ko-KR")} · {i.actor?.name ?? ((i.payload as { via?: string }).via === "notion" ? "Notion" : i.type === "draft" || i.type === "child" ? "Control Plane" : "GitHub")} · {l.what}
               {l.detail && <div className="hint">{l.detail}</div>}
               {i.type === "log_attached" && (
                 <details>

@@ -1,11 +1,11 @@
-/** 티켓 → Notion 데이터베이스 기록 HTTP */
-import { Body, Controller, Delete, Get, Inject, OnModuleDestroy, OnModuleInit, Param, Patch, Post, Req } from "@nestjs/common";
+/** 티켓 ↔ Notion 데이터베이스, Notion 기획서 데이터베이스 → 기획서 HTTP */
+import { Body, Controller, Delete, Get, Inject, OnModuleDestroy, OnModuleInit, Param, Patch, Post, Put, Req } from "@nestjs/common";
 import type { FastifyRequest } from "fastify";
 import type { z } from "zod";
 import type { Db } from "../db/client.js";
 import { resolveActor } from "../domain/access.js";
 import { DomainError } from "../domain/errors.js";
-import { ConnectNotion, NotionTicketsService, UpdateNotion } from "../domain/notion-tickets.service.js";
+import { ConnectNotion, ConnectSpecs, NotionTicketsService, UpdateNotion } from "../domain/notion-tickets.service.js";
 import { currentUserId, DB_TOKEN } from "./auth.controller.js";
 
 function parse<T extends z.ZodTypeAny>(schema: T, body: unknown): z.infer<T> {
@@ -58,6 +58,17 @@ export class NotionTicketsController implements OnModuleInit, OnModuleDestroy {
   @Post("notion-tickets/sync")
   async syncAll(@Req() req: FastifyRequest, @Param("projectId") p: string) {
     return this.notion.syncAll(await this.actor(req, p));
+  }
+
+  /** 기획서 데이터베이스 연결 (같은 데이터베이스로 다시 부르면 가져올 상태만 바꾼다) */
+  @Put("notion-tickets/specs")
+  async connectSpecs(@Req() req: FastifyRequest, @Param("projectId") p: string, @Body() body: unknown) {
+    return this.notion.connectSpecs(await this.actor(req, p), parse(ConnectSpecs, body));
+  }
+
+  @Delete("notion-tickets/specs")
+  async disconnectSpecs(@Req() req: FastifyRequest, @Param("projectId") p: string) {
+    return this.notion.disconnectSpecs(await this.actor(req, p));
   }
 
   @Get("tickets/:id/notion")

@@ -75,7 +75,8 @@ function repo(kit: object, branch = "feat/x") {
   return { dir: d, g };
 }
 
-describe("훅", () => {
+// 훅 시험은 node 를 여러 번 띄운다. 전체 시험을 함께 돌리면 5초를 넘길 때가 있어 넉넉히 준다
+describe("훅", { timeout: 30_000 }, () => {
   it("block-env-print: .env 읽기·출력은 막고, 예시 파일·process.env·커밋 메시지는 통과", () => {
     expect(hook("block-env-print.mjs", { tool_name: "Read", tool_input: { file_path: "/a/b/.env.local" } }).blocked).toBe(true);
     expect(hook("block-env-print.mjs", { tool_name: "Read", tool_input: { file_path: "/a/.env.example" } }).blocked).toBe(false);

@@ -441,7 +441,34 @@ export type NotionTicketStatus =
       synced: number;
       failed: number;
       lastSyncedAt: string | null;
+      importTickets: boolean;
+      canImport: boolean;
+      imported: number;
+      notes: number;
+      pulledAt: string | null;
+      pullError: string | null;
+      specs: NotionSpecSource | null;
     };
+export interface NotionSpecSource {
+  databaseId: string;
+  databaseTitle: string;
+  databaseUrl: string | null;
+  statusProperty: string | null;
+  authorProperty: string | null;
+  statusOptions: string[];
+  submitStatus: string | null;
+  needsSubmitStatus: boolean;
+  imported: number;
+  pulledAt: string | null;
+}
+export interface NotionPullResult {
+  imported: number;
+  statusApplied: number;
+  statusRejected: number;
+  specsImported: number;
+  specsUpdated: number;
+  errors: string[];
+}
 export type KitModule = "claude" | "githooks" | "ci" | "pr";
 export interface KitOptions {
   modules: KitModule[];
@@ -468,6 +495,10 @@ export interface TicketNotionPage {
   url: string | null;
   syncedAt: string | null;
   error: string | null;
+  /** Notion 에서 만든 행을 가져온 티켓 */
+  imported: boolean;
+  /** Notion 에서 바꾼 상태를 받지 않은 이유 */
+  note: string | null;
 }
 
 export function client(userId: string) {
@@ -573,12 +604,15 @@ export function client(userId: string) {
     installKit: (projectId: string, body: Partial<Omit<KitOptions, "packageManager" | "nodeVersion">> & { modules: KitModule[] }) =>
       call<{ ok: boolean; pull: { number: number; url: string; created: boolean } | null; message: string }>("POST", `/projects/${projectId}/kit`, body),
     notionTickets: (projectId: string) => call<NotionTicketStatus>("GET", `/projects/${projectId}/notion-tickets`),
-    connectNotionTickets: (projectId: string, body: { token: string; database?: string; parentPage?: string; autoSync: boolean }) =>
+    connectNotionTickets: (projectId: string, body: { token: string; database?: string; parentPage?: string; autoSync: boolean; importTickets: boolean; importExisting: boolean }) =>
       call<NotionTicketStatus>("POST", `/projects/${projectId}/notion-tickets`, body),
-    updateNotionTickets: (projectId: string, autoSync: boolean) => call<NotionTicketStatus>("PATCH", `/projects/${projectId}/notion-tickets`, { autoSync }),
+    updateNotionTickets: (projectId: string, body: { autoSync?: boolean; importTickets?: boolean }) => call<NotionTicketStatus>("PATCH", `/projects/${projectId}/notion-tickets`, body),
+    connectNotionSpecs: (projectId: string, body: { database: string; submitStatus?: string | null; importExisting?: boolean }) =>
+      call<NotionTicketStatus>("PUT", `/projects/${projectId}/notion-tickets/specs`, body),
+    disconnectNotionSpecs: (projectId: string) => call<NotionTicketStatus>("DELETE", `/projects/${projectId}/notion-tickets/specs`),
     disconnectNotionTickets: (projectId: string) => call<unknown>("DELETE", `/projects/${projectId}/notion-tickets`),
     syncNotionTickets: (projectId: string) =>
-      call<{ created: number; updated: number; unchanged: number; failed: number; errors: string[] }>("POST", `/projects/${projectId}/notion-tickets/sync`),
+      call<{ created: number; updated: number; unchanged: number; failed: number; errors: string[]; pulled: NotionPullResult }>("POST", `/projects/${projectId}/notion-tickets/sync`),
     ticketNotion: (projectId: string, ticketId: string) => call<TicketNotionPage>("GET", `/projects/${projectId}/tickets/${ticketId}/notion`),
     syncTicketNotion: (projectId: string, ticketId: string) =>
       call<TicketNotionPage & { result: "created" | "updated" | "unchanged" }>("POST", `/projects/${projectId}/tickets/${ticketId}/notion`),

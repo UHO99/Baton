@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { can, type Priority, type TicketStatus } from "@cp/shared";
 import type { Db } from "../db/client.js";
 import { memberships, projects, specs, ticketEvents, tickets, users } from "../db/schema.js";
@@ -19,6 +19,8 @@ export interface NewTicketInput {
   poolGroup?: string | null;
   parentId?: string | null;
   sourceSpecId?: string | null;
+  /** 어디서 들어왔는지 (생성 기록에 남긴다) */
+  via?: "notion";
 }
 
 export interface TicketFilter {
@@ -126,8 +128,9 @@ export class TicketsService {
         orgId: actor.orgId,
         ticketId: t!.id,
         type: "created",
-        actorId: actor.userId,
-        payload: { parentId: input.parentId ?? null, sourceSpecId: input.sourceSpecId ?? null },
+        // 바깥에서 들어온 티켓은 사람 대신 그곳(Notion)이 만든 것으로 남긴다
+        actorId: input.via ? null : actor.userId,
+        payload: { parentId: input.parentId ?? null, sourceSpecId: input.sourceSpecId ?? null, ...(input.via ? { via: input.via } : {}) },
       });
       return t!;
     });
@@ -270,6 +273,49 @@ export class TicketsService {
       .from(ticketEvents)
       .where(eq(ticketEvents.ticketId, id))
       .orderBy(asc(ticketEvents.createdAt));
+  }
+
+  /**
+   * 바깥(Notion)에서 바꾼 상태를 받는다. 사람 권한 대신 Control Plane 의 상태 규칙만 본다:
+   * 할당·진행·리뷰는 담당자가 있어야 하고, 백로그로 돌리면 담당자를 비운다. 어기면 이유를 돌려준다.
+   */
+  async setStatusFromOutside(projectId: string, id: string, status: TicketStatus, via: "notion"): Promise<{ ok: true; ticket: Ticket } | { ok: false; reason: string; retry?: true }> {
+    const [t] = await this.db.select().from(tickets).where(and(eq(tickets.id, id), eq(tickets.projectId, projectId)));
+    if (!t) return { ok: false, reason: "티켓이 없습니다" };
+    if (t.status === status) return { ok: true, ticket: t };
+    if ((status === "assigned" || status === "in_progress" || status === "review") && !t.assigneeId)
+      return { ok: false, reason: "담당자가 없는 티켓은 할당·진행·리뷰로 옮길 수 없습니다. Control Plane 에서 먼저 담당자를 정하세요" };
+    const [updated] = await this.db
+      .update(tickets)
+      .set({ status, ...(status === "backlog" ? { assigneeId: null } : {}), version: sql`${tickets.version} + 1` })
+      .where(and(eq(tickets.id, id), eq(tickets.version, t.version)))
+      .returning();
+    if (!updated) return { ok: false, reason: "같은 때 Control Plane 에서도 바뀌었습니다", retry: true };
+    await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "status_changed", actorId: null, payload: { from: t.status, to: status, via } });
+    return { ok: true, ticket: updated };
+  }
+
+  /** 바깥(Notion)에서 가져온 티켓에 담당자를 정한다. 상태는 할당·진행·리뷰 중 하나로 */
+  async assignFromOutside(projectId: string, id: string, assigneeId: string, status: TicketStatus, via: "notion") {
+    const [t] = await this.db
+      .update(tickets)
+      .set({ assigneeId, status, version: sql`${tickets.version} + 1` })
+      .where(and(eq(tickets.id, id), eq(tickets.projectId, projectId)))
+      .returning();
+    if (!t) return;
+    await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "assigned", actorId: null, payload: { assigneeId, via } });
+    if (status !== "assigned") await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "status_changed", actorId: null, payload: { from: "assigned", to: status, via } });
+  }
+
+  /** 상태가 마지막으로 바뀐 때 (만들기·할당·가져가기·상태 변경) */
+  async lastStatusChange(id: string): Promise<Date | null> {
+    const [e] = await this.db
+      .select({ at: ticketEvents.createdAt })
+      .from(ticketEvents)
+      .where(and(eq(ticketEvents.ticketId, id), inArray(ticketEvents.type, ["created", "assigned", "claimed", "status_changed"])))
+      .orderBy(desc(ticketEvents.createdAt))
+      .limit(1);
+    return e?.at ?? null;
   }
 
   private async event(actor: Actor, ticketId: string, type: string, payload: Record<string, unknown>) {

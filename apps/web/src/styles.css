@@ -945,7 +945,8 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .nt-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--line); }
 .nt-auto { display: inline-flex !important; grid-auto-flow: column; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--fg-2); }
 .nt-form { max-width: 560px; }
-.nt-ticket { display: flex; align-items: center; gap: 10px; font-size: var(--fs-sm); }
+.nt-ticket { display: flex; align-items: center; gap: 6px 10px; font-size: var(--fs-sm); flex-wrap: wrap; }
+.nt-ticket > * { white-space: nowrap; }
 .nt-ticket button { min-height: 28px; font-size: 12px; }
 
 /* Claude 공통 키트 */
@@ -985,3 +986,14 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .work-guide b { display: block; margin-bottom: 4px; color: var(--fg); }
 .work-guide ol { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--fg-2); }
 .work-guide .mono { font-family: var(--mono, ui-monospace, monospace); }
+
+/* Notion 연동: 가져오기 설정, 기획서 데이터베이스 */
+.nt-opts { display: grid; gap: 6px; }
+.warn-text { color: var(--yellow); }
+.nt-specs { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.nt-specs h4 { margin: 0; }
+.nt-spec-opts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--fg-2); }
+.nt-spec-opts label { display: inline-flex; align-items: center; gap: 6px; }
+.nt-spec-opts select { min-width: 120px; }
+.nt-spec-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nt-spec-form input:not([type="checkbox"]) { flex: 1 1 320px; min-width: 220px; }

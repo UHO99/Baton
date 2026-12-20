@@ -548,7 +548,40 @@ export const notionTicketSync = pgTable("notion_ticket_sync", {
   autoSync: boolean("auto_sync").notNull().default(true),
   createdBy: uuid("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** Notion 에서 새로 만든 행을 티켓으로 가져올지 */
+  importTickets: boolean("import_tickets").notNull().default(true),
+  /** 이 시각 뒤에 만든 행만 가져온다 (연결할 때 «이미 있는 행도»를 고르면 아주 옛날) */
+  importSince: timestamp("import_since", { withTimezone: true }),
+  /** 마지막으로 Notion 을 읽은 시각 (이 무렵 뒤에 바뀐 행만 다시 읽는다) */
+  pulledAt: timestamp("pulled_at", { withTimezone: true }),
+  pullError: text("pull_error"),
+  /** 기획서 데이터베이스 (같은 통합 토큰으로 읽는다) */
+  specDatabaseId: text("spec_database_id"),
+  specDatabaseTitle: text("spec_database_title"),
+  specDatabaseUrl: text("spec_database_url"),
+  specMapping: jsonb("spec_mapping").$type<Record<string, string>>().notNull().default({}),
+  /** 이 상태가 된 기획서만 가져온다. 상태 속성이 없으면 새 행 모두 */
+  specSubmitStatus: text("spec_submit_status"),
+  /** 기획서 상태 속성의 선택지 (화면에서 «가져올 상태»를 고를 때) */
+  specStatusOptions: jsonb("spec_status_options").$type<string[]>().notNull().default([]),
+  specImportSince: timestamp("spec_import_since", { withTimezone: true }),
+  specPulledAt: timestamp("spec_pulled_at", { withTimezone: true }),
 });
+
+/** Notion 기획서 페이지 → 기획서. hash 가 같으면 다시 고치지 않는다. notifiedAt: 승인 결과를 Notion 에 알린 때 */
+export const specNotionPages = pgTable(
+  "spec_notion_pages",
+  {
+    specId: uuid("spec_id").primaryKey().references(() => specs.id),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
+    pageId: text("page_id").notNull(),
+    url: text("url"),
+    hash: text("hash"),
+    syncedAt: timestamp("synced_at", { withTimezone: true }),
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("spec_notion_pages_page").on(t.projectId, t.pageId)],
+);
 
 /** 티켓마다 만든 Notion 페이지. hash 가 같으면 다시 보내지 않는다 */
 export const ticketNotionPages = pgTable("ticket_notion_pages", {
@@ -559,4 +592,10 @@ export const ticketNotionPages = pgTable("ticket_notion_pages", {
   hash: text("hash"),
   syncedAt: timestamp("synced_at", { withTimezone: true }),
   error: text("error"),
+  /** Notion 쪽 상태로 마지막에 알던 값 (우리가 쓴 값이거나 Notion 에서 읽은 값). 달라지면 Notion 에서 바꾼 것 */
+  notionStatus: text("notion_status"),
+  /** false 면 Notion 에서 가져온 페이지라 본문은 건드리지 않고 속성만 고친다 */
+  bodyManaged: boolean("body_managed").notNull().default(true),
+  /** Notion 에서 바꾼 상태를 받지 않은 이유 같은 알림 */
+  note: text("note"),
 });
