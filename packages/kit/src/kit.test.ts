@@ -27,7 +27,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("2");
+    expect(installedVersion(reader(repo))).toBe("3");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -44,7 +44,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "2", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "3", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -103,6 +103,59 @@ describe("짐작과 계획", () => {
     expect(py).toContain("pip install -r requirements.txt");
     expect(py).not.toContain("setup-node");
     expect(ciWorkflow(detect(reader({ "go.mod": "" })))).toContain("go-version-file: go.mod");
+  });
+
+  it("Java(Maven·Gradle)·.NET·Ruby·PHP 의 검사 명령과 CI 준비 단계를 짐작한다", () => {
+    /** 파일 묶음 → read·list 둘 다 */
+    const repo = (files: Record<string, string>) =>
+      [
+        reader(files),
+        (dir: string) =>
+          Object.keys(files)
+            .filter((f) => (dir ? f.startsWith(`${dir}/`) : true) && !f.slice(dir ? dir.length + 1 : 0).includes("/"))
+            .map((f) => f.slice(dir ? dir.length + 1 : 0)),
+      ] as const;
+    const d = (files: Record<string, string>) => detect(...repo(files));
+
+    const maven = d({ "pom.xml": "<properties><java.version>17</java.version></properties><plugin>spotless-maven-plugin</plugin>", mvnw: "" });
+    expect(maven).toMatchObject({ stack: "java", javaBuild: "maven", javaVersion: "17", checkCommand: "./mvnw -B -q test-compile", lintCommand: "./mvnw -B -q spotless:check", testCommand: "./mvnw -B test" });
+    expect(ciWorkflow(maven)).toContain('java-version: "17"');
+    expect(ciWorkflow(maven)).toContain("cache: maven");
+
+    const gradle = d({ "build.gradle.kts": "kotlin { jvmToolchain(21) }\nplugins { id(\"org.jlleitschuh.gradle.ktlint\") }", gradlew: "" });
+    expect(gradle).toMatchObject({ javaBuild: "gradle", javaVersion: "21", checkCommand: "./gradlew classes testClasses", lintCommand: "./gradlew ktlintCheck", testCommand: "./gradlew test" });
+    expect(d({ "build.gradle": "" })).toMatchObject({ checkCommand: "gradle classes testClasses" }); // 래퍼가 없으면 설치된 gradle
+
+    const net = d({ "Shop.sln": "", "global.json": '{ "sdk": { "version": "9.0.100" } }' });
+    expect(net).toMatchObject({ stack: "dotnet", dotnetVersion: "9.0.x", checkCommand: "dotnet build --no-restore -warnaserror", testCommand: "dotnet test --no-restore" });
+    expect(ciWorkflow(net)).toContain("global-json-file: global.json");
+    expect(ciWorkflow(d({ "src.csproj": "" }))).toContain('dotnet-version: "8.0.x"');
+
+    const rails = d({ Gemfile: "gem 'rails'\ngem \"rspec-rails\"\ngem 'rubocop-rails'\n", ".ruby-version": "ruby-3.2.2\n", "package.json": '{ "scripts": { "build": "esbuild" } }' });
+    expect(rails).toMatchObject({ stack: "ruby", rubyVersion: "3.2.2", lintCommand: "bundle exec rubocop", testCommand: "bundle exec rspec", checkCommand: "" });
+    expect(ciWorkflow(rails)).toContain("bundler-cache: true");
+    expect(ciWorkflow(rails)).not.toContain("setup-node");
+
+    // Laravel: 화면용 package.json(dev·build 만)이 있어도 PHP 로 본다
+    const laravel = d({
+      "composer.json": JSON.stringify({ require: { php: "^8.2" }, "require-dev": { "larastan/larastan": "^2", "laravel/pint": "^1", "phpunit/phpunit": "^11" } }),
+      "package.json": '{ "scripts": { "dev": "vite", "build": "vite build" } }',
+    });
+    expect(laravel).toMatchObject({ stack: "php", phpVersion: "8.2", checkCommand: "vendor/bin/phpstan analyse --no-progress", lintCommand: "vendor/bin/pint --test", testCommand: "vendor/bin/phpunit" });
+    expect(ciWorkflow(laravel)).toContain("shivammathur/setup-php@v2");
+    // package.json 에 검사 스크립트가 있으면 Node 가 먼저
+    expect(d({ "composer.json": "{}", "package.json": '{ "scripts": { "test": "vitest" } }' }).stack).toBe("node");
+  });
+
+  it("Windows 의 git 훅은 ./mvnw·vendor/bin/phpunit 을 cmd 가 읽는 모양으로 바꿔 돌린다", async () => {
+    const src = readFileSync(join(__dirname, "..", "files", ".githooks", "pre-push.mjs"), "utf8");
+    const body = /const forShell = \(cmd\) => \(process\.platform === "win32" \? (.+) : cmd\);/.exec(src)![1]!;
+    const forShell = new Function("cmd", `return ${body};`) as (c: string) => string;
+    expect(forShell("./mvnw -B test")).toBe(".\\mvnw -B test");
+    expect(forShell("composer install && vendor/bin/phpunit")).toBe("composer install && vendor\\bin\\phpunit");
+    expect(forShell("go test ./...")).toBe("go test ./...");
+    const { forShell: lib } = await import(join(HOOKS, "lib.mjs").replace(/\\/g, "/").replace(/^([A-Za-z]):/, "file:///$1:"));
+    expect(typeof lib).toBe("function");
   });
 
   it("CI: 명령이 있는 일만 만들고, pnpm 버전·시간대를 넣는다", () => {

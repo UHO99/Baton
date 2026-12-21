@@ -61,8 +61,10 @@ export const stripQuoted = (cmd) => cmd.replace(/'[^']*'/g, "''").replace(/"(?:[
 const GIT_OPTS = String.raw`(?:\s+(?:-C\s+\S+|-c\s+\S+|--[a-z-]+(?:=\S+)?|-[a-zA-Z]))*`;
 export const isGit = (cmd, sub) => new RegExp(String.raw`(^|[\s|&;(])git${GIT_OPTS}\s+${sub}(\s|$)`).test(cmd);
 
+/** Windows 의 cmd 는 ./mvnw·vendor/bin/phpunit 같은 경로를 못 읽는다: .\mvnw·vendor\bin\phpunit 로 바꾼다 (.cmd·.bat 를 찾는다) */
+export const forShell = (cmd) => (process.platform === "win32" ? cmd.replace(/(^|&&\s*|\|\|\s*|;\s*)((?:\.\/|vendor\/bin\/)\S*)/g, (_, p, t) => p + t.replace(/^\.\//, ".\\").replace(/\//g, "\\")) : cmd);
 export function run(cmd, args, cwd, timeout = 55_000) {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, shell: process.platform === "win32" && !/^git$/.test(cmd) });
+  const r = spawnSync(process.platform === "win32" ? forShell(cmd) : cmd, args, { cwd, encoding: "utf8", timeout, shell: process.platform === "win32" && !/^git$/.test(cmd) });
   return { code: r.status ?? (r.error ? 127 : 1), out: `${r.stdout ?? ""}${r.stderr ?? ""}`, error: r.error };
 }
 

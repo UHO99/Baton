@@ -30,11 +30,13 @@ const PROBE = [
   "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lockb", "bun.lock", ".nvmrc",
   "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "requirements-dev.txt", "uv.lock", ".python-version",
   "go.mod", ".golangci.yml", ".golangci.yaml", ".golangci.toml", "Cargo.toml",
+  "pom.xml", "build.gradle", "build.gradle.kts", ".java-version", "global.json",
+  "Gemfile", "Rakefile", ".ruby-version", "composer.json",
   "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".husky/pre-push",
   "drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js",
 ];
-/** 파일 이름 목록이 필요한 폴더 (다른 CI 워크플로, husky, Python 시험 폴더) */
-const LIST_DIRS = [".github/workflows", ".husky", "tests"];
+/** 파일 이름 목록이 필요한 폴더 (맨 위: .NET 프로젝트 파일·빌드 래퍼, 다른 CI 워크플로, husky, 시험 폴더) */
+const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec"];
 
 export class KitService {
   constructor(
@@ -65,7 +67,10 @@ export class KitService {
     const head = await gh.branchSha(...ids, link.defaultBranch);
     const want = new Set([...PROBE, ...plan({ ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] }, () => null).map((f) => f.path)]);
     const { files } = await gh.treeOf(...ids, head, { paths: want, dirs: LIST_DIRS });
-    const list = (dir: string) => [...files.keys()].filter((p) => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes("/")).map((p) => p.slice(dir.length + 1));
+    const list = (dir: string) => {
+      const pre = dir ? `${dir}/` : "";
+      return [...files.keys()].filter((p) => p.startsWith(pre) && !p.slice(pre.length).includes("/")).map((p) => p.slice(pre.length));
+    };
     const text = new Map<string, string>();
     await Promise.all(
       [...want].filter((p) => files.has(p)).map(async (p) => {

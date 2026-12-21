@@ -13,7 +13,7 @@ const check = cfg.checkCommand;
 if (!check) process.exit(0);
 
 const all = /\scommit\b[^|;&]*\s(-a|--all|-[a-zA-Z]*a[a-zA-Z]*)(\s|$)/.test(cmd);
-const ext = new RegExp(`\\.(${(cfg.checkExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "java", "kt"]).join("|")})$`);
+const ext = new RegExp(`\\.(${(cfg.checkExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "java", "kt", "kts", "gradle", "cs", "fs", "csproj", "rb", "erb", "php"]).join("|")})$`);
 const staged = git(cwd, "diff", "--cached", "--name-only").split(/\r?\n/).filter(Boolean);
 if (!all && !staged.some((f) => ext.test(f))) process.exit(0);
 

@@ -40,17 +40,19 @@ if (process.env.SKIP_VERIFY === "1") {
   process.exit(0);
 }
 const changed = [...new Set(ranges.flatMap((r) => git("diff", "--name-only", r).split(/\r?\n/)).filter(Boolean))];
-const CODE = new RegExp(`\\.(${(cfg.codeExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "yml", "yaml", "py", "go", "rs", "java", "kt"]).join("|")})$`);
+const CODE = new RegExp(`\\.(${(cfg.codeExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "yml", "yaml", "py", "go", "rs", "java", "kt", "kts", "gradle", "cs", "fs", "csproj", "rb", "erb", "php"]).join("|")})$`);
 if (!changed.some((f) => CODE.test(f) && !f.startsWith("docs/"))) {
   console.error("문서만 바뀌어 검사를 건너뜁니다.");
   process.exit(0);
 }
 
+/** Windows 의 cmd 는 ./mvnw·vendor/bin/phpunit 같은 경로를 못 읽는다: .\mvnw·vendor\bin\phpunit 로 바꾼다 (.cmd·.bat 를 찾는다) */
+const forShell = (cmd) => (process.platform === "win32" ? cmd.replace(/(^|&&\s*|\|\|\s*|;\s*)((?:\.\/|vendor\/bin\/)\S*)/g, (_, p, t) => p + t.replace(/^\.\//, ".\\").replace(/\//g, "\\")) : cmd);
 const runP = (name, cmd) =>
   new Promise((ok) => {
     if (!cmd) return ok({ name, code: 0, out: "" });
     let out = "";
-    const p = spawn(cmd, { cwd: root, shell: true });
+    const p = spawn(forShell(cmd), { cwd: root, shell: true });
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (out += d));
     p.on("close", (code) => ok({ name, code: code ?? 1, out }));

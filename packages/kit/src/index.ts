@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "2";
+export const KIT_VERSION = "3";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -27,7 +27,7 @@ export const MODULES = {
 export type KitModule = keyof typeof MODULES;
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
-export type Stack = "node" | "python" | "go" | "rust";
+export type Stack = "node" | "python" | "go" | "rust" | "java" | "dotnet" | "ruby" | "php";
 /** git 훅을 이미 맡고 있는 도구 (있으면 core.hooksPath 를 바꾸지 않는다) */
 export type HookManager = "husky" | "lefthook" | "simple-git-hooks";
 export interface KitOptions {
@@ -41,6 +41,14 @@ export interface KitOptions {
   /** Python: 버전과 의존성 설치 명령 */
   pythonVersion?: string;
   installCommand?: string;
+  /** Java: 빌드 도구·JDK 버전 */
+  javaBuild?: "maven" | "gradle";
+  javaVersion?: string;
+  /** .NET: SDK 버전 (global.json 이 있으면 그것을 따른다) */
+  dotnetVersion?: string;
+  dotnetGlobalJson?: boolean;
+  rubyVersion?: string;
+  phpVersion?: string;
   hookManager?: HookManager | null;
   checkCommand: string;
   lintCommand: string;
@@ -85,7 +93,17 @@ export function detect(read: Read, list: List = noList): KitOptions {
   }
   const pm: PackageManager = read("pnpm-lock.yaml") !== null ? "pnpm" : read("yarn.lock") !== null ? "yarn" : read("bun.lockb") !== null || read("bun.lock") !== null ? "bun" : "npm";
   const py = read("pyproject.toml") ?? read("setup.py") ?? read("requirements.txt");
-  const stack: Stack = pkgRaw !== null ? "node" : py !== null ? "python" : read("go.mod") !== null ? "go" : read("Cargo.toml") !== null ? "rust" : "node";
+  const pom = read("pom.xml");
+  const gradle = read("build.gradle.kts") ?? read("build.gradle");
+  const rootFiles = list("");
+  const dotnet = rootFiles.some((f) => /\.(sln|slnx|csproj|fsproj)$/i.test(f)) || read("global.json") !== null;
+  const gemfile = read("Gemfile");
+  const composer = read("composer.json");
+  const other: Stack | null =
+    py !== null ? "python" : read("go.mod") !== null ? "go" : read("Cargo.toml") !== null ? "rust" : pom !== null || gradle !== null ? "java" : dotnet ? "dotnet" : gemfile !== null ? "ruby" : composer !== null ? "php" : null;
+  // Rails·Laravel·Spring 처럼 화면용 package.json 이 같이 있으면, 검사 스크립트가 없는 package.json 은 주 언어로 보지 않는다
+  const nodeScripts = /"(typecheck|check|type-check|tsc|lint|test|test:unit)"\s*:/.test(/"scripts"\s*:\s*\{[^}]*\}/.exec(pkgRaw ?? "")?.[0] ?? "");
+  const stack: Stack = pkgRaw !== null && (other === null || nodeScripts) ? "node" : (other ?? "node");
   const hookManager: HookManager | null =
     list(".husky").length || /"husky"\s*:/.test(pkgRaw ?? "")
       ? "husky"
@@ -132,6 +150,78 @@ export function detect(read: Read, list: List = noList): KitOptions {
   }
   if (stack === "rust") {
     return { ...base, checkCommand: "cargo check --all-targets", lintCommand: "cargo clippy --all-targets -- -D warnings", testCommand: "cargo test" };
+  }
+  if (stack === "java") {
+    const javaVersion =
+      read(".java-version")?.trim().match(/^\d+/)?.[0] ??
+      (pom ?? "").match(/<(?:maven\.compiler\.release|maven\.compiler\.source|java\.version|release)>\s*(?:1\.)?(\d+)/)?.[1] ??
+      (gradle ?? "").match(/(?:JavaLanguageVersion\.of\(|jvmToolchain\(|JavaVersion\.VERSION_(?:1_)?)(\d+)/)?.[1] ??
+      "21";
+    if (pom !== null && gradle === null) {
+      const mvn = rootFiles.includes("mvnw") || read("mvnw") !== null ? "./mvnw" : "mvn";
+      return {
+        ...base,
+        javaBuild: "maven" as const,
+        javaVersion,
+        checkCommand: `${mvn} -B -q test-compile`,
+        lintCommand: /spotless-maven-plugin/.test(pom) ? `${mvn} -B -q spotless:check` : /maven-checkstyle-plugin/.test(pom) ? `${mvn} -B -q checkstyle:check` : "",
+        testCommand: `${mvn} -B test`,
+      };
+    }
+    const g = rootFiles.includes("gradlew") || read("gradlew") !== null ? "./gradlew" : "gradle";
+    const text = gradle ?? "";
+    return {
+      ...base,
+      javaBuild: "gradle" as const,
+      javaVersion,
+      checkCommand: `${g} classes testClasses`,
+      lintCommand: /spotless/.test(text) ? `${g} spotlessCheck` : /ktlint/.test(text) ? `${g} ktlintCheck` : /detekt/.test(text) ? `${g} detekt` : /checkstyle/.test(text) ? `${g} checkstyleMain` : "",
+      testCommand: `${g} test`,
+    };
+  }
+  if (stack === "dotnet") {
+    const gj = read("global.json");
+    const sdk = gj?.match(/"version"\s*:\s*"(\d+)\.(\d+)/);
+    return {
+      ...base,
+      dotnetVersion: sdk ? `${sdk[1]}.${sdk[2]}.x` : "8.0.x",
+      dotnetGlobalJson: gj !== null,
+      installCommand: "dotnet restore",
+      checkCommand: "dotnet build --no-restore -warnaserror",
+      lintCommand: "dotnet format --verify-no-changes --no-restore",
+      testCommand: "dotnet test --no-restore",
+    };
+  }
+  if (stack === "ruby") {
+    const gems = gemfile ?? "";
+    const has = (name: string) => new RegExp(`gem\\s+['"]${name}['"]`).test(gems);
+    return {
+      ...base,
+      rubyVersion: read(".ruby-version")?.trim().replace(/^ruby-/, "") || "3.3",
+      installCommand: "bundle install",
+      checkCommand: has("sorbet") ? "bundle exec srb tc" : has("steep") ? "bundle exec steep check" : "",
+      lintCommand: has("rubocop") || /rubocop-/.test(gems) ? "bundle exec rubocop" : has("standard") ? "bundle exec standardrb" : "",
+      testCommand: has("rspec") || has("rspec-rails") || list("spec").length ? "bundle exec rspec" : read("Rakefile") !== null ? "bundle exec rake test" : "",
+    };
+  }
+  if (stack === "php") {
+    let c: { require?: Record<string, string>; "require-dev"?: Record<string, string>; scripts?: Record<string, unknown> } = {};
+    try {
+      c = JSON.parse(composer ?? "{}");
+    } catch {
+      /* 깨진 composer.json */
+    }
+    const deps = { ...c.require, ...c["require-dev"] };
+    const has = (name: string) => Object.keys(deps).some((k) => k === name || k.endsWith(`/${name}`));
+    const php = deps.php?.match(/(\d+\.\d+)/)?.[1] ?? "8.3";
+    return {
+      ...base,
+      phpVersion: php,
+      installCommand: "composer install --no-interaction --prefer-dist --no-progress",
+      checkCommand: has("phpstan") || has("larastan") ? "vendor/bin/phpstan analyse --no-progress" : has("psalm") ? "vendor/bin/psalm --no-progress" : "",
+      lintCommand: has("php-cs-fixer") ? "vendor/bin/php-cs-fixer fix --dry-run --diff" : has("pint") ? "vendor/bin/pint --test" : has("php_codesniffer") ? "vendor/bin/phpcs" : "",
+      testCommand: c.scripts?.test ? "composer test" : has("pest") ? "vendor/bin/pest" : has("phpunit") ? "vendor/bin/phpunit" : "",
+    };
   }
   const s = pkg.scripts ?? {};
   const pick = (...names: string[]) => names.find((n) => s[n]);
@@ -247,6 +337,36 @@ export function ciWorkflow(o: KitOptions): string {
     ],
     go: ["      - uses: actions/checkout@v4", "      - uses: actions/setup-go@v5", "        with:", "          go-version-file: go.mod"],
     rust: ["      - uses: actions/checkout@v4", "      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable"],
+    java: [
+      "      - uses: actions/checkout@v4",
+      "      - uses: actions/setup-java@v4",
+      "        with:",
+      "          distribution: temurin",
+      `          java-version: ${JSON.stringify(o.javaVersion ?? "21")}`,
+      `          cache: ${o.javaBuild ?? "maven"}`,
+    ],
+    dotnet: [
+      "      - uses: actions/checkout@v4",
+      "      - uses: actions/setup-dotnet@v4",
+      "        with:",
+      o.dotnetGlobalJson ? "          global-json-file: global.json" : `          dotnet-version: ${JSON.stringify(o.dotnetVersion ?? "8.0.x")}`,
+      `      - run: ${o.installCommand ?? "dotnet restore"}`,
+    ],
+    ruby: [
+      "      - uses: actions/checkout@v4",
+      "      - uses: ruby/setup-ruby@v1",
+      "        with:",
+      `          ruby-version: ${JSON.stringify(o.rubyVersion ?? "3.3")}`,
+      "          bundler-cache: true",
+    ],
+    php: [
+      "      - uses: actions/checkout@v4",
+      "      - uses: shivammathur/setup-php@v2",
+      "        with:",
+      `          php-version: ${JSON.stringify(o.phpVersion ?? "8.3")}`,
+      "          tools: composer",
+      `      - run: ${o.installCommand ?? "composer install --no-interaction --prefer-dist --no-progress"}`,
+    ],
   };
   const setup = stack !== "node" ? other[stack] : [
     "      - uses: actions/checkout@v4",
