@@ -9,7 +9,7 @@ const ORDER: KitModule[] = ["claude", "githooks", "ci", "pr"];
  * 설정 → Claude 공통 키트. 어느 프로젝트에나 도움이 되는 규칙·스킬·에이전트·안전 훅과 push 전 검사·CI·PR 틀을
  * 연결된 저장소에 PR 로 넣는다. 머지는 사람이 한다. 로컬에서는 cplane kit 으로 같은 것을 넣을 수 있다.
  */
-const STACK_LABEL: Record<string, string> = { node: "Node", python: "Python", go: "Go", rust: "Rust", java: "Java", dotnet: ".NET", ruby: "Ruby", php: "PHP" };
+const STACK_LABEL: Record<string, string> = { node: "Node", python: "Python", go: "Go", rust: "Rust", java: "Java", dotnet: ".NET", ruby: "Ruby", php: "PHP", cpp: "C/C++", dart: "Dart/Flutter", swift: "Swift" };
 
 export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   const api = useMemo(() => client(me.userId), [me.userId]);

@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "4";
+export const KIT_VERSION = "5";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -29,7 +29,7 @@ export const MODULES = {
 export type KitModule = keyof typeof MODULES;
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
-export type Stack = "node" | "python" | "go" | "rust" | "java" | "dotnet" | "ruby" | "php";
+export type Stack = "node" | "python" | "go" | "rust" | "java" | "dotnet" | "ruby" | "php" | "cpp" | "dart" | "swift";
 /** git 훅을 이미 맡고 있는 도구 (있으면 core.hooksPath 를 바꾸지 않는다) */
 export type HookManager = "husky" | "lefthook" | "simple-git-hooks";
 export interface KitOptions {
@@ -51,6 +51,12 @@ export interface KitOptions {
   dotnetGlobalJson?: boolean;
   rubyVersion?: string;
   phpVersion?: string;
+  /** Java(Gradle): 안드로이드 앱 (Android Gradle 플러그인) */
+  android?: boolean;
+  /** Dart: Flutter 앱·패키지 */
+  flutter?: boolean;
+  /** CI 러너 (Xcode 프로젝트는 macOS 가 있어야 빌드된다) */
+  runner?: "ubuntu-latest" | "macos-latest";
   hookManager?: HookManager | null;
   checkCommand: string;
   lintCommand: string;
@@ -70,7 +76,7 @@ export interface KitOptions {
 export type KitPart = { dir: string } & Pick<
   KitOptions,
   | "stack" | "packageManager" | "pinnedPackageManager" | "nodeVersion" | "noLockfile" | "pythonVersion" | "installCommand" | "javaBuild" | "javaVersion"
-  | "dotnetVersion" | "dotnetGlobalJson" | "rubyVersion" | "phpVersion" | "checkCommand" | "lintCommand" | "testCommand"
+  | "dotnetVersion" | "dotnetGlobalJson" | "rubyVersion" | "phpVersion" | "android" | "flutter" | "runner" | "checkCommand" | "lintCommand" | "testCommand"
 >;
 
 export type Read = (path: string) => string | null;
@@ -99,8 +105,15 @@ export function otherWorkflows(read: Read, list: List): string[] {
 export const STACK_MARKERS = [
   "package.json", "pyproject.toml", "setup.py", "requirements.txt", "go.mod", "Cargo.toml",
   "pom.xml", "build.gradle", "build.gradle.kts", "global.json", "Gemfile", "composer.json",
+  "CMakeLists.txt", "pubspec.yaml", "Package.swift",
 ];
-const hasMarker = (read: Read, list: List) => STACK_MARKERS.some((f) => read(f) !== null) || list("").some((f) => /\.(sln|slnx|csproj|fsproj)$/i.test(f));
+/** 파일 이름으로 아는 프로젝트 (.NET 프로젝트 파일, Xcode 프로젝트 폴더) */
+const PROJECT_FILE = /\.(sln|slnx|csproj|fsproj)$|\.(xcodeproj|xcworkspace)\/$/i;
+const hasMarker = (read: Read, list: List) => STACK_MARKERS.some((f) => read(f) !== null) || list("").some((f) => PROJECT_FILE.test(f)) || cMakefile(read("Makefile"));
+/** C/C++ 를 빌드하는 Makefile (다른 언어의 명령 모음 Makefile 과 구별) */
+const cMakefile = (mk: string | null) => mk !== null && /\$\((CC|CXX)\)|\b(gcc|g\+\+|clang\+\+|clang)\b|\.(c|cc|cpp)\b/.test(mk);
+/** Flutter 앱 안의 플랫폼 폴더 (Flutter 가 빌드하므로 따로 보지 않는다) */
+const FLUTTER_PLATFORM_DIR = /^(android|ios|macos|windows|linux|web)$/;
 /** 프로젝트로 보지 않는 폴더 (의존성·빌드 결과·문서·예제·시험 자료) */
 const SKIP_DIR = /^(\.|_|node_modules$|vendor$|dist$|build$|target$|out$|bin$|obj$|coverage$|docs?$|examples?$|samples?$|fixtures?$|testdata$|tests?$|spec$|third_party$|venv$|env$|tmp$|__)/i;
 const MAX_PARTS = 12;
@@ -132,6 +145,7 @@ export function detect(read: Read, list: List = noList): KitOptions {
   for (const dir of partCandidates(read, list)) {
     const [r, l] = scoped(read, list, dir);
     if (!hasMarker(r, l)) continue;
+    if (root.flutter && FLUTTER_PLATFORM_DIR.test(dir)) continue;
     const o = detectOne(r, l);
     // 루트의 같은 언어 도구가 하위 폴더까지 돈다 (Node 워크스페이스·Maven 모듈·Cargo 워크스페이스·.NET 솔루션…).
     // 워크스페이스가 아닌 Node 패키지와 따로 go.mod 를 가진 Go 모듈은 루트 명령이 닿지 않아 따로 둔다
@@ -162,8 +176,13 @@ function detectOne(read: Read, list: List): KitOptions {
   const dotnet = rootFiles.some((f) => /\.(sln|slnx|csproj|fsproj)$/i.test(f)) || read("global.json") !== null;
   const gemfile = read("Gemfile");
   const composer = read("composer.json");
+  const pubspec = read("pubspec.yaml");
+  const xcode = list("").find((f) => /\.(xcworkspace|xcodeproj)\/$/i.test(f));
+  const swift = read("Package.swift") !== null || !!xcode;
+  const cmake = read("CMakeLists.txt");
+  const makefile = read("Makefile");
   const other: Stack | null =
-    py !== null ? "python" : read("go.mod") !== null ? "go" : read("Cargo.toml") !== null ? "rust" : pom !== null || gradle !== null ? "java" : dotnet ? "dotnet" : gemfile !== null ? "ruby" : composer !== null ? "php" : null;
+    py !== null ? "python" : read("go.mod") !== null ? "go" : read("Cargo.toml") !== null ? "rust" : pubspec !== null ? "dart" : pom !== null || gradle !== null ? "java" : dotnet ? "dotnet" : gemfile !== null ? "ruby" : composer !== null ? "php" : swift ? "swift" : cmake !== null || cMakefile(makefile) ? "cpp" : null;
   // Rails·Laravel·Spring 처럼 화면용 package.json 이 같이 있으면, 검사 스크립트가 없는 package.json 은 주 언어로 보지 않는다
   const nodeScripts = /"(typecheck|check|type-check|tsc|lint|test|test:unit)"\s*:/.test(/"scripts"\s*:\s*\{[^}]*\}/.exec(pkgRaw ?? "")?.[0] ?? "");
   const stack: Stack = pkgRaw !== null && (other === null || nodeScripts) ? "node" : (other ?? "node");
@@ -214,6 +233,54 @@ function detectOne(read: Read, list: List): KitOptions {
   if (stack === "rust") {
     return { ...base, checkCommand: "cargo check --all-targets", lintCommand: "cargo clippy --all-targets -- -D warnings", testCommand: "cargo test" };
   }
+  if (stack === "dart") {
+    const flutter = /^\s*flutter\s*:\s*\n\s+sdk\s*:\s*flutter/m.test(pubspec ?? "") || /\bsdk:\s*flutter\b/.test(pubspec ?? "");
+    const tool = flutter ? "flutter" : "dart";
+    const hasTests = list("test").length > 0;
+    return {
+      ...base,
+      flutter,
+      installCommand: `${tool} pub get`,
+      checkCommand: `${tool} analyze`,
+      lintCommand: "dart format --output=none --set-exit-if-changed .",
+      testCommand: hasTests ? `${tool} test` : "",
+    };
+  }
+  if (stack === "swift") {
+    if (read("Package.swift") !== null) {
+      return {
+        ...base,
+        checkCommand: "swift build --build-tests",
+        lintCommand: read(".swiftlint.yml") !== null ? "swiftlint --strict" : "",
+        testCommand: "swift test",
+      };
+    }
+    // Xcode 프로젝트: 스킴 이름은 프로젝트 이름으로 짐작한다 (다르면 kit.json 에서 고친다). macOS 러너에서만 빌드된다
+    const name = xcode!.replace(/\.(xcworkspace|xcodeproj)\/$/i, "");
+    const flag = /xcworkspace/i.test(xcode!) ? `-workspace "${name}.xcworkspace"` : `-project "${name}.xcodeproj"`;
+    const dest = "-destination 'platform=iOS Simulator,name=iPhone 16'";
+    return {
+      ...base,
+      runner: "macos-latest" as const,
+      checkCommand: `xcodebuild build-for-testing ${flag} -scheme "${name}" ${dest} -quiet`,
+      lintCommand: read(".swiftlint.yml") !== null ? "swiftlint --strict" : "",
+      testCommand: `xcodebuild test ${flag} -scheme "${name}" ${dest} -quiet`,
+    };
+  }
+  if (stack === "cpp") {
+    if (cmake !== null) {
+      const tests = /\benable_testing\s*\(|\badd_test\s*\(|\bgtest_discover_tests\s*\(|\bcatch_discover_tests\s*\(|include\s*\(\s*CTest\s*\)/i.test(cmake);
+      return {
+        ...base,
+        // Windows 의 Visual Studio 처럼 구성이 여럿인 생성기도 같게 돌도록 --config·-C 를 함께 준다
+        checkCommand: "cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build --config Debug --parallel",
+        lintCommand: "",
+        testCommand: tests ? "ctest --test-dir build -C Debug --output-on-failure" : "",
+      };
+    }
+    const target = ["test", "check"].find((t) => new RegExp(`^${t}\\s*:`, "m").test(makefile ?? ""));
+    return { ...base, checkCommand: "make", lintCommand: "", testCommand: target ? `make ${target}` : "" };
+  }
   if (stack === "java") {
     const javaVersion =
       read(".java-version")?.trim().match(/^\d+/)?.[0] ??
@@ -233,6 +300,19 @@ function detectOne(read: Read, list: List): KitOptions {
     }
     const g = rootFiles.includes("gradlew") || read("gradlew") !== null ? "./gradlew" : "gradle";
     const text = gradle ?? "";
+    // 안드로이드: 루트나 app/ 의 build.gradle 에 Android Gradle 플러그인이 보이면
+    const androidText = [text, read("app/build.gradle.kts"), read("app/build.gradle"), read("settings.gradle.kts"), read("settings.gradle")].join("\n");
+    if (/com\.android\.(application|library)|\bandroid\s*\{/.test(androidText)) {
+      return {
+        ...base,
+        javaBuild: "gradle" as const,
+        android: true,
+        javaVersion: read(".java-version")?.trim().match(/^\d+/)?.[0] ?? "17",
+        checkCommand: `${g} compileDebugSources compileDebugUnitTestSources`,
+        lintCommand: /ktlint/.test(androidText) ? `${g} ktlintCheck` : /detekt/.test(androidText) ? `${g} detekt` : `${g} lintDebug`,
+        testCommand: `${g} testDebugUnitTest`,
+      };
+    }
     return {
       ...base,
       javaBuild: "gradle" as const,
@@ -432,6 +512,11 @@ function setupSteps(o: Omit<KitPart, "dir">, dir = ""): string[] {
       "          bundler-cache: true",
       ...(dir ? [`          working-directory: ${dir}`] : []),
     ],
+    cpp: ["      - uses: actions/checkout@v4"],
+    swift: ["      - uses: actions/checkout@v4"],
+    dart: o.flutter
+      ? ["      - uses: actions/checkout@v4", "      - uses: subosito/flutter-action@v2", "        with:", "          channel: stable", "          cache: true", `      - run: ${o.installCommand ?? "flutter pub get"}`]
+      : ["      - uses: actions/checkout@v4", "      - uses: dart-lang/setup-dart@v1", `      - run: ${o.installCommand ?? "dart pub get"}`],
     php: [
       "      - uses: actions/checkout@v4",
       "      - uses: shivammathur/setup-php@v2",
@@ -461,8 +546,8 @@ export function ciWorkflow(o: KitOptions): string {
       ? [
           `  ${dir ? `${dir.replace(/[^A-Za-z0-9_-]/g, "-")}-` : ""}${id}:`,
           `    name: ${dir ? `${dir} ` : ""}${name}`,
-          "    runs-on: ubuntu-latest",
-          "    timeout-minutes: 20",
+          `    runs-on: ${p.runner ?? "ubuntu-latest"}`,
+          `    timeout-minutes: ${p.runner === "macos-latest" || p.android ? 40 : 20}`,
           ...(dir ? ["    defaults:", "      run:", `        working-directory: ${dir}`] : []),
           "    steps:",
           ...setupSteps(p, dir),

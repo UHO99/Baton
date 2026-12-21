@@ -15,7 +15,7 @@ const parts = (Array.isArray(cfg.parts) ? cfg.parts : []).filter((p) => p && typ
 if (!cfg.checkCommand && !parts.length) process.exit(0);
 
 const all = /\scommit\b[^|;&]*\s(-a|--all|-[a-zA-Z]*a[a-zA-Z]*)(\s|$)/.test(cmd);
-const ext = new RegExp(`\\.(${(cfg.checkExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "java", "kt", "kts", "gradle", "cs", "fs", "csproj", "rb", "erb", "php"]).join("|")})$`);
+const ext = new RegExp(`\\.(${(cfg.checkExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "java", "kt", "kts", "gradle", "cs", "fs", "csproj", "rb", "erb", "php", "c", "cc", "cpp", "cxx", "h", "hpp", "cmake", "dart", "swift"]).join("|")})$`);
 // 저장소 루트 기준 경로 (git 이 그렇게 준다)
 const staged = git(cfg.root, "diff", "--cached", "--name-only").split(/\r?\n/).filter(Boolean);
 const code = staged.filter((f) => ext.test(f));

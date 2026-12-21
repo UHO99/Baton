@@ -40,7 +40,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("4");
+    expect(installedVersion(reader(repo))).toBe("5");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -57,7 +57,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "4", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "5", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -188,7 +188,7 @@ describe("짐작과 계획", () => {
     expect(y).toContain("java-version: \"17\"");
     const cfg = JSON.parse(plan(o, reader({})).find((f) => f.path === ".claude/kit.json")!.text);
     expect(cfg.parts.map((x: { dir: string }) => x.dir)).toEqual(["backend", "services/billing", "web"]);
-    expect(cfg.version).toBe("4");
+    expect(cfg.version).toBe("5");
 
     // Rails + 화면 폴더: 루트는 Ruby, frontend 는 Node 로 따로
     const rails = detect(...tree({ Gemfile: "gem 'rspec-rails'\n", "frontend/package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "frontend/pnpm-lock.yaml": "" }));
@@ -209,10 +209,42 @@ describe("짐작과 계획", () => {
     const [read, list] = tree({ "api/go.mod": "module a\n", "web/package.json": JSON.stringify({ scripts: { test: "x" } }) });
     const o = detect(read, list);
     const add = JSON.parse(plan(o, reader({ ".claude/kit.json": '{"version":"3","checkCommand":"make"}' })).find((f) => f.path === ".claude/kit.json")!.text);
-    expect(add).toMatchObject({ checkCommand: "make", version: "4", parts: [{ dir: "api" }, { dir: "web" }] });
+    expect(add).toMatchObject({ checkCommand: "make", version: "5", parts: [{ dir: "api" }, { dir: "web" }] });
     const mine = '{"version":"3","parts":[{"dir":"api","testCommand":"make test"}]}';
     const keep = JSON.parse(plan(o, reader({ ".claude/kit.json": mine })).find((f) => f.path === ".claude/kit.json")!.text);
     expect(keep.parts).toEqual([{ dir: "api", testCommand: "make test" }]);
+  });
+
+  it("C/C++(CMake·Makefile)·Flutter/Dart·Android·Swift(SwiftPM·Xcode) 의 검사 명령과 CI 준비 단계를 짐작한다", () => {
+    const cm = detect(...tree({ "CMakeLists.txt": "project(x)\nenable_testing()\nadd_test(NAME t COMMAND t)\n" }));
+    expect(cm).toMatchObject({ stack: "cpp", checkCommand: expect.stringContaining("cmake --build build"), testCommand: "ctest --test-dir build -C Debug --output-on-failure" });
+    expect(detect(...tree({ "CMakeLists.txt": "project(x)\n" })).testCommand).toBe("");
+    expect(detect(...tree({ Makefile: "CC=gcc\nall:\n\t$(CC) main.c\ncheck:\n\t./t\n" }))).toMatchObject({ stack: "cpp", checkCommand: "make", testCommand: "make check" });
+    // 명령 모음일 뿐인 Makefile 은 C 로 보지 않는다
+    expect(detect(...tree({ Makefile: "deploy:\n\tkubectl apply -f k8s/\n" })).stack).toBe("node");
+    expect(ciWorkflow(cm)).toMatch(/runs-on: ubuntu-latest\n[\s\S]*?- uses: actions\/checkout@v4\n {6}- run: cmake -S \. -B build/);
+
+    const fl = detect(...tree({ "pubspec.yaml": "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n", "test/widget_test.dart": "", "android/build.gradle": "plugins { id 'com.android.application' }", "ios/Runner.xcodeproj/project.pbxproj": "" }));
+    expect(fl).toMatchObject({ stack: "dart", flutter: true, installCommand: "flutter pub get", checkCommand: "flutter analyze", testCommand: "flutter test" });
+    expect(fl.parts).toBeUndefined(); // android/·ios/ 는 Flutter 가 빌드한다
+    expect(ciWorkflow(fl)).toContain("subosito/flutter-action@v2");
+    const dart = detect(...tree({ "pubspec.yaml": "name: lib\n" }));
+    expect(dart).toMatchObject({ stack: "dart", flutter: false, checkCommand: "dart analyze", testCommand: "" });
+    expect(ciWorkflow(dart)).toContain("dart-lang/setup-dart@v1");
+
+    const an = detect(...tree({ "build.gradle.kts": 'plugins { id("com.android.application") version "8.5.0" apply false }', gradlew: "", "app/build.gradle.kts": "android { namespace = \"x\" }" }));
+    expect(an).toMatchObject({ stack: "java", android: true, javaVersion: "17", checkCommand: "./gradlew compileDebugSources compileDebugUnitTestSources", lintCommand: "./gradlew lintDebug", testCommand: "./gradlew testDebugUnitTest" });
+    expect(ciWorkflow(an)).toContain("timeout-minutes: 40");
+
+    expect(detect(...tree({ "Package.swift": "// swift-tools-version:5.9\n", ".swiftlint.yml": "" }))).toMatchObject({ stack: "swift", checkCommand: "swift build --build-tests", lintCommand: "swiftlint --strict", testCommand: "swift test" });
+    const ios = detect(...tree({ "Shop.xcodeproj/project.pbxproj": "" }));
+    expect(ios).toMatchObject({ stack: "swift", runner: "macos-latest", testCommand: expect.stringContaining('xcodebuild test -project "Shop.xcodeproj" -scheme "Shop"') });
+    expect(ciWorkflow(ios)).toContain("runs-on: macos-latest");
+    // 여러 언어 저장소의 폴더로도
+    expect(detect(...tree({ "package.json": JSON.stringify({ scripts: { test: "x" } }), "native/CMakeLists.txt": "project(n)\n", "mobile/pubspec.yaml": "dependencies:\n  flutter:\n    sdk: flutter\n" })).parts).toEqual([
+      expect.objectContaining({ dir: "mobile", stack: "dart", flutter: true }),
+      expect.objectContaining({ dir: "native", stack: "cpp" }),
+    ]);
   });
 
   it("Windows 의 git 훅은 ./mvnw·vendor/bin/phpunit 을 cmd 가 읽는 모양으로 바꿔 돌린다", async () => {

@@ -32,14 +32,16 @@ const PROBE = [
   "go.mod", ".golangci.yml", ".golangci.yaml", ".golangci.toml", "Cargo.toml",
   "pom.xml", "build.gradle", "build.gradle.kts", ".java-version", "global.json",
   "Gemfile", "Rakefile", ".ruby-version", "composer.json",
+  "CMakeLists.txt", "Makefile", "pubspec.yaml", "Package.swift", ".swiftlint.yml",
+  "settings.gradle", "settings.gradle.kts", "app/build.gradle", "app/build.gradle.kts",
   "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".husky/pre-push",
   "drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js",
 ];
 /** 파일 이름 목록이 필요한 폴더 (맨 위: .NET 프로젝트 파일·빌드 래퍼, 다른 CI 워크플로, husky, 시험 폴더) */
-const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec"];
+const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec", "test"];
 /** 하위 폴더(여러 언어 저장소)에서 읽는 파일: 언어 짐작에 쓰는 것만 */
 const PART_PROBE = PROBE.filter((p) => !p.includes("/") && !/^(\.?lefthook|\.husky)/.test(p));
-const PART_LIST = ["", "tests", "spec"];
+const PART_LIST = ["", "tests", "spec", "test"];
 
 export class KitService {
   constructor(

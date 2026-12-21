@@ -43,7 +43,7 @@ if (process.env.SKIP_VERIFY === "1") {
 const changed = [...new Set(ranges.flatMap((r) => git("diff", "--name-only", r).split(/\r?\n/)).filter(Boolean))];
 const parts = (Array.isArray(cfg.parts) ? cfg.parts : []).filter((p) => p && typeof p.dir === "string" && p.dir);
 const inside = (f, dir) => f === dir || f.startsWith(`${dir.replace(/\/+$/, "")}/`);
-const CODE = new RegExp(`\\.(${(cfg.codeExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "yml", "yaml", "py", "go", "rs", "java", "kt", "kts", "gradle", "cs", "fs", "csproj", "rb", "erb", "php"]).join("|")})$`);
+const CODE = new RegExp(`\\.(${(cfg.codeExtensions ?? ["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "yml", "yaml", "py", "go", "rs", "java", "kt", "kts", "gradle", "cs", "fs", "csproj", "rb", "erb", "php", "c", "cc", "cpp", "cxx", "h", "hpp", "cmake", "dart", "swift"]).join("|")})$`);
 if (!changed.some((f) => CODE.test(f) && !f.startsWith("docs/"))) {
   console.error("문서만 바뀌어 검사를 건너뜁니다.");
   process.exit(0);
