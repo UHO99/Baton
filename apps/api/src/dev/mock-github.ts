@@ -78,7 +78,7 @@ interface MockState {
   /** Actions 비밀 (봉인을 풀어 본 값: 테스트 확인용) · 변수 · PR */
   secrets: Record<string, Record<string, string>>;
   variables: Record<string, Record<string, string>>;
-  pulls: { repo: string; number: number; head: string; base: string; title: string; body?: string; state: "open" | "closed" }[];
+  pulls: { repo: string; number: number; head: string; base: string; title: string; body?: string; state: "open" | "closed"; merged?: boolean; draft?: boolean; createdAt?: string }[];
 }
 
 export async function startMockGithub(
@@ -284,10 +284,21 @@ export async function startMockGithub(
       const fullName = pulls[1]!;
       const r = tokenFor(auth, fullName, ["pull_requests", req.method === "POST" ? "write" : "read"]);
       if (r.error) return send(res, r.error, { message: "Resource not accessible by integration" });
-      const view = (p: MockState["pulls"][number]) => ({ number: p.number, html_url: `https://github.com/${fullName}/pull/${p.number}`, title: p.title });
+      const view = (p: MockState["pulls"][number]) => ({
+        number: p.number,
+        html_url: `https://github.com/${fullName}/pull/${p.number}`,
+        title: p.title,
+        state: p.state,
+        draft: !!p.draft,
+        merged_at: p.merged ? (p.createdAt ?? new Date().toISOString()) : null,
+        merge_commit_sha: p.merged ? "m".repeat(40) : null,
+        created_at: p.createdAt ?? new Date().toISOString(),
+        head: { ref: p.head },
+      });
       if (req.method === "GET") {
         const head = (u.searchParams.get("head") ?? "").split(":").pop();
-        return send(res, 200, state.pulls.filter((p) => p.repo === fullName && p.state === "open" && (!head || p.head === head)).map(view));
+        const want = u.searchParams.get("state") ?? "open";
+        return send(res, 200, state.pulls.filter((p) => p.repo === fullName && (want === "all" || p.state === want) && (!head || p.head === head)).map(view));
       }
       const body = await readBody(req);
       if (!state.refs[fullName]?.[body.head]) return send(res, 422, { message: "Validation Failed: head" });

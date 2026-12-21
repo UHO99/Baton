@@ -21,13 +21,23 @@ import {
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { type Launched, launchServers, repairDb, StartFailed } from "./servers";
+import { deepLinkFromArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
 
-const API_URL = process.env.CP_API_URL ?? "http://localhost:4000";
-const WEB_URL = process.env.CP_WEB_URL ?? "http://localhost:5173";
+/**
+ * 개발 실행(패키징 전)에서는 앱이 API·웹 서버를 직접 켠다. CP_API_URL 을 주면 그 서버를 그대로 쓴다.
+ * 서버 주소는 켠 뒤에 정해지므로 바뀔 수 있다.
+ */
+const MANAGE_SERVERS = !app.isPackaged && !process.env.CP_API_URL && process.env.CP_NO_SERVERS !== "1";
+let API_URL = process.env.CP_API_URL ?? "http://localhost:4000";
+let WEB_URL = process.env.CP_WEB_URL ?? "http://localhost:5173";
+/** 저장소 폴더 (apps/desktop/dist 에서 세 단계 위) */
+const REPO_ROOT = join(__dirname, "..", "..", "..");
+let servers: Launched | undefined;
 const SKILL_FILE =
   process.env.CP_SKILL_FILE ??
   join(__dirname, "..", "..", "..", "skills", "ticket-template", "SKILL.md");
-const ALLOWED_ORIGIN = new URL(WEB_URL).origin;
+const allowedOrigin = () => new URL(WEB_URL).origin;
 /** 앱 아이콘. Windows는 작은 크기가 따로 들어 있는 .ico, 나머지는 1024px PNG */
 const APP_ICON = join(__dirname, "..", "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 /** 티켓 작업 폴더를 받는 곳. 기본값: 문서\Control Plane */
@@ -75,7 +85,7 @@ function createWindow() {
   });
   // 자사 화면 외의 이동은 막고, 외부 링크는 기본 브라우저로 연다.
   win.webContents.on("will-navigate", (e, url) => {
-    if (new URL(url).origin !== ALLOWED_ORIGIN) {
+    if (new URL(url).origin !== allowedOrigin()) {
       e.preventDefault();
       void shell.openExternal(url);
     }
@@ -84,8 +94,106 @@ function createWindow() {
     void shell.openExternal(url);
     return { action: "deny" };
   });
-  void win.loadURL(WEB_URL);
+  if (MANAGE_SERVERS) void startAndLoad(win);
+  else openApp(win);
+}
+
+/** 초대 링크(controlplane://open?project=…)로 열린 프로젝트. 화면을 열 때 한 번 쓴다 */
+let pendingProject = deepLinkFromArgv(process.argv)?.project;
+
+function openApp(win: BrowserWindow) {
+  const project = pendingProject;
+  pendingProject = undefined;
+  void win.loadURL(project ? projectUrl(WEB_URL, project) : WEB_URL);
   if (!app.isPackaged) win.webContents.once("did-finish-load", () => void writeStartupReport(win));
+}
+
+// ───────────── 서버 켜기 (시작 화면) ─────────────
+
+const SPLASH = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+body{margin:0;height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
+main{width:min(560px,90vw)} h1{font-size:18px;margin:0 0 12px} #s{color:#b6b8be} #notes{color:#e0b25c;font-size:13px}
+#err{display:none;border:1px solid #5a2a2a;background:#2a1517;border-radius:8px;padding:14px 16px;margin-top:12px}
+#err p{margin:0 0 10px} .row{display:flex;gap:8px;flex-wrap:wrap} button{background:#1c1e22;color:#e6e7ea;border:1px solid #33363c;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:disabled{opacity:.5;cursor:default} #hint{color:#8b8e95;font-size:12px;margin-top:10px}
+</style></head><body><main><h1>Control Plane</h1><div id="s" role="status">서버를 켜는 중…</div><div id="notes"></div>
+<div id="err" role="alert"><p id="msg"></p><div class="row">
+<button class="primary" id="repair" onclick="act('repair')">DB 백업하고 고치기</button>
+<button onclick="act('retry')">다시 시도</button><button onclick="act('log')">로그 열기</button></div><div id="hint"></div></div></main>
+<script>
+function act(a){document.querySelectorAll('button').forEach(b=>b.disabled=true);document.title='cp:'+a+':'+Date.now()}
+function setStatus(t){document.getElementById('s').textContent=t}
+function setNotes(n){document.getElementById('notes').textContent=n.join(' ')}
+function showError(m,repair,hint){setStatus('서버를 켜지 못했습니다');const e=document.getElementById('err');e.style.display='block';document.getElementById('msg').textContent=m;
+document.getElementById('repair').style.display=repair?'':'none';document.getElementById('hint').textContent=hint||'';document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+</script></body></html>`;
+
+const call = (win: BrowserWindow, fn: string, ...args: unknown[]) =>
+  win.isDestroyed() ? Promise.resolve() : win.webContents.executeJavaScript(`${fn}(${args.map((a) => JSON.stringify(a)).join(",")})`).catch(() => {});
+
+async function startAndLoad(win: BrowserWindow) {
+  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SPLASH)}`);
+  // 시작 화면의 버튼은 제목을 바꿔 알린다 (이 화면에는 preload 가 없다)
+  const onTitle = (_e: Electron.Event, title: string) => {
+    const action = /^cp:(\w+):/.exec(title)?.[1];
+    if (!action) return;
+    if (action === "log") {
+      void shell.openPath(join(__dirname, "..", ".dev", "servers.log"));
+      void call(win, "showError", lastError?.message ?? "", lastError?.kind === "migration", "");
+    } else if (action === "retry") void boot();
+    else if (action === "repair") {
+      void call(win, "setStatus", "DB 를 백업하고 고치는 중…");
+      const r = repairDb({ root: REPO_ROOT, pgliteDir: process.env.CP_PGLITE_DIR });
+      if (!r.ok) void call(win, "showError", `DB 를 고치지 못했습니다: ${r.message}`, false, "아무것도 바뀌지 않았습니다. 로그를 열어 원인을 확인하세요.");
+      else {
+        repaired = `DB 를 고쳤습니다. ${r.message}.${r.backup ? ` 고치기 전 DB 는 ${r.backup} 에 남겼습니다.` : ""}`;
+        void call(win, "setNotes", [repaired]);
+        void boot();
+      }
+    }
+  };
+  win.webContents.on("page-title-updated", onTitle);
+  let lastError: { kind: string; message: string } | undefined;
+  let repaired: string | undefined;
+  const boot = async () => {
+    void call(win, "setStatus", "서버를 켜는 중…");
+    let started: Launched;
+    try {
+      // CP_SERVER_PORTS=4391,5191: 그 포트로만 켜고, 떠 있는 다른 서버는 쓰지 않는다 (서버 여러 벌을 나란히 돌릴 때)
+      const fixed = /^(\d+),(\d+)$/.exec(process.env.CP_SERVER_PORTS ?? "");
+      const prefer = fixed ? { api: Number(fixed[1]), web: Number(fixed[2]) } : undefined;
+      started = await launchServers({
+        root: REPO_ROOT,
+        ...(prefer ? { prefer, reuse: [prefer] } : {}),
+        logDir: join(__dirname, "..", ".dev"),
+        pgliteDir: process.env.CP_PGLITE_DIR,
+        onStatus: (t) => void call(win, "setStatus", t),
+      });
+    } catch (e) {
+      const d = e instanceof StartFailed ? e.diagnosis : { kind: "unknown", message: (e as Error).message };
+      lastError = d;
+      const hint =
+        d.kind === "migration"
+          ? "고치기는 DB 폴더를 먼저 통째로 복사해 두고, 이미 있는 표·칸은 건너뛰며 기록만 맞춥니다. 데이터는 지우지 않습니다."
+          : d.kind === "port"
+            ? "이전에 띄운 서버 창이 남아 있으면 닫고 다시 시도하세요."
+            : "";
+      void call(win, "showError", d.message, d.kind === "migration", hint);
+      return;
+    }
+    servers = started;
+    API_URL = `http://localhost:${started.ports.api}`;
+    WEB_URL = `http://localhost:${started.ports.web}`;
+    win.webContents.off("page-title-updated", onTitle);
+    const notes = [...(repaired ? [repaired] : []), ...started.notes];
+    if (notes.length) {
+      // 고친 결과나 기본 포트가 아닌 것을 잠깐 알려 주고 넘어간다
+      void call(win, "setNotes", notes);
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+    openApp(win);
+  };
+  await boot();
 }
 
 /**
@@ -108,7 +216,7 @@ async function writeStartupReport(win: BrowserWindow) {
 /** IPC 호출이 자사 화면에서 온 것인지 확인한다. */
 function assertSender(e: Electron.IpcMainInvokeEvent) {
   const origin = e.senderFrame ? new URL(e.senderFrame.url).origin : "";
-  if (origin !== ALLOWED_ORIGIN) throw new Error("허용되지 않은 호출입니다");
+  if (origin !== allowedOrigin()) throw new Error("허용되지 않은 호출입니다");
 }
 
 ipcMain.handle("agent:checkEnvironment", async (e) => {
@@ -425,11 +533,37 @@ ipcMain.handle("workspace:open", async (e, args: { projectId: string; ticketId: 
   if (err) throw new Error(`폴더를 열 수 없습니다: ${err}`);
 });
 
+// 초대 링크: 설치된 앱만 controlplane:// 을 맡는다 (개발 실행은 레지스트리를 건드리지 않는다)
+if (app.isPackaged) {
+  if (!app.requestSingleInstanceLock()) app.quit();
+  app.setAsDefaultProtocolClient(PROTOCOL);
+}
+/** 이미 떠 있는 앱에 링크가 오면 그 프로젝트로 */
+function openLink(url: string | undefined) {
+  const link = url ? parseDeepLink(url) : null;
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!link) return win?.focus();
+  if (!win) return void (pendingProject = link.project);
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  // 서버를 켜는 중이면 다 켠 뒤에 연다
+  if (win.webContents.getURL().startsWith("data:")) pendingProject = link.project;
+  else void win.loadURL(projectUrl(WEB_URL, link.project));
+}
+app.on("second-instance", (_e, argv) => openLink(argv.find((a) => a.startsWith(`${PROTOCOL}:`))));
+app.on("open-url", (e, url) => {
+  e.preventDefault();
+  if (app.isReady()) openLink(url);
+  else pendingProject = parseDeepLink(url)?.project;
+});
+
 void app.whenReady().then(() => {
   // macOS 개발 실행에서는 Dock에 Electron 기본 아이콘이 뜨므로 직접 바꾼다.
   app.dock?.setIcon(APP_ICON);
   createWindow();
 });
+// 앱이 켠 서버는 앱과 함께 끈다
+app.on("will-quit", () => servers?.stop());
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

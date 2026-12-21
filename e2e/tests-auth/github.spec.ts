@@ -69,10 +69,20 @@ test("팀장: 저장소를 연결하고 기본 브랜치 보호 규칙을 건다
   await gh.getByRole("button", { name: "연결" }).click();
   await expect(gh).toContainText("연결됨: demo-org/shop (기본 브랜치 main)");
   await expect(gh).toContainText("보호 규칙 없음");
+  // 한 번에 설정: 저장소를 보고 추천한 값(팀장·개발자 2명 → 승인 1명)으로 보호 규칙과 공통 키트 PR 을 한 번에
+  const wizard = gh.getByRole("group", { name: "한 번에 설정" });
+  await expect(wizard).toContainText("기본 브랜치(main) 보호: 승인 1명");
+  await expect(wizard).toContainText("Claude 공통 키트 PR: 파일");
+  await expect(wizard.getByRole("checkbox").first()).toBeChecked();
+  await wizard.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/setup-wizard.png` : "test-results/setup-wizard.png" });
+  await wizard.getByRole("button", { name: "한 번에 적용" }).click();
+  const results = wizard.getByRole("list", { name: "적용 결과" });
+  await expect(results).toContainText("완료 · 보호 규칙: 보호 규칙을 걸었습니다");
+  await expect(results).toContainText(/완료 · 공통 키트: 키트 PR #\d+ 을 열었습니다/);
+  await expect(gh).toContainText("보호 규칙 적용됨");
+  await wizard.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/setup-wizard-done.png` : "test-results/setup-wizard-done.png" });
   const form = gh.getByRole("form", { name: "기본 브랜치 보호" });
   await expect(form.getByLabel("PR 승인 수")).toHaveValue("1");
-  await form.getByRole("button", { name: "보호 규칙 적용" }).click();
-  await expect(gh).toContainText("보호 규칙 적용됨");
   await expect(form.getByRole("button", { name: "보호 규칙 적용" })).toHaveCount(0);
   // 이미 쓰던 저장소: 릴리스 워크플로가 main 에 push 하므로 Actions 를 예외로, 혼자 머지할 수 있게 승인 0명
   await form.getByLabel("PR 승인 수").selectOption("0");

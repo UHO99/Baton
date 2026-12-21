@@ -5,6 +5,7 @@ import type { z } from "zod";
 import type { Db } from "../db/client.js";
 import { resolveActor } from "../domain/access.js";
 import { DomainError } from "../domain/errors.js";
+import { ApplySetup, ConnectService } from "../domain/connect.service.js";
 import { InstallKit, KitService } from "../domain/kit.service.js";
 import { currentUserId, DB_TOKEN } from "./auth.controller.js";
 
@@ -35,5 +36,30 @@ export class KitController {
   @Post()
   async install(@Req() req: FastifyRequest, @Param("projectId") p: string, @Body() body: unknown) {
     return this.kit.install(await this.actor(req, p), parse(InstallKit, body));
+  }
+}
+
+/** 저장소를 연결한 뒤 한 번에 설정: 추천값 보기 · 고른 단계 적용 */
+@Controller("projects/:projectId/github/setup")
+export class ConnectController {
+  constructor(
+    @Inject(DB_TOKEN) private readonly db: Db,
+    @Inject(ConnectService) private readonly connect: ConnectService,
+  ) {}
+
+  private async actor(req: FastifyRequest, projectId: string) {
+    const id = currentUserId(req);
+    if (!id) throw new DomainError("unauthorized", "로그인이 필요합니다");
+    return resolveActor(this.db, id, projectId);
+  }
+
+  @Get()
+  async suggest(@Req() req: FastifyRequest, @Param("projectId") p: string) {
+    return this.connect.suggest(await this.actor(req, p));
+  }
+
+  @Post()
+  async apply(@Req() req: FastifyRequest, @Param("projectId") p: string, @Body() body: unknown) {
+    return this.connect.apply(await this.actor(req, p), parse(ApplySetup, body));
   }
 }

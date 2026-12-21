@@ -169,64 +169,83 @@ export async function syncWorkspace(input: SyncInput): Promise<SyncResult> {
   await mkdir(input.root, { recursive: true });
 
   return withRepoLock(store, async () => {
-    // 1) 저장소마다 하나인 공유 저장소. 원격 주소에는 토큰을 넣지 않는다 (인증은 환경변수로만).
-    if (!existsSync(join(store, "HEAD"))) {
-      await run(["clone", "--bare", "--", input.cloneUrl, store], input.root);
-      await run(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], store);
-    }
-    // 원격 주소가 다른 저장소를 가리키면 건드리지 않는다.
-    // remote get-url은 사용자의 insteadOf 설정(프록시·SSH 변환 등)이 적용된 주소를 돌려주므로, 저장된 원래 값을 읽는다.
-    const origin = await run(["config", "--get", "remote.origin.url"], store);
-    if (origin !== input.cloneUrl) throw new SyncBlocked(`작업 폴더가 다른 저장소(${origin})를 가리킵니다`);
-    await run(["fetch", "origin", `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`], store);
+    const r = await (async (): Promise<SyncResult> => {
+      // 1) 저장소마다 하나인 공유 저장소. 원격 주소에는 토큰을 넣지 않는다 (인증은 환경변수로만).
+      if (!existsSync(join(store, "HEAD"))) {
+        await run(["clone", "--bare", "--", input.cloneUrl, store], input.root);
+        await run(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], store);
+      }
+      // 원격 주소가 다른 저장소를 가리키면 건드리지 않는다.
+      // remote get-url은 사용자의 insteadOf 설정(프록시·SSH 변환 등)이 적용된 주소를 돌려주므로, 저장된 원래 값을 읽는다.
+      const origin = await run(["config", "--get", "remote.origin.url"], store);
+      if (origin !== input.cloneUrl) throw new SyncBlocked(`작업 폴더가 다른 저장소(${origin})를 가리킵니다`);
+      await run(["fetch", "origin", `+refs/heads/${input.branch}:refs/remotes/origin/${input.branch}`], store);
 
-    // 2) 티켓 폴더가 없으면 만든다 (git worktree)
-    if (!existsSync(join(dir, ".git"))) {
-      if (existsSync(dir)) throw new SyncBlocked(`작업 폴더 자리에 git 저장소가 아닌 폴더가 있습니다: ${dir}`);
-      await run(["worktree", "prune"], store); // 손으로 지운 폴더의 기록 정리
-      await run(["worktree", "add", "-f", "-B", input.branch, dir, remote], store);
-      const notice = await adoptLegacyChanges(input, dir, env, timeoutMs);
-      return { dir, branch: input.branch, head: await run(["rev-parse", "HEAD"]), action: "clone", ...(notice ? { notice } : {}) };
-    }
+      // 2) 티켓 폴더가 없으면 만든다 (git worktree)
+      if (!existsSync(join(dir, ".git"))) {
+        if (existsSync(dir)) throw new SyncBlocked(`작업 폴더 자리에 git 저장소가 아닌 폴더가 있습니다: ${dir}`);
+        await run(["worktree", "prune"], store); // 손으로 지운 폴더의 기록 정리
+        await run(["worktree", "add", "-f", "-B", input.branch, dir, remote], store);
+        const notice = await adoptLegacyChanges(input, dir, env, timeoutMs);
+        return { dir, branch: input.branch, head: await run(["rev-parse", "HEAD"]), action: "clone", ...(notice ? { notice } : {}) };
+      }
 
-    // 3) 있으면 최신으로. 이 폴더가 이 저장소·이 티켓의 것인지 먼저 확인한다.
-    const common = resolve(dir, await run(["rev-parse", "--git-common-dir"]));
-    const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
-    if (norm(common) !== norm(store)) throw new SyncBlocked(`작업 폴더가 다른 저장소에 연결되어 있습니다: ${dir}`);
-    const current = await run(["rev-parse", "--abbrev-ref", "HEAD"]);
-    if (current !== input.branch) {
-      throw new SyncBlocked(`작업 폴더가 다른 브랜치(${current})에 맞춰져 있습니다. 이 폴더는 ${input.branch} 전용입니다`);
-    }
-    const before = await run(["rev-parse", "HEAD"]).catch(() => "");
+      // 3) 있으면 최신으로. 이 폴더가 이 저장소·이 티켓의 것인지 먼저 확인한다.
+      const common = resolve(dir, await run(["rev-parse", "--git-common-dir"]));
+      const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+      if (norm(common) !== norm(store)) throw new SyncBlocked(`작업 폴더가 다른 저장소에 연결되어 있습니다: ${dir}`);
+      const current = await run(["rev-parse", "--abbrev-ref", "HEAD"]);
+      if (current !== input.branch) {
+        throw new SyncBlocked(`작업 폴더가 다른 브랜치(${current})에 맞춰져 있습니다. 이 폴더는 ${input.branch} 전용입니다`);
+      }
+      const before = await run(["rev-parse", "HEAD"]).catch(() => "");
 
-    // 제출이 수락되어 원격이 내 작업 폴더와 같아졌으면, 로컬 변경으로 보지 않고 원격 커밋으로 맞춘다.
-    if (await sameAsCommit(dir, remote, env, timeoutMs)) {
-      await run(["checkout", "-f", "-B", input.branch, remote]);
+      // 제출이 수락되어 원격이 내 작업 폴더와 같아졌으면, 로컬 변경으로 보지 않고 원격 커밋으로 맞춘다.
+      if (await sameAsCommit(dir, remote, env, timeoutMs)) {
+        await run(["checkout", "-f", "-B", input.branch, remote]);
+        const head = await run(["rev-parse", "HEAD"]);
+        return { dir, branch: input.branch, head, action: head === before ? "unchanged" : "updated" };
+      }
+      // 로컬에만 있는 커밋이 있으면 덮어쓰지 않는다.
+      const ahead = Number(await run(["rev-list", "--count", `${remote}..HEAD`]));
+      if (ahead > 0) throw new SyncBlocked(`아직 올리지 않은 로컬 커밋 ${ahead}개가 있어 동기화를 멈췄습니다`);
+      const incoming = before === (await run(["rev-parse", remote])) ? [] : splitLines(await run(["diff", "--name-only", "-z", "HEAD", remote]), "\0");
+      if (!incoming.length) return { dir, branch: input.branch, head: before, action: "unchanged" };
+      // 저장하지 않은 변경은, 새로 받을 커밋이 같은 파일을 건드리지 않으면 그대로 두고 받는다.
+      // 겹치면 덮어쓰지 않고 어느 파일인지 알려 준다. (main 변경을 draft에 합친 뒤 흔히 생긴다)
+      const local = localChangedPaths(await git(["status", "--porcelain", "-z", "--untracked-files=all"], { cwd: dir, env, timeoutMs, raw: true }));
+      if (local.length) {
+        const hit = incoming.filter((f) => local.includes(f));
+        if (hit.length) {
+          const shown = hit.slice(0, 5).join(", ") + (hit.length > 5 ? ` 외 ${hit.length - 5}개` : "");
+          throw new SyncBlocked(
+            `저장하지 않은 변경 ${local.length}개 중 새로 받을 커밋과 겹치는 파일이 있어 동기화를 멈췄습니다: ${shown}. ` +
+              "그 파일을 제출하거나 되돌린 뒤 다시 시도하세요",
+          );
+        }
+      }
+      await run(["merge", "--ff-only", remote]);
       const head = await run(["rev-parse", "HEAD"]);
       return { dir, branch: input.branch, head, action: head === before ? "unchanged" : "updated" };
-    }
-    // 로컬에만 있는 커밋이 있으면 덮어쓰지 않는다.
-    const ahead = Number(await run(["rev-list", "--count", `${remote}..HEAD`]));
-    if (ahead > 0) throw new SyncBlocked(`아직 올리지 않은 로컬 커밋 ${ahead}개가 있어 동기화를 멈췄습니다`);
-    const incoming = before === (await run(["rev-parse", remote])) ? [] : splitLines(await run(["diff", "--name-only", "-z", "HEAD", remote]), "\0");
-    if (!incoming.length) return { dir, branch: input.branch, head: before, action: "unchanged" };
-    // 저장하지 않은 변경은, 새로 받을 커밋이 같은 파일을 건드리지 않으면 그대로 두고 받는다.
-    // 겹치면 덮어쓰지 않고 어느 파일인지 알려 준다. (main 변경을 draft에 합친 뒤 흔히 생긴다)
-    const local = localChangedPaths(await git(["status", "--porcelain", "-z", "--untracked-files=all"], { cwd: dir, env, timeoutMs, raw: true }));
-    if (local.length) {
-      const hit = incoming.filter((f) => local.includes(f));
-      if (hit.length) {
-        const shown = hit.slice(0, 5).join(", ") + (hit.length > 5 ? ` 외 ${hit.length - 5}개` : "");
-        throw new SyncBlocked(
-          `저장하지 않은 변경 ${local.length}개 중 새로 받을 커밋과 겹치는 파일이 있어 동기화를 멈췄습니다: ${shown}. ` +
-            "그 파일을 제출하거나 되돌린 뒤 다시 시도하세요",
-        );
-      }
-    }
-    await run(["merge", "--ff-only", remote]);
-    const head = await run(["rev-parse", "HEAD"]);
-    return { dir, branch: input.branch, head, action: head === before ? "unchanged" : "updated" };
+    })();
+    await enableKitHooks(run, store, dir);
+    return r;
   });
+}
+
+/**
+ * 저장소에 공통 키트의 push 전 검사(.githooks/pre-push)가 있으면 git 이 쓰게 한다.
+ * 티켓 폴더에서 Claude 가 push 해도 보호 브랜치·검사 훅이 돈다. 팀원이 git config 를 따로 할 필요가 없다.
+ * 다른 훅 도구(husky·lefthook)가 있거나 이미 hooksPath 를 정했으면 건드리지 않는다.
+ * 설정은 공유 저장소에 두며, 상대 경로라 티켓 폴더마다 그 폴더의 .githooks 를 쓴다.
+ */
+async function enableKitHooks(run: (args: string[], cwd?: string) => Promise<string>, store: string, dir: string) {
+  if (!existsSync(join(dir, ".githooks", "pre-push"))) return;
+  const other = [".husky", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml"].some((f) => existsSync(join(dir, f)));
+  if (other) return;
+  const cur = await run(["config", "--get", "core.hooksPath"], store).catch(() => "");
+  if (cur) return;
+  await run(["config", "core.hooksPath", ".githooks"], store);
 }
 
 function splitLines(out: string, sep: string): string[] {

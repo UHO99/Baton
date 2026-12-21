@@ -186,7 +186,27 @@ function Shell({
   right: (p: ShellProject, me: Member) => ReactNode;
 }) {
   // 마지막으로 고른 프로젝트를 기억한다 (없거나 이제 멤버가 아니면 첫 프로젝트)
-  const [projectId, setProjectIdRaw] = useState<string | undefined>(rememberedProject);
+  // 초대 링크(?project=…)로 들어오면 그 프로젝트를 연다 (멤버일 때만). 아니면 마지막으로 고른 프로젝트
+  const [projectId, setProjectIdRaw] = useState<string | undefined>(() => {
+    const linked = new URLSearchParams(location.search).get("project");
+    if (linked && projects.some((p) => p.id === linked)) {
+      rememberProject(linked);
+      return linked;
+    }
+    return rememberedProject();
+  });
+  const [notMember] = useState(() => {
+    const linked = new URLSearchParams(location.search).get("project");
+    return !!linked && !projects.some((p) => p.id === linked);
+  });
+  useEffect(() => {
+    // 링크의 값은 한 번만 쓴다 (새로 고침해도 다른 프로젝트로 옮겨 다니지 않게)
+    const u = new URL(location.href);
+    if (u.searchParams.has("project")) {
+      u.searchParams.delete("project");
+      history.replaceState(null, "", u.toString());
+    }
+  }, []);
   const setProjectId = (id: string) => {
     setProjectIdRaw(id);
     rememberProject(id);
@@ -328,6 +348,11 @@ function Shell({
         </div>
       </header>
       {toasts.view}
+      {notMember && (
+        <p className="error banner" role="alert">
+          링크의 프로젝트에 아직 참여하지 않았습니다. 팀장에게 GitHub 아이디로 초대를 요청하세요. (지금은 {project.name} 을 엽니다)
+        </p>
+      )}
       {window.cp && <EnvCheck />}
       {tab === "board" ? (
         <Board key={me.userId + project.id} project={project} me={me} open={openReq} onSpecs={() => setSpecsOpen(true)} />

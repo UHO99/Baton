@@ -41,7 +41,8 @@ import { DeployController } from "./deploy.controller.js";
 import { DevAccountsController } from "./dev-accounts.controller.js";
 import { ReportsController } from "./reports.controller.js";
 import { NotionTicketsController } from "./notion-tickets.controller.js";
-import { KitController } from "./kit.controller.js";
+import { ConnectController, KitController } from "./kit.controller.js";
+import { ConnectService } from "../domain/connect.service.js";
 import { ProjectsController } from "./projects.controller.js";
 import { ApprovalsController } from "./approvals.controller.js";
 import { DbCopiesController } from "./db-copies.controller.js";
@@ -393,6 +394,7 @@ export function buildAppModule(
       ReportsController,
       NotionTicketsController,
       KitController,
+      ConnectController,
       ProjectsController,
       ApprovalsController,
       DbCopiesController,
@@ -415,6 +417,11 @@ export function buildAppModule(
       { provide: NotionTicketsService, useFactory: () => new NotionTicketsService(db) },
       { provide: ProjectsService, useFactory: () => new ProjectsService(db) },
       { provide: KitService, useFactory: (c: GithubAppClient | null) => new KitService(db, c), inject: [GithubAppClient] },
+      {
+        provide: ConnectService,
+        useFactory: (c: GithubAppClient | null, g: GithubService, k: KitService) => new ConnectService(db, c, g, k),
+        inject: [GithubAppClient, GithubService, KitService],
+      },
       { provide: DbCopiesService, useFactory: () => new DbCopiesService(db) },
       {
         provide: DbPipelineService,

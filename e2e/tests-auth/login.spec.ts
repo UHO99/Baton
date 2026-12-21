@@ -10,10 +10,12 @@ const API = "http://localhost:4200";
 const WEB = "http://localhost:5175";
 let page: Page;
 const problems: string[] = [];
+/** 초대 안내에 든 웹 링크 (신입이 이 링크로 들어온다) */
+let inviteLink = "";
 
 /** 특정 GitHub 아이디로 로그인한다. (가짜 GitHub은 login 값으로 사용자를 고른다) */
-async function loginAs(login: string) {
-  await page.goto(`${API}/auth/github/start?redirect=${encodeURIComponent(`${WEB}/`)}&login=${login}`);
+async function loginAs(login: string, back = `${WEB}/`) {
+  await page.goto(`${API}/auth/github/start?redirect=${encodeURIComponent(back)}&login=${login}`);
   await page.waitForURL(`${WEB}/**`);
 }
 
@@ -55,6 +57,18 @@ test("팀장: 설정에서 아직 로그인한 적 없는 사람을 GitHub 아�
   await expect(members.getByRole("status")).toContainText("처음 로그인하면 바로 참여합니다");
   const row = members.locator("tr", { hasText: "@newbie" });
   await expect(row).toContainText("아직 로그인 안 함");
+  // 보낼 참여 안내: 앱 링크와 웹 링크, 로그인할 아이디
+  const guide = members.getByRole("group", { name: "참여 안내" });
+  await expect(guide).toContainText("기획자(으)로 초대했습니다");
+  await expect(guide).toContainText("controlplane://open?project=");
+  await expect(guide).toContainText("GitHub 아이디 newbie 으로 로그인");
+  inviteLink = /웹으로 열기: (\S+)/.exec((await guide.locator("pre").textContent()) ?? "")![1]!;
+  expect(inviteLink).toMatch(new RegExp(`^${WEB}/\\?project=[0-9a-f-]{36}$`));
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: WEB });
+  await guide.getByRole("button", { name: "참여 안내 복사" }).click();
+  await expect(guide).toContainText("복사했습니다");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(inviteLink);
+  await guide.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/invite-guide.png` : "test-results/invite-guide.png" });
 
   // 잘못된 아이디는 서버가 이유를 알려 준다
   await members.getByLabel("초대할 GitHub 아이디").fill("bad id!");
@@ -76,8 +90,11 @@ test("로그아웃하면 로그인 화면으로 돌아가고, 보호된 API는 4
   expect(status).toBe(401);
 });
 
-test("초대받은 신입: 첫 로그인에 바로 프로젝트에 들어가고, 기획자 권한만 갖는다", async () => {
-  await loginAs("newbie");
+test("초대받은 신입: 안내 링크로 첫 로그인하면 바로 그 프로젝트에 들어가고, 기획자 권한만 갖는다", async () => {
+  await loginAs("newbie", inviteLink);
+  // 링크의 값은 한 번 쓰고 주소에서 지운다
+  await expect(page.getByRole("heading", { name: "백로그", exact: true })).toBeVisible();
+  expect(page.url()).not.toContain("project=");
   await expect(page.locator(".who")).toContainText("신입사원 (@newbie)");
   await expect(page.getByRole("button", { name: "설정", exact: true })).toHaveCount(0);
   await expect(page.getByPlaceholder("새 티켓 제목 (팀장)")).toHaveCount(0);
@@ -94,6 +111,13 @@ test("팀장 화면에서도 신입이 '로그인함'으로 바뀐다", async ()
   const row = page.getByRole("region", { name: "멤버" }).locator("tr", { hasText: "@newbie" });
   await expect(row).toContainText("신입사원");
   await expect(row).not.toContainText("아직 로그인 안 함");
+  await page.getByRole("button", { name: "로그아웃" }).click();
+});
+
+test("참여하지 않은 프로젝트 링크로 들어오면 알려 주고, 내 프로젝트를 연다", async () => {
+  await loginAs("newbie", `${WEB}/?project=00000000-0000-4000-8000-000000000000`);
+  await expect(page.getByRole("alert").filter({ hasText: "링크의 프로젝트에 아직 참여하지 않았습니다" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "백로그", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "로그아웃" }).click();
 });
 

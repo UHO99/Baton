@@ -388,3 +388,46 @@ describe("티켓에 연결한 기존 브랜치 (feature/…)", () => {
     expect((await collectChanges({ root, fullName: "demo-org/shop", branch: B })).changes.map((c) => c.path)).toEqual(["login.md"]);
   });
 });
+
+describe("공통 키트의 push 전 검사를 티켓 폴더에서 자동으로 켠다", () => {
+  /** .githooks/pre-push (와 다른 파일들) 이 든 원격 저장소 하나 */
+  const repoWith = (name: string, files: Record<string, string>) => {
+    const base = mkdtempSync(join(tmpdir(), `cp-hooks-${name}-`));
+    const bare = join(base, `${name}.git`);
+    const work = join(base, "w");
+    execFileSync("git", ["init", "--bare", "-b", "main", bare]);
+    execFileSync("git", ["clone", bare, work]);
+    for (const [p, t] of Object.entries(files)) {
+      mkdirSync(join(work, p, ".."), { recursive: true });
+      writeFileSync(join(work, p), t);
+    }
+    g(work, "add", ".");
+    g(work, "commit", "-m", "init");
+    g(work, "push", "origin", `HEAD:refs/heads/${BRANCH}`);
+    return bare;
+  };
+  const hooksPath = (fullName: string) => {
+    try {
+      return execFileSync("git", ["config", "--get", "core.hooksPath"], { cwd: repoStore(root, fullName), encoding: "utf8" }).trim();
+    } catch {
+      return "";
+    }
+  };
+
+  it("키트 훅이 있으면 켜고, 다시 받아도 그대로다", async () => {
+    const cloneUrl = repoWith("kitted", { ".githooks/pre-push": "#!/bin/sh\nnode .githooks/pre-push.mjs \"$@\"\n", "a.txt": "a\n" });
+    await syncWorkspace({ root, fullName: "demo-org/kitted", branch: BRANCH, cloneUrl });
+    expect(hooksPath("demo-org/kitted")).toBe(".githooks");
+    await syncWorkspace({ root, fullName: "demo-org/kitted", branch: BRANCH, cloneUrl });
+    expect(hooksPath("demo-org/kitted")).toBe(".githooks");
+  });
+
+  it("husky 같은 다른 훅 도구가 있거나 키트 훅이 없으면 건드리지 않는다", async () => {
+    const husky = repoWith("husky", { ".githooks/pre-push": "x\n", ".husky/pre-push": "npm test\n" });
+    await syncWorkspace({ root, fullName: "demo-org/husky", branch: BRANCH, cloneUrl: husky });
+    expect(hooksPath("demo-org/husky")).toBe("");
+    const plain = repoWith("plain", { "a.txt": "a\n" });
+    await syncWorkspace({ root, fullName: "demo-org/plain", branch: BRANCH, cloneUrl: plain });
+    expect(hooksPath("demo-org/plain")).toBe("");
+  });
+});

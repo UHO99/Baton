@@ -59,6 +59,7 @@ const RULES: Record<string, Rule> = {
   "POST /projects/:projectId/new-project": { action: "project.create", body: ["key", "name"] },
   "PATCH /projects/:projectId": { action: "project.rename", body: ["name"] },
   "POST /projects/:projectId/kit": { action: "kit.install", body: ["modules"] },
+  "POST /projects/:projectId/github/setup": { action: "github.setup", body: ["protection", "kit"] },
   "POST /projects/:projectId/notion-tickets": { action: "notion_tickets.connect", body: ["autoSync", "importTickets", "importExisting"] },
   "PATCH /projects/:projectId/notion-tickets": { action: "notion_tickets.update", body: ["autoSync", "importTickets"] },
   "PUT /projects/:projectId/notion-tickets/specs": { action: "notion_tickets.specs_connect", body: ["submitStatus", "importExisting"] },

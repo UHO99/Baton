@@ -136,3 +136,59 @@ describe("공통 키트 PR", () => {
     expect(JSON.stringify((await call(LEAD, "GET", `/projects/${P}/audit?action=kit`)).json)).toContain("kit.install");
   });
 });
+
+describe("저장소 연결 뒤 한 번에 설정", () => {
+  it("저장소를 보고 추천한다: 리뷰할 사람 수로 승인 수, main 에 push 하는 워크플로가 있으면 Actions 예외", async () => {
+    // main 에 릴리스 워크플로(git push)와 평범한 CI 를 더한다
+    const main = gh.state.refs[REPO]!.main!;
+    const add = (path: string, text: string) => {
+      const sha = createHash("sha1").update(path + text).digest("hex");
+      gh.state.blobs[sha] = Buffer.from(text).toString("base64");
+      return [path, sha] as const;
+    };
+    const tree = {
+      ...gh.state.trees[gh.state.commits[main]!.tree]!,
+      ...Object.fromEntries([
+        add(".github/workflows/release.yml", "jobs:\n  r:\n    steps:\n      - run: npm version patch && git push origin main\n"),
+        add(".github/workflows/tags.yml", "jobs:\n  t:\n    steps:\n      - run: git push --tags\n"),
+      ]),
+    };
+    gh.state.trees["f".repeat(40)] = tree;
+    gh.state.commits["9".repeat(40)] = { tree: "f".repeat(40), parents: [main], message: "release wf" };
+    gh.state.refs[REPO]!.main = "9".repeat(40);
+
+    expect((await call(DEV, "GET", `/projects/${P}/github/setup`)).status).toBe(403);
+    const s = (await call(LEAD, "GET", `/projects/${P}/github/setup`)).json;
+    expect(s.repo).toBe(REPO);
+    expect(s.protection.current).toBeNull();
+    expect(s.protection.suggested).toEqual({ approvals: 1, bypass: { admins: false, actions: true, deployKeys: false, users: [] } });
+    expect(s.protection.reasons.join(" ")).toContain("release.yml (git push)");
+    expect(s.protection.reasons.join(" ")).not.toContain("tags.yml");
+    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "2", pull: { number: expect.any(Number) } });
+    expect(s.webhook).toEqual({ lastWebhookAt: null });
+  });
+
+  it("고른 단계를 한 번에 적용하고, 다시 눌러도 안전하다 (규칙은 고치고, PR 은 같은 것)", async () => {
+    const s = (await call(LEAD, "GET", `/projects/${P}/github/setup`)).json;
+    const body = { protection: s.protection.suggested, kit: { modules: ["claude", "githooks"] } };
+    const r = (await call(LEAD, "POST", `/projects/${P}/github/setup`, body)).json;
+    expect(r.ok).toBe(true);
+    expect(r.results.map((x: any) => x.step)).toEqual(["protection", "kit"]);
+    expect(r.results[0].message).toBe("보호 규칙을 걸었습니다");
+    expect(r.results[1].message).toMatch(/키트 PR #\d+ 을 고쳤습니다/);
+    const rs = gh.state.rulesets[REPO]![0]!;
+    expect(rs.bypass_actors).toEqual([expect.objectContaining({ actor_type: "Integration" })]);
+
+    const again = (await call(LEAD, "POST", `/projects/${P}/github/setup`, body)).json;
+    expect(again.results[0].message).toBe("보호 규칙을 고쳤습니다");
+    // 이미 보호 중이면 지금 설정을 그대로 추천
+    const s2 = (await call(LEAD, "GET", `/projects/${P}/github/setup`)).json;
+    expect(s2.protection.current).toEqual(s.protection.suggested);
+    expect(s2.protection.reasons[0]).toContain("이미 보호 규칙이 있어");
+    // 한 단계가 실패해도 다른 단계는 한다
+    const bad = (await call(LEAD, "POST", `/projects/${P}/github/setup`, { protection: { ...body.protection, bypass: { ...body.protection.bypass, users: ["no-such-user"] } }, kit: { modules: ["claude"] } })).json;
+    expect(bad.ok).toBe(false);
+    expect(bad.results[0]).toMatchObject({ step: "protection", ok: false });
+    expect(bad.results[1]).toMatchObject({ step: "kit", ok: true });
+  });
+});

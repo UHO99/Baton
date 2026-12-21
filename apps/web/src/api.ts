@@ -500,6 +500,20 @@ export interface KitStatus {
   files: { path: string; action: "create" | "update" | "merge" | "same" | "skip"; note: string | null }[];
   pull: { number: number; url: string } | null;
 }
+/** 저장소 연결 뒤 한 번에 설정: 추천값 */
+export interface SetupSuggestion {
+  repo: string;
+  defaultBranch: string;
+  protection: { current: Protection | null; suggested: Protection; reasons: string[] };
+  kit:
+    | { ok: true; installed: string | null; latest: string; pull: { number: number; url: string } | null; options: KitOptions; changes: number }
+    | { ok: false; message: string };
+  webhook: { lastWebhookAt: string | null };
+}
+export interface SetupResult {
+  ok: boolean;
+  results: { step: "protection" | "kit"; ok: boolean; message: string; url?: string }[];
+}
 export interface TicketNotionPage {
   connected: boolean;
   url: string | null;
@@ -612,6 +626,9 @@ export function client(userId: string) {
     createProject: (projectId: string, body: { key: string; name: string }) => call<{ id: string; key: string; name: string }>("POST", `/projects/${projectId}/new-project`, body),
     renameProject: (projectId: string, name: string) => call<{ id: string; key: string; name: string }>("PATCH", `/projects/${projectId}`, { name }),
     kit: (projectId: string) => call<KitStatus>("GET", `/projects/${projectId}/kit`),
+    setupSuggest: (projectId: string) => call<SetupSuggestion>("GET", `/projects/${projectId}/github/setup`),
+    setupApply: (projectId: string, body: { protection?: Protection | null; kit?: { modules: KitModule[] } | null }) =>
+      call<SetupResult>("POST", `/projects/${projectId}/github/setup`, body),
     installKit: (projectId: string, body: Partial<Omit<KitOptions, "packageManager" | "nodeVersion">> & { modules: KitModule[] }) =>
       call<{ ok: boolean; pull: { number: number; url: string; created: boolean } | null; message: string }>("POST", `/projects/${projectId}/kit`, body),
     notionTickets: (projectId: string) => call<NotionTicketStatus>("GET", `/projects/${projectId}/notion-tickets`),

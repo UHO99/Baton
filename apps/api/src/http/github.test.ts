@@ -847,3 +847,57 @@ describe("웹훅 감사 기록", () => {
     expect(items[1]).toMatchObject({ status: 401, detail: { repo: "demo-org/shop" } });
   });
 });
+
+describe("웹훅이 오지 않는 설치: GitHub 을 직접 확인해 티켓 상태를 맞춘다", () => {
+  it("push → 진행 중, PR → 리뷰, 머지 → 완료. 다시 확인해도 이력이 늘지 않고, 웹훅을 받는 설치는 건드리지 않는다", async () => {
+    const svc = app.get(GithubService);
+    const REPO_NAME = "demo-org/shop";
+    // 이 설치는 웹훅을 받은 적이 없다고 친다
+    await db.update(schema.githubInstallations).set({ lastWebhookAt: null });
+    const x = await ticket("웹훅 없이 따라가기");
+    await call(LEAD, "POST", `/projects/${P}/tickets/${x.id}/assign`, { assigneeId: DEV });
+    const branch = (await call(DEV, "POST", `/projects/${P}/tickets/${x.id}/branch`)).json.branch as string;
+    const status = async () => (await getTicket(x.id)).ticket.status;
+    const events = async () => (await getTicket(x.id)).events.length;
+
+    // 아직 커밋이 없으면 그대로
+    await svc.pollWithoutWebhooks();
+    expect(await status()).toBe("assigned");
+
+    // 브랜치에 커밋 하나
+    const base = gh.state.refs[REPO_NAME]![branch]!;
+    const next = "7".repeat(40);
+    gh.state.commits[next] = { tree: gh.state.commits[base]!.tree, parents: [base], message: "작업" };
+    gh.state.refs[REPO_NAME]![branch] = next;
+    await svc.pollWithoutWebhooks();
+    expect(await status()).toBe("in_progress");
+    const afterPush = await events();
+    await svc.pollWithoutWebhooks();
+    expect(await events()).toBe(afterPush);
+
+    // 초안 PR 은 상태를 바꾸지 않고, 준비되면 리뷰
+    const pr = { repo: REPO_NAME, number: 900, head: branch, base: "main", title: "작업", state: "open" as const, draft: true };
+    gh.state.pulls.push(pr);
+    await svc.pollWithoutWebhooks();
+    expect(await status()).toBe("in_progress");
+    pr.draft = false;
+    await svc.pollWithoutWebhooks();
+    expect(await status()).toBe("review");
+    const afterPr = await events();
+    await svc.pollWithoutWebhooks();
+    expect(await events()).toBe(afterPr);
+
+    // 웹훅을 받는 설치는 확인하지 않는다 (웹훅이 맡는다)
+    await db.update(schema.githubInstallations).set({ lastWebhookAt: new Date() });
+    Object.assign(pr, { state: "closed", merged: true });
+    expect((await svc.pollWithoutWebhooks()).checked).toBe(0);
+    expect(await status()).toBe("review");
+
+    // 다시 웹훅이 없는 설치: 머지를 따라가 완료
+    await db.update(schema.githubInstallations).set({ lastWebhookAt: null });
+    const r = await svc.pollWithoutWebhooks();
+    expect(r.moved).toContainEqual(expect.objectContaining({ handled: "pr_merged", ticket: x.key, status: "done" }));
+    expect(await status()).toBe("done");
+    expect((await getTicket(x.id)).ticket.prNumber).toBe(900);
+  });
+});

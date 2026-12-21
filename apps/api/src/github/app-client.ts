@@ -365,6 +365,16 @@ export class GithubAppClient {
     return open[0] ? { number: open[0].number, url: open[0].html_url } : null;
   }
 
+  /** 이 브랜치에서 연 PR 들 (닫힌 것 포함, 최근 것부터). 웹훅이 오지 않는 설치에서 상태를 맞출 때 */
+  async pullsForBranch(installationId: number, repoId: number, fullName: string, branch: string) {
+    const token = await this.scoped(installationId, repoId, { pull_requests: "read" });
+    const owner = fullName.split("/")[0]!;
+    const list = await this.req<
+      { number: number; html_url: string; title: string; state: "open" | "closed"; draft?: boolean; merged_at: string | null; merge_commit_sha?: string | null; created_at: string }[]
+    >("GET", `/repos/${fullName}/pulls?state=all&sort=created&direction=desc&per_page=10&head=${encodeURIComponent(`${owner}:${branch}`)}`, token);
+    return [...list].sort((a, b) => b.number - a.number);
+  }
+
   async secretNames(installationId: number, repoId: number, fullName: string): Promise<string[]> {
     const token = await this.scoped(installationId, repoId, { secrets: "read" });
     const r = await this.req<{ secrets: { name: string }[] }>("GET", `/repos/${fullName}/actions/secrets?per_page=100`, token);

@@ -6,7 +6,7 @@
  * - 웹훅: 서명 검증 + 중복 제거 후 PR·푸시 이벤트로 티켓 상태를 바꾼다.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { draftBranchName } from "@cp/shared";
 import type { Db } from "../db/client.js";
 import { ApprovalsService } from "./approvals.service.js";
@@ -766,6 +766,55 @@ export class GithubService {
       default:
         return { handled: "ignored" };
     }
+  }
+
+  /**
+   * 웹훅이 한 번도 오지 않은 설치(웹훅을 끄거나 중계가 없는 PC)는 GitHub 을 직접 확인해 티켓 상태를 맞춘다.
+   * 웹훅과 같은 처리(onPullRequest·onPush)를 쓰고, 이미 반영한 것은 다시 기록하지 않는다.
+   * - PR 이 머지됐으면 완료, 새 PR 이 열렸으면 리뷰, 리뷰 중이던 PR 이 그냥 닫혔으면 진행 중
+   * - PR 이 없고 할당됨인데 브랜치에 커밋이 생겼으면 진행 중
+   */
+  async pollWithoutWebhooks(opts: { force?: boolean } = {}) {
+    if (!this.gh) return { checked: 0, moved: [] as unknown[] };
+    const gh = this.gh;
+    const rows = await this.db
+      .select({ link: repoLinks, lastWebhookAt: githubInstallations.lastWebhookAt })
+      .from(repoLinks)
+      .innerJoin(githubInstallations, eq(githubInstallations.installationId, repoLinks.installationId));
+    const moved: unknown[] = [];
+    let checked = 0;
+    for (const { link, lastWebhookAt } of rows) {
+      if (lastWebhookAt && !opts.force) continue;
+      const open = await this.db
+        .select()
+        .from(tickets)
+        .where(and(eq(tickets.projectId, link.projectId), isNotNull(tickets.branch), inArray(tickets.status, ["assigned", "in_progress", "review"])));
+      const repository = { id: link.repoId, full_name: link.fullName, default_branch: link.defaultBranch };
+      for (const t of open) {
+        checked++;
+        try {
+          const [pr] = await gh.pullsForBranch(link.installationId, link.repoId, link.fullName, t.branch!);
+          const prBody = (action: string) => ({
+            action,
+            repository,
+            pull_request: { number: pr!.number, html_url: pr!.html_url, title: pr!.title, draft: !!pr!.draft, merged: !!pr!.merged_at, merge_commit_sha: pr!.merge_commit_sha ?? null, created_at: pr!.created_at, head: { ref: t.branch } },
+          });
+          let r: unknown = null;
+          if (pr?.merged_at) r = await this.onPullRequest(prBody("closed"));
+          else if (pr?.state === "closed") {
+            if (t.status === "review" && t.prNumber === pr.number) r = await this.onPullRequest(prBody("closed"));
+          } else if (pr && !pr.draft && t.prNumber !== pr.number) r = await this.onPullRequest(prBody("opened"));
+          if (!r && !pr && t.status === "assigned") {
+            const c = await gh.compare(link.installationId, link.repoId, link.fullName, link.defaultBranch, t.branch!);
+            if (c.aheadBy > 0) r = await this.onPush({ ref: `refs/heads/${t.branch}`, repository, commits: Array.from({ length: c.aheadBy }, () => ({})) });
+          }
+          if (r) moved.push(r);
+        } catch {
+          /* 이 티켓은 다음에 다시 본다 (브랜치를 지웠거나 GitHub 에 닿지 않음) */
+        }
+      }
+    }
+    return { checked, moved };
   }
 
   private async onPush(body: Record<string, any>) {

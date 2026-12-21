@@ -61,10 +61,10 @@ export class OnboardingService {
       },
       {
         id: "protection",
-        title: "기본 브랜치 보호 (PR·승인 1명)",
+        title: "기본 브랜치 보호 (PR 거치기·승인 수)",
         done: !!link?.rulesetId,
         optional: false,
-        detail: link?.rulesetId ? "보호 규칙 적용됨" : "설정 → GitHub 저장소 → 보호 규칙 걸기",
+        detail: link?.rulesetId ? "보호 규칙 적용됨" : "설정 → GitHub 저장소 → 한 번에 설정",
         tab: "settings",
       },
       {

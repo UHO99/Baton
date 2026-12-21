@@ -8,7 +8,7 @@ import { ClaudeKit } from "./ClaudeKit";
 import { ProjectSettings } from "./Projects";
 import { ApprovalSettings, DeployTargets } from "./Deploy";
 import type { Role, TicketTemplate } from "@cp/shared";
-import { topicProblems } from "@cp/shared";
+import { can, topicProblems } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { client, type Member, type Project, type ProjectMember, type Protection, postManifest, setupGithubStart } from "./api";
@@ -102,7 +102,7 @@ function GithubRepo({ project, me }: { project: Project; me: Member }) {
       return api.githubLink(project.id, r.installationId, r.id);
     },
     onSuccess: () => {
-      setMessage({ kind: "ok", text: "저장소를 연결했습니다. 기본 브랜치 보호 규칙을 적용하세요" });
+      setMessage({ kind: "ok", text: "저장소를 연결했습니다. 아래 '한 번에 설정'에서 추천값을 확인하고 적용하세요" });
       refresh();
     },
     onError,
@@ -197,8 +197,110 @@ function GithubRepo({ project, me }: { project: Project; me: Member }) {
           {message.text}
         </p>
       )}
+      {linked && can(me.role as Role, "repo.manage") && <SetupWizard key={linked.fullName} project={project} me={me} onDone={refresh} />}
       {linked && <BranchProtection project={project} me={me} isProtected={linked.protected} onSaved={refresh} />}
     </section>
+  );
+}
+
+/** 보호 설정 한 줄 요약: "승인 1명 · 예외: GitHub Actions" */
+function protectionSummary(p: Protection) {
+  const ex = [p.bypass.admins && "관리자", p.bypass.actions && "GitHub Actions", p.bypass.deployKeys && "배포 키", ...p.bypass.users].filter(Boolean);
+  return `승인 ${p.approvals}명${ex.length ? ` · 예외: ${ex.join(", ")}` : ""}`;
+}
+
+/**
+ * 저장소를 연결한 뒤 한 번에 설정: 보호 규칙 · 공통 키트 PR · 웹훅 확인.
+ * 서버가 저장소를 보고 추천한 값을 보여 주고, 고른 것만 한 번에 적용한다. 다시 눌러도 안전하다.
+ */
+function SetupWizard({ project, me, onDone }: { project: Project; me: Member; onDone: () => void }) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const qc = useQueryClient();
+  const s = useQuery({ queryKey: ["github-setup", project.id, me.userId], queryFn: () => api.setupSuggest(project.id), retry: false });
+  const [prot, setProt] = useState<boolean>();
+  const [kit, setKit] = useState<boolean>();
+  const apply = useMutation({
+    mutationFn: () => {
+      const d = s.data!;
+      return api.setupApply(project.id, {
+        protection: doProt ? d.protection.suggested : null,
+        kit: doKit && d.kit.ok ? { modules: d.kit.options.modules } : null,
+      });
+    },
+    onSuccess: () => {
+      onDone();
+      for (const k of ["github-setup", "github-protect", "kit"]) void qc.invalidateQueries({ queryKey: [k, project.id] });
+    },
+  });
+  if (s.isPending) return <p className="hint">저장소를 살펴보는 중…</p>;
+  if (s.error) return <p className="error" role="alert">한 번에 설정을 준비하지 못했습니다: {(s.error as Error).message}</p>;
+  const d = s.data;
+  const kitTodo = d.kit.ok && d.kit.changes > 0;
+  // 처음 값: 아직 안 한 것만 고른다
+  const doProt = prot ?? !d.protection.current;
+  const doKit = kit ?? (kitTodo && d.kit.ok && !d.kit.pull);
+  const results = apply.data?.results;
+  return (
+    <div className="card setup-wizard" role="group" aria-label="한 번에 설정">
+      <h4>한 번에 설정</h4>
+      <p className="hint">저장소를 보고 추천한 값입니다. 고른 것만 적용하고, 다시 눌러도 안전합니다.</p>
+      <label className="check">
+        <input type="checkbox" checked={doProt} onChange={(e) => setProt(e.target.checked)} />
+        <span>
+          기본 브랜치({d.defaultBranch}) 보호: {protectionSummary(d.protection.suggested)}
+          {d.protection.current && <span className="badge ok">적용됨</span>}
+        </span>
+      </label>
+      <ul className="hint setup-reasons">
+        {d.protection.reasons.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+      {d.kit.ok ? (
+        <label className="check">
+          <input type="checkbox" checked={doKit} disabled={!kitTodo} onChange={(e) => setKit(e.target.checked)} />
+          <span>
+            Claude 공통 키트 PR: {kitTodo ? `파일 ${d.kit.changes}개` : `${d.defaultBranch} 에 이미 v${d.kit.installed}`}
+            {d.kit.pull && (
+              <>
+                {" "}
+                ·{" "}
+                <a href={d.kit.pull.url} target="_blank" rel="noreferrer">
+                  PR #{d.kit.pull.number} 열려 있음
+                </a>
+              </>
+            )}
+            {kitTodo && <span className="hint"> (검사 명령: {d.kit.options.checkCommand || "없음"} · 시험: {d.kit.options.testCommand || "없음"})</span>}
+          </span>
+        </label>
+      ) : (
+        <p className="hint">Claude 공통 키트: {d.kit.message}</p>
+      )}
+      <p className="hint">웹훅: {webhookLabel([d.webhook])}</p>
+      <div className="row">
+        <button className="primary" disabled={apply.isPending || (!doProt && !doKit)} onClick={() => apply.mutate()}>
+          {apply.isPending ? "적용하는 중…" : "한 번에 적용"}
+        </button>
+      </div>
+      {apply.error && <p className="error" role="alert">{(apply.error as Error).message}</p>}
+      {results && (
+        <ul className="setup-results" aria-label="적용 결과">
+          {results.map((r) => (
+            <li key={r.step} className={r.ok ? "ok" : "error"} role={r.ok ? undefined : "alert"}>
+              {r.ok ? "완료" : "실패"} · {r.step === "protection" ? "보호 규칙" : "공통 키트"}: {r.message}
+              {r.url && (
+                <>
+                  {" "}
+                  <a href={r.url} target="_blank" rel="noreferrer">
+                    열기
+                  </a>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -329,6 +431,10 @@ function Members({ project, me }: { project: Project; me: Member }) {
   const [role, setRole] = useState<Role>("planner");
   const [confirming, setConfirming] = useState<string>();
   const [message, setMessage] = useState<{ kind: "error" | "ok"; text: string }>();
+  // 방금 초대한 사람에게 보낼 참여 안내 (링크 하나로 이 프로젝트가 열린다)
+  const [invited, setInvited] = useState<{ login: string; role: Role }>();
+  const [copied, setCopied] = useState(false);
+  const guide = invited ? inviteGuide(project, invited) : "";
   const done = (text: string) => {
     setMessage({ kind: "ok", text });
     setConfirming(undefined);
@@ -342,6 +448,8 @@ function Members({ project, me }: { project: Project; me: Member }) {
     mutationFn: () => api.addMember(project.id, { login, role }),
     onSuccess: (m) => {
       setLogin("");
+      setInvited({ login: m.login, role: m.role });
+      setCopied(false);
       done(`${m.login}을(를) ${ROLE_LABEL[m.role]}(으)로 초대했습니다${m.joined ? "" : ". 처음 로그인하면 바로 참여합니다"}`);
     },
     onError,
@@ -423,9 +531,40 @@ function Members({ project, me }: { project: Project; me: Member }) {
             {message.text}
           </p>
         )}
+        {invited && (
+          <div className="invite-guide" role="group" aria-label="참여 안내">
+            <pre>{guide}</pre>
+            <div className="row">
+              <button
+                type="button"
+                onClick={() =>
+                  void navigator.clipboard.writeText(guide).then(
+                    () => setCopied(true),
+                    () => setMessage({ kind: "error", text: "복사하지 못했습니다. 위 글을 직접 골라 복사하세요" }),
+                  )
+                }
+              >
+                참여 안내 복사
+              </button>
+              {copied && <span className="hint">복사했습니다. 메신저로 보내세요</span>}
+            </div>
+          </div>
+        )}
       </section>
     </>
   );
+}
+
+/** 초대한 사람에게 보낼 안내: 링크 하나로 앱(또는 웹)에서 이 프로젝트가 열린다 */
+export function inviteGuide(project: Project, who: { login: string; role: Role }) {
+  const web = `${location.origin}/?project=${project.id}`;
+  return [
+    `Control Plane «${project.name}» 프로젝트에 ${ROLE_LABEL[who.role]}(으)로 초대했습니다.`,
+    `1) 데스크톱 앱이 있으면 이 링크로 바로 열립니다: controlplane://open?project=${project.id}`,
+    `   웹으로 열기: ${web}`,
+    `2) GitHub 아이디 ${who.login} 으로 로그인하면 바로 참여됩니다.`,
+    "3) 데스크톱 앱에서 티켓을 열고 «내 PC로 가져오기»를 누르면 작업 폴더와 push 전 검사가 자동으로 준비됩니다.",
+  ].join("\n");
 }
 
 export function TemplateSettings({ project, me }: { project: Project; me: Member }) {
@@ -551,7 +690,7 @@ function TemplateForm({ initial, project, me }: { initial: TicketTemplate; proje
 /** 마지막 웹훅 수신 시각 → "3분 전에 받음" / 안내 */
 function webhookLabel(installs: { lastWebhookAt: string | null }[]): string {
   const last = installs.map((i) => i.lastWebhookAt).filter((x): x is string => !!x).sort().pop();
-  if (!last) return "아직 받은 적 없음 - PR 열림·머지로 티켓 상태가 자동으로 바뀌려면 GitHub App의 Webhook을 켜야 합니다 (README의 '웹훅 중계')";
+  if (!last) return "아직 받은 적 없음 - 그동안은 1분마다 GitHub 을 직접 확인해 PR 열림·머지를 티켓에 반영합니다. 바로 반영하려면 GitHub App 의 Webhook 을 켜세요 (README의 '웹훅 중계')";
   const min = Math.round((Date.now() - new Date(last).getTime()) / 60_000);
   return `${min < 1 ? "방금" : min < 60 ? `${min}분 전` : min < 1440 ? `${Math.round(min / 60)}시간 전` : `${Math.round(min / 1440)}일 전`}에 마지막으로 받음`;
 }

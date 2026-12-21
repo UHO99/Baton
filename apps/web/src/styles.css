@@ -551,6 +551,21 @@ ul.deploys { list-style: none; padding: 0; margin: 4px 0; }
 .protect-bypass legend { font-size: var(--fs-sm); color: var(--fg-2); padding: 0 4px; }
 .protect-bypass > label:not(.protect-users) { display: flex; align-items: center; gap: 8px; }
 .protect-form .row .error, .protect-form .row .hint { margin: 0; }
+/* 저장소 연결 뒤 한 번에 설정 */
+.setup-wizard { display: grid; gap: 8px; margin-top: 12px; }
+.setup-wizard h4, .setup-wizard > p { margin: 0; }
+.setup-wizard label.check { display: flex; align-items: flex-start; gap: 8px; }
+.setup-wizard label.check input { margin-top: 3px; }
+.setup-wizard label.check .badge { margin-left: 6px; }
+.setup-reasons { margin: -4px 0 0 26px; padding: 0; display: grid; gap: 2px; }
+.setup-results { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: var(--fs-sm); }
+.setup-results .ok { color: var(--green); }
+.setup-results li.error { color: var(--red); background: none; border: 0; padding: 0; }
+/* 초대한 사람에게 보낼 참여 안내 */
+.invite-guide { display: grid; gap: 8px; margin-top: 10px; }
+.invite-guide pre { margin: 0; padding: 10px 12px; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-all; }
+.invite-guide .row { align-items: center; }
+.error.banner { margin: 12px 24px 0; padding: 8px 12px; border-radius: var(--r); }
 /* GitHub App 자동 만들기: 설명 · 입력 줄 · 도움말 사이 간격 */
 .gh-setup { display: grid; gap: 8px; }
 .gh-setup > p { margin: 0; }

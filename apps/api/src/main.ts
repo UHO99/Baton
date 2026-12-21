@@ -6,6 +6,7 @@ import { createDb } from "./db/client.js";
 import { seedIfEmpty } from "./db/demo-data.js";
 import { BODY_LIMIT, buildAppModule, configureApp } from "./http/app.module.js";
 import { startRelay } from "./github/relay.js";
+import { GithubService } from "./domain/github.service.js";
 import { applyAdmin, applyStoredSetup, setupCode } from "./setup/store.js";
 
 // 화면에서 자동으로 만든 GitHub App 설정을 .env에 없는 칸에 채운다 (.env가 우선)
@@ -15,9 +16,20 @@ if (filled.length) console.log(`처음 설정에서 저장한 값을 썼습니�
 // --lite: Docker 없이 파일 저장형 내장 DB로 실행 (Windows에서도 환경변수 문법 없이 쓰도록 인자로 받는다)
 const lite = process.argv.includes("--lite");
 if (lite) process.env.DEV_SEED ??= "1";
-const url = lite ? "pglite:./.data/pg" : (process.env.DATABASE_URL ?? "postgres://cp:cp@localhost:5432/cp");
+const pgliteDir = process.env.CP_PGLITE_DIR ?? "./.data/pg";
+const url = lite ? `pglite:${pgliteDir}` : (process.env.DATABASE_URL ?? "postgres://cp:cp@localhost:5432/cp");
 const port = Number(process.env.API_PORT ?? 4000);
-const { db } = await createDb(url);
+const { db } = await createDb(url).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
+  // 내장 DB 마이그레이션이 꼬였을 때: 데스크톱 앱이 이 줄을 보고 "DB 고치기"를 보여 준다
+  const code = e.cause?.code ?? (e as { code?: string }).code ?? "";
+  const msg = e.cause?.message ?? e.message;
+  if (lite && /^42/.test(code)) {
+    console.error(`\n[CP_DB_MIGRATION_FAILED] code=${code} ${msg}`);
+    console.error(`내장 DB(${pgliteDir})의 마이그레이션 기록이 파일과 맞지 않습니다. 데스크톱 앱의 "DB 고치기" 또는: pnpm --filter @cp/api db:repair\n`);
+    process.exit(3);
+  }
+  throw e;
+});
 if (process.env.DEV_SEED === "1" && (await seedIfEmpty(db))) console.log("데모 데이터를 넣었습니다.");
 const admin = await applyAdmin(db);
 if (admin) console.log(`처음 설정한 사람을 팀장으로 등록했습니다: ${admin}`);
@@ -59,3 +71,19 @@ if (!process.env.GITHUB_APP_ID) {
   console.log(`\nGitHub 연결 전입니다. 웹 화면의 설정 → "GitHub App 자동 만들기"에서 이 처음 설정 코드를 넣으세요: ${setupCode()}\n`);
 }
 if (process.env.CP_RELAY_URL) startRelay(process.env.CP_RELAY_URL, `http://localhost:${port}/github/webhook`);
+
+// 웹훅이 한 번도 오지 않은 GitHub 설치는 1분마다 GitHub 을 직접 확인해 티켓 상태를 맞춘다 (CP_POLL_SECONDS=0 이면 끔)
+const pollSeconds = Number(process.env.CP_POLL_SECONDS ?? 60);
+if (pollSeconds > 0) {
+  const github = app.get(GithubService);
+  let busy = false;
+  setInterval(() => {
+    if (busy) return;
+    busy = true;
+    github
+      .pollWithoutWebhooks()
+      .then((r) => r.moved.length && console.log(`[GitHub 확인] 웹훅 없이 티켓 ${r.moved.length}개를 맞췄습니다`))
+      .catch((e: Error) => console.error(`[GitHub 확인] 실패: ${e.message}`))
+      .finally(() => (busy = false));
+  }, pollSeconds * 1000).unref();
+}
