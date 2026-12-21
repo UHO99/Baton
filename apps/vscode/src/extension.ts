@@ -159,7 +159,7 @@ class Extension {
 
   /** 티켓의 저장소 이름 (작업 폴더 위치 계산) */
   private async repo(c: CpClient, t: TicketRow) {
-    // GitHub, 없으면 GitLab, 그다음 Azure DevOps
+    // GitHub, 없으면 GitLab, Azure DevOps, Bitbucket 순서
     const { link } = await c.repo(t.projectId);
     if (!link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
     if (!t.branch) throw new Error(`${t.key}에는 아직 draft 브랜치가 없습니다 (웹 화면에서 만드세요)`);
@@ -173,7 +173,7 @@ class Extension {
     const tok = await c.readToken(t.projectId);
     const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${t.key} 동기화 중…` }, () =>
       syncWorkspace({ root: this.root, fullName: tok.fullName, cloneUrl: tok.cloneUrl, branch, token: tok.token ?? undefined, username: tok.username }).catch((e: Error) => {
-        // 토큰 없이 받는 저장소(Azure DevOps)는 로그인 안내를 붙인다
+        // 토큰 없이 받는 저장소(Azure DevOps·Bitbucket)는 로그인 안내를 붙인다
         throw !tok.token && tok.note ? new Error(`${e.message} ${tok.note}`) : e;
       }),
     );

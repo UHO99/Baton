@@ -34,6 +34,10 @@ const ACTION_LABEL: Record<string, string> = {
   "azure.unlink": "Azure DevOps 연결 끊기",
   "azure.protect": "Azure DevOps 브랜치 정책",
   "azure.webhook": "Azure DevOps 서비스 훅",
+  "bitbucket.link": "Bitbucket 저장소 연결",
+  "bitbucket.unlink": "Bitbucket 연결 끊기",
+  "bitbucket.protect": "Bitbucket 브랜치 제한",
+  "bitbucket.webhook": "Bitbucket 웹훅",
   "deploy.target_add": "배포 대상 연결",
   "deploy.target_remove": "배포 대상 지우기",
   "deploy.sync": "배포 지금 확인",
@@ -63,6 +67,7 @@ const GROUPS = [
   ["github", "GitHub"],
   ["gitlab", "GitLab"],
   ["azure", "Azure DevOps"],
+  ["bitbucket", "Bitbucket"],
   ["deploy", "배포"],
   ["devaccount", "개발 계정"],
   ["approval", "배포 승인"],
@@ -129,7 +134,7 @@ export function AuditLog({ project, me }: { project: Project; me: Member }) {
   const download = () => {
     const head = ["시각", "사람", "GitHub", "동작", "결과", "내용", "IP", "브라우저"];
     const lines = items.map((e) =>
-      [new Date(e.at).toLocaleString("ko-KR"), e.actorName ?? (e.action === "github.webhook" ? "GitHub" : e.action === "gitlab.webhook" ? "GitLab" : e.action === "azure.webhook" ? "Azure DevOps" : ""), e.actorLogin ?? "", ACTION_LABEL[e.action] ?? e.action, resultText(e.status), describe(e, nameOf), e.ip ?? "", e.userAgent ?? ""]
+      [new Date(e.at).toLocaleString("ko-KR"), e.actorName ?? (e.action === "github.webhook" ? "GitHub" : e.action === "gitlab.webhook" ? "GitLab" : e.action === "azure.webhook" ? "Azure DevOps" : e.action === "bitbucket.webhook" ? "Bitbucket" : ""), e.actorLogin ?? "", ACTION_LABEL[e.action] ?? e.action, resultText(e.status), describe(e, nameOf), e.ip ?? "", e.userAgent ?? ""]
         .map(csvCell)
         .join(","),
     );
@@ -180,7 +185,7 @@ export function AuditLog({ project, me }: { project: Project; me: Member }) {
           {items.map((e) => (
             <tr key={e.id} className={e.status >= 400 ? "denied" : ""}>
               <td>{new Date(e.at).toLocaleString("ko-KR")}</td>
-              <td title={e.actorLogin ? `@${e.actorLogin}` : undefined}>{e.actorName ?? (e.action === "github.webhook" ? "GitHub" : e.action === "gitlab.webhook" ? "GitLab" : e.action === "azure.webhook" ? "Azure DevOps" : "(알 수 없음)")}</td>
+              <td title={e.actorLogin ? `@${e.actorLogin}` : undefined}>{e.actorName ?? (e.action === "github.webhook" ? "GitHub" : e.action === "gitlab.webhook" ? "GitLab" : e.action === "azure.webhook" ? "Azure DevOps" : e.action === "bitbucket.webhook" ? "Bitbucket" : "(알 수 없음)")}</td>
               <td>{ACTION_LABEL[e.action] ?? e.action}</td>
               <td>{describe(e, nameOf)}</td>
               <td>{resultText(e.status)}</td>

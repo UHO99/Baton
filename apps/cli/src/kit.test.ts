@@ -50,7 +50,7 @@ describe("cplane kit", () => {
     expect(existsSync(join(d, ".gitlab", "merge_request_templates", "Default.md"))).toBe(true);
     expect(existsSync(join(d, ".github"))).toBe(false);
     const b = io();
-    expect(await main(["kit", d, "--host", "bitbucket"], b.io)).toBe(1);
+    expect(await main(["kit", d, "--host", "gitea"], b.io)).toBe(1);
     // --host 로 바꿀 수 있다
     const c = io();
     expect(await main(["kit", d, "--host", "github", "--dry-run"], c.io)).toBe(0);
@@ -70,5 +70,20 @@ describe("cplane kit", () => {
     expect(yml).toContain("golang:latest");
     expect(existsSync(join(d, ".azuredevops", "pull_request_template.md"))).toBe(true);
     expect(existsSync(join(d, ".github"))).toBe(false);
+  });
+
+  it("Bitbucket 저장소(origin 이 bitbucket.org)에는 bitbucket-pipelines.yml 만 넣는다 (PR 틀은 파일이 없다)", async () => {
+    const d = mkdtempSync(join(tmpdir(), "cpkit-bb-"));
+    execFileSync("git", ["init", "-q"], { cwd: d });
+    execFileSync("git", ["remote", "add", "origin", "git@bitbucket.org:acme/shop.git"], { cwd: d });
+    writeFileSync(join(d, "go.mod"), "module shop\n");
+    const a = io();
+    expect(await main(["kit", d], a.io)).toBe(0);
+    expect(a.out.join("\n")).toContain("(Bitbucket)");
+    const yml = readFileSync(join(d, "bitbucket-pipelines.yml"), "utf8");
+    expect(yml).toContain("  pull-requests:\n    '**':");
+    expect(yml).toContain("golang:latest");
+    expect(existsSync(join(d, ".github"))).toBe(false);
+    expect(existsSync(join(d, ".azuredevops"))).toBe(false);
   });
 });

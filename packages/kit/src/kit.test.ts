@@ -40,7 +40,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("8");
+    expect(installedVersion(reader(repo))).toBe("9");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -57,7 +57,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "8", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "9", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -188,7 +188,7 @@ describe("짐작과 계획", () => {
     expect(y).toContain("java-version: \"17\"");
     const cfg = JSON.parse(plan(o, reader({})).find((f) => f.path === ".claude/kit.json")!.text);
     expect(cfg.parts.map((x: { dir: string }) => x.dir)).toEqual(["backend", "services/billing", "web"]);
-    expect(cfg.version).toBe("8");
+    expect(cfg.version).toBe("9");
 
     // Rails + 화면 폴더: 루트는 Ruby, frontend 는 Node 로 따로
     const rails = detect(...tree({ Gemfile: "gem 'rspec-rails'\n", "frontend/package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "frontend/pnpm-lock.yaml": "" }));
@@ -209,7 +209,7 @@ describe("짐작과 계획", () => {
     const [read, list] = tree({ "api/go.mod": "module a\n", "web/package.json": JSON.stringify({ scripts: { test: "x" } }) });
     const o = detect(read, list);
     const add = JSON.parse(plan(o, reader({ ".claude/kit.json": '{"version":"3","checkCommand":"make"}' })).find((f) => f.path === ".claude/kit.json")!.text);
-    expect(add).toMatchObject({ checkCommand: "make", version: "8", parts: [{ dir: "api" }, { dir: "web" }] });
+    expect(add).toMatchObject({ checkCommand: "make", version: "9", parts: [{ dir: "api" }, { dir: "web" }] });
     const mine = '{"version":"3","parts":[{"dir":"api","testCommand":"make test"}]}';
     const keep = JSON.parse(plan(o, reader({ ".claude/kit.json": mine })).find((f) => f.path === ".claude/kit.json")!.text);
     expect(keep.parts).toEqual([{ dir: "api", testCommand: "make test" }]);
@@ -370,6 +370,46 @@ describe("짐작과 계획", () => {
     expect(plan({ ...o, modules: ["ci"] }, r3, l3, "azure").find((f) => f.path === "azure-pipelines.yml")).toMatchObject({ action: "update" });
     // 검사 명령이 없으면 안내만 하는 작업 하나
     expect(azurePipelines({ ...o, parts: [], dockerfiles: [], checkCommand: "", lintCommand: "", testCommand: "" })).toContain("- job: noop");
+  });
+
+  it("Bitbucket: bitbucket-pipelines.yml(PR 마다 동시에, 단계마다 언어 이미지)만 넣고 PR 틀·CODEOWNERS·.github 는 넣지 않는다. 남의 파일은 그대로", () => {
+    const repo = { "package.json": JSON.stringify({ packageManager: "pnpm@10.1.0", scripts: { typecheck: "tsc", lint: "eslint .", test: "vitest" } }), "pnpm-lock.yaml": "", "infra/main.tf": "", Dockerfile: "FROM x" };
+    const [r, l] = tree(repo);
+    const o = detect(r, l, "bitbucket");
+    // Bitbucket Cloud 는 파일로 된 PR 틀이 없다
+    expect(o.modules).toEqual(["claude", "githooks", "ci"]);
+    const files = plan({ ...o, modules: ["claude", "githooks", "ci", "pr"] }, r, l, "bitbucket");
+    const paths = files.map((f) => f.path);
+    expect(paths).toContain("bitbucket-pipelines.yml");
+    expect(paths.some((p) => p.startsWith(".github/") || p.startsWith(".gitlab") || p.startsWith(".azuredevops") || p.endsWith("CODEOWNERS"))).toBe(false);
+    const ci = files.find((f) => f.path === "bitbucket-pipelines.yml")!.text;
+    expect(ci).toContain("pipelines:\n  pull-requests:\n    '**':\n      - parallel:\n");
+    expect(ci).toContain(
+      '          - step:\n              name: "타입 검사"\n              image: "node:22"\n              max-time: 20\n              script:\n                - "export NODE_OPTIONS=\\"--max-old-space-size=4096\\""\n',
+    );
+    expect(ci).toContain('                - "export TZ=\\"Asia/Seoul\\""\n');
+    // 폴더별: infra 는 Terraform 이미지에서 cd
+    expect(ci).toContain('              name: "infra 린트"\n              image: "hashicorp/terraform:latest"\n');
+    expect(ci).toContain('                - "cd \\"infra\\""\n                - "terraform fmt -check -recursive"\n');
+    expect(ci).toContain('                - "hadolint --failure-threshold error Dockerfile"');
+    expect(modulesFor("bitbucket").ci.label).toBe("Bitbucket Pipelines");
+    // 단계가 하나면 parallel 없이 (parallel 은 둘 이상이어야 한다), 없으면 안내 단계 하나
+    const one = plan({ ...o, parts: [], dockerfiles: [], checkCommand: "", lintCommand: "" }, r, l, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")!.text;
+    expect(one).not.toContain("parallel");
+    expect(one).toContain("    '**':\n      - step:\n          name: \"시험\"\n");
+    const none = plan({ ...o, parts: [], dockerfiles: [], checkCommand: "", lintCommand: "", testCommand: "" }, r, l, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")!.text;
+    expect(none).toContain('name: "검사 명령 없음"');
+    // Xcode 는 자체 macOS 러너
+    const [rs, ls] = tree({ "Package.swift": "", "App.xcodeproj/project.pbxproj": "" });
+    const so = detect(rs, ls, "bitbucket");
+    if (so.runner === "macos-latest") expect(plan(so, rs, ls, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")!.text).toContain("runs-on:\n                - self.hosted\n                - macos");
+
+    // 이미 다른 bitbucket-pipelines.yml 이 있으면 ci 는 기본으로 빼고, 골라도 건드리지 않는다
+    const [r2, l2] = tree({ ...repo, "bitbucket-pipelines.yml": "pipelines:\n  default: []\n" });
+    expect(detect(r2, l2, "bitbucket").modules).toEqual(["claude", "githooks"]);
+    expect(plan({ ...o, modules: ["ci"] }, r2, l2, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "skip" });
+    const [r3, l3] = tree({ ...repo, "bitbucket-pipelines.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
+    expect(plan({ ...o, modules: ["ci"] }, r3, l3, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "update" });
   });
 
   it("GitLab CI: 언어마다 이미지와 준비 명령, Xcode 는 macOS 러너 태그", () => {

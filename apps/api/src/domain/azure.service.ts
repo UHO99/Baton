@@ -10,7 +10,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { azureLinks, gitlabLinks, repoLinks, tickets, webhookDeliveries } from "../db/schema.js";
+import { azureLinks, bitbucketLinks, gitlabLinks, repoLinks, tickets, webhookDeliveries } from "../db/schema.js";
 import { open, seal } from "../deploy/secrets.js";
 import { AzureClient, AzureError, type AzPolicy, type AzPull, branchOf, normalizeAzureUrl, repoRef } from "../repo/azure-client.js";
 import { HostError } from "../repo/errors.js";
@@ -91,7 +91,8 @@ export class AzureService {
     require(actor, "repo.manage");
     const [gh] = await this.db.select({ p: repoLinks.projectId }).from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
     const [gl] = await this.db.select({ p: gitlabLinks.projectId }).from(gitlabLinks).where(eq(gitlabLinks.projectId, actor.projectId));
-    if (gh || gl) throw conflict(`이 프로젝트에는 이미 ${gh ? "GitHub" : "GitLab"} 저장소가 연결되어 있습니다. 한 프로젝트에는 저장소 하나만 연결합니다`);
+    const [bb] = await this.db.select({ p: bitbucketLinks.projectId }).from(bitbucketLinks).where(eq(bitbucketLinks.projectId, actor.projectId));
+    if (gh || gl || bb) throw conflict(`이 프로젝트에는 이미 ${gh ? "GitHub" : gl ? "GitLab" : "Bitbucket"} 저장소가 연결되어 있습니다. 한 프로젝트에는 저장소 하나만 연결합니다`);
     let baseUrl: string;
     let ref: { project: string; repo: string };
     try {

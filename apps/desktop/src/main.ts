@@ -311,7 +311,7 @@ async function syncTicket(args: { projectId: string; ticketId: string; userId?: 
   };
   if (!detail.ticket.branch) throw new Error("이 티켓에는 아직 draft 브랜치가 없습니다");
   const t = (await apiFetch(`/projects/${args.projectId}/github/read-token`, args.userId, { method: "POST" })) as {
-    /** Azure DevOps 는 null (이 PC 의 Git 로그인으로 받는다) */
+    /** Azure DevOps·Bitbucket 은 null (이 PC 의 Git 로그인으로 받는다) */
     token: string | null;
     cloneUrl: string;
     fullName: string;
@@ -330,7 +330,7 @@ async function syncTicket(args: { projectId: string; ticketId: string; userId?: 
   } catch (err) {
     // 로컬 변경 보호로 멈춘 것은 사용자가 바로 이해할 수 있게 그대로 보여 준다.
     if (err instanceof SyncBlocked) throw new Error(err.message);
-    // 토큰 없이 받는 저장소(Azure DevOps)는 로그인 안내를 붙인다
+    // 토큰 없이 받는 저장소(Azure DevOps·Bitbucket)는 로그인 안내를 붙인다
     if (!t.token && t.note) throw new Error(`${(err as Error).message}\n${t.note}`);
     throw err;
   }
@@ -495,11 +495,12 @@ async function submitTarget(args: { projectId: string; ticketId: string; userId?
   };
   if (!detail.ticket.branch) throw new Error("이 티켓에는 아직 draft 브랜치가 없습니다");
   const gh = (await apiFetch(`/projects/${args.projectId}/github`, args.userId)) as { link?: { fullName: string } | null };
-  // GitHub 저장소가 없으면 GitLab, 그다음 Azure DevOps 저장소
+  // GitHub 저장소가 없으면 GitLab, Azure DevOps, Bitbucket 저장소 순서
   const link =
     gh.link ??
     ((await apiFetch(`/projects/${args.projectId}/gitlab`, args.userId)) as { link?: { fullName: string } | null }).link ??
-    ((await apiFetch(`/projects/${args.projectId}/azure`, args.userId)) as { link?: { fullName: string } | null }).link;
+    ((await apiFetch(`/projects/${args.projectId}/azure`, args.userId)) as { link?: { fullName: string } | null }).link ??
+    ((await apiFetch(`/projects/${args.projectId}/bitbucket`, args.userId)) as { link?: { fullName: string } | null }).link;
   if (!link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
   return { branch: detail.ticket.branch, fullName: link.fullName };
 }

@@ -417,6 +417,35 @@ export const azureLinks = pgTable(
   (t) => [uniqueIndex("azure_links_repo").on(t.baseUrl, t.repoId)],
 );
 
+/** 프로젝트에 연결한 Bitbucket Cloud 저장소 (GitHub·GitLab·Azure DevOps 대신, 한 프로젝트에 저장소 하나) */
+export const bitbucketLinks = pgTable(
+  "bitbucket_links",
+  {
+    projectId: uuid("project_id").primaryKey().references(() => projects.id),
+    orgId: uuid("org_id").notNull().references(() => organizations.id),
+    tokenSealed: text("token_sealed").notNull(),
+    /** Atlassian API 토큰이면 그 계정 이메일 (봉인). 액세스 토큰이면 null */
+    emailSealed: text("email_sealed"),
+    workspace: text("workspace").notNull(),
+    repoSlug: text("repo_slug").notNull(),
+    /** 저장소 UUID ({…} 포함, 웹훅에서 저장소를 찾을 때) */
+    repoUuid: text("repo_uuid").notNull(),
+    /** 워크스페이스/저장소 */
+    fullName: text("full_name").notNull(),
+    webUrl: text("web_url").notNull(),
+    cloneUrl: text("clone_url").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    hookUuid: text("hook_uuid"),
+    hookSecretSealed: text("hook_secret_sealed"),
+    /** 우리가 만든 브랜치 제한 ID 들 (보호를 걸었으면 비어 있지 않다) */
+    restrictionIds: jsonb("restriction_ids").$type<number[]>().notNull().default([]),
+    lastWebhookAt: timestamp("last_webhook_at", { withTimezone: true }),
+    linkedBy: uuid("linked_by").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("bitbucket_links_repo").on(t.repoUuid)],
+);
+
 /** 팀장이 시작한 App 설치 요청. 설치 후 돌아올 때 어느 프로젝트·사용자의 요청인지 확인한다. */
 export const githubInstallStates = pgTable("github_install_states", {
   stateHash: text("state_hash").primaryKey(),

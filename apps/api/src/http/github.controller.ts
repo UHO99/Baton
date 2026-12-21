@@ -10,6 +10,7 @@ import { DomainError } from "../domain/errors.js";
 import { DEFAULT_PROTECTION, GithubService, ProtectInput } from "../domain/github.service.js";
 import { GitlabService } from "../domain/gitlab.service.js";
 import { AzureService } from "../domain/azure.service.js";
+import { BitbucketService } from "../domain/bitbucket.service.js";
 import { SubmissionsService } from "../domain/submissions.service.js";
 import { AUTH_CONFIG, currentUserId, DB_TOKEN } from "./auth.controller.js";
 
@@ -22,6 +23,7 @@ export class GithubController {
     @Inject(SubmissionsService) private readonly subs: SubmissionsService,
     @Inject(GitlabService) private readonly gitlab: GitlabService,
     @Inject(AzureService) private readonly azure: AzureService,
+    @Inject(BitbucketService) private readonly bitbucket: BitbucketService,
   ) {}
 
   @Post("projects/:projectId/tickets/:ticketId/submissions")
@@ -145,8 +147,13 @@ export class GithubController {
   @Post("projects/:projectId/github/read-token")
   async readToken(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
     const actor = await this.actor(req, projectId);
-    // GitLab 저장소면 GitLab 배포 토큰 (읽기 전용), Azure DevOps 면 토큰 없이 (이 PC 의 Git 로그인으로)
-    return (await this.gitlab.readTokenIfLinked(actor)) ?? (await this.azure.readTokenIfLinked(actor)) ?? this.github.readToken(actor);
+    // GitLab 저장소면 GitLab 배포 토큰 (읽기 전용), Azure DevOps·Bitbucket 이면 토큰 없이 (이 PC 의 Git 로그인으로)
+    return (
+      (await this.gitlab.readTokenIfLinked(actor)) ??
+      (await this.azure.readTokenIfLinked(actor)) ??
+      (await this.bitbucket.readTokenIfLinked(actor)) ??
+      this.github.readToken(actor)
+    );
   }
 
   @Post("projects/:projectId/tickets/:ticketId/branch")

@@ -38,6 +38,8 @@ import { GitlabService } from "../domain/gitlab.service.js";
 import { GitlabController } from "./gitlab.controller.js";
 import { AzureService } from "../domain/azure.service.js";
 import { AzureController } from "./azure.controller.js";
+import { BitbucketService } from "../domain/bitbucket.service.js";
+import { BitbucketController } from "./bitbucket.controller.js";
 import { RealtimeController } from "./realtime.controller.js";
 import { installAudit } from "./audit.js";
 import { AuditController } from "./audit.controller.js";
@@ -393,6 +395,7 @@ export function buildAppModule(
       GithubController,
       GitlabController,
       AzureController,
+      BitbucketController,
       RealtimeController,
       AuditController,
       DeployController,
@@ -414,6 +417,7 @@ export function buildAppModule(
       { provide: GithubService, useFactory: (c: GithubAppClient | null) => new GithubService(db, c), inject: [GithubAppClient] },
       { provide: GitlabService, useFactory: () => new GitlabService(db, cfg.apiPublicUrl) },
       { provide: AzureService, useFactory: () => new AzureService(db, cfg.apiPublicUrl) },
+      { provide: BitbucketService, useFactory: () => new BitbucketService(db, cfg.apiPublicUrl) },
       {
         provide: SubmissionsService,
         useFactory: (c: GithubAppClient | null) => new SubmissionsService(db, c),
@@ -486,7 +490,7 @@ export function configureApp(app: NestFastifyApplication): void {
   installAudit(fastify, app.get<Db>(DB));
   // 웹훅 서명은 받은 바이트 그대로 검증해야 한다. JSON으로 풀기 전에 원문을 보관한다. (웹훅 경로만)
   fastify.addHook("preParsing", async (req, _reply, payload) => {
-    if (req.method !== "POST" || req.url.split("?")[0] !== "/github/webhook") return payload;
+    if (req.method !== "POST" || !["/github/webhook", "/bitbucket/webhook"].includes(req.url.split("?")[0]!)) return payload;
     const chunks: Buffer[] = [];
     for await (const c of payload) chunks.push(Buffer.from(c as Buffer));
     const raw = Buffer.concat(chunks);

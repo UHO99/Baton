@@ -8,7 +8,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { createTwoFilesPatch, structuredPatch } from "diff";
 import type { Db } from "../db/client.js";
-import { azureLinks, gitlabLinks, repoLinks, submissionFiles, submissions, ticketEvents, tickets, users } from "../db/schema.js";
+import { azureLinks, bitbucketLinks, gitlabLinks, repoLinks, submissionFiles, submissions, ticketEvents, tickets, users } from "../db/schema.js";
 import type { GithubAppClient } from "../github/app-client.js";
 import { HostError } from "../repo/errors.js";
 import { hostFor, hostMessage, type Tree } from "../repo/host.js";
@@ -71,7 +71,8 @@ export class SubmissionsService {
     const [gh] = await this.db.select({ p: repoLinks.projectId }).from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
     const [gl] = gh ? [gh] : await this.db.select({ p: gitlabLinks.projectId }).from(gitlabLinks).where(eq(gitlabLinks.projectId, actor.projectId));
     const [az] = gl ? [gl] : await this.db.select({ p: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.projectId, actor.projectId));
-    if (!az) throw notFound("이 프로젝트에 연결된 저장소가 없습니다");
+    const [bb] = az ? [az] : await this.db.select({ p: bitbucketLinks.projectId }).from(bitbucketLinks).where(eq(bitbucketLinks.projectId, actor.projectId));
+    if (!bb) throw notFound("이 프로젝트에 연결된 저장소가 없습니다");
   }
 
   private gh404(e: unknown, what: string): never {

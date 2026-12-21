@@ -7,6 +7,7 @@ import { NotionTickets } from "./NotionTickets";
 import { ClaudeKit } from "./ClaudeKit";
 import { GitlabRepo } from "./Gitlab";
 import { AzureRepo } from "./Azure";
+import { BitbucketRepo } from "./Bitbucket";
 import { ProjectSettings } from "./Projects";
 import { ApprovalSettings, DeployTargets } from "./Deploy";
 import type { Role, TicketTemplate } from "@cp/shared";
@@ -25,6 +26,7 @@ export function Settings({ project, me }: { project: Project; me: Member }) {
       <GithubRepo project={project} me={me} />
       <GitlabRepo project={project} me={me} />
       <AzureRepo project={project} me={me} />
+      <BitbucketRepo project={project} me={me} />
       <ClaudeKit project={project} me={me} />
       <DeployTargets project={project} me={me} />
       <ApprovalSettings project={project} me={me} />

@@ -188,7 +188,7 @@ GitHub은 내 PC의 localhost로 직접 보낼 수 없어서 smee.io 채널을 �
 
 ## GitLab 저장소 (gitlab.com · 사내 GitLab)
 
-GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps 중 저장소 하나만 연결합니다.
+GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps·Bitbucket 중 저장소 하나만 연결합니다.
 
 1. GitLab 프로젝트(또는 그룹) → 설정 → **액세스 토큰**: 역할 **Maintainer**, 범위 **api** 로 만든다.
 2. 팀장: **설정 → GitLab 저장소**에 GitLab 주소(`https://gitlab.com` 또는 사내 주소), 프로젝트 경로(`group/repo`, 하위 그룹도 됨), 토큰을 넣고 **GitLab 연결**.
@@ -208,7 +208,7 @@ GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure Dev
 
 ## Azure DevOps 저장소 (dev.azure.com · Azure DevOps Server)
 
-GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps 중 저장소 하나만 연결합니다.
+GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps·Bitbucket 중 저장소 하나만 연결합니다.
 
 1. Azure DevOps → 사용자 설정 → **Personal access tokens**: 범위 **Code (Read & write)** 와 **Build (Read & execute)** 로 만든다 (Build 는 PR 검사·DB 파이프라인을 파이프라인으로 등록할 때 쓴다). 서비스 훅·브랜치 정책·PR 검사 등록까지 하려면 토큰 주인이 그 프로젝트의 **프로젝트 관리자**여야 한다.
 2. 팀장: **설정 → Azure DevOps 저장소**에 조직 주소(`https://dev.azure.com/조직` 또는 사내 컬렉션 주소), 저장소(`프로젝트/저장소` 또는 저장소 주소를 그대로), 토큰을 넣고 **Azure DevOps 연결**. 토큰은 `deploy/secrets.ts` 로 봉인해 두고 화면·감사 로그에는 남기지 않는다.
@@ -225,6 +225,27 @@ GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure Dev
 | 아직 안 됨 (다음 단계) | 티켓에서 main 합치기, 배포 승인, Azure DevOps 로그인 |
 
 주소는 https 만 받는다 (사내 서버가 http 면 `AZURE_ALLOW_HTTP=1`). 테스트는 가짜 Azure DevOps(`apps/api/src/dev/mock-azure.ts`)로 돌아간다.
+
+## Bitbucket 저장소 (bitbucket.org)
+
+GitHub App 없이도 됩니다. Bitbucket Cloud 만 다루고, 사내 설치판(Bitbucket Data Center)은 API 가 달라 아직 다루지 않습니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps·Bitbucket 중 저장소 하나만 연결합니다.
+
+1. 토큰은 둘 중 하나:
+   - **저장소(또는 워크스페이스) 액세스 토큰**: 저장소 설정 → Security → Access tokens. 권한 Repositories 쓰기·관리(Admin), Pull requests 쓰기, Webhooks 읽기·쓰기.
+   - **Atlassian API 토큰**(Bitbucket 범위): 그 계정 이메일과 함께 넣는다. 앱 비밀번호는 Bitbucket 이 없애는 중이라 받지 않는다.
+2. 팀장: **설정 → Bitbucket 저장소**에 저장소(`워크스페이스/저장소` 또는 저장소 주소를 그대로), 토큰 종류, 토큰(·이메일)을 넣고 **Bitbucket 연결**. 토큰과 이메일은 `deploy/secrets.ts` 로 봉인해 두고 화면·감사 로그에는 남기지 않는다.
+3. 연결할 때 웹훅(`repo:push`, PR 만들어짐·바뀜·머지·거절 → `<API_PUBLIC_URL>/bitbucket/webhook`)을 비밀과 함께 만들고, 받은 본문을 `X-Hub-Signature`(HMAC-SHA256)로 확인한다. 못 만들면(저장소 관리자 권한이 없음, bitbucket.org 가 닿지 않는 내 PC 주소) 1분마다 Bitbucket 을 직접 확인한다.
+
+| 기능 | 내용 |
+|---|---|
+| 기본 브랜치 보호 | 기본 브랜치에 브랜치 제한: 직접 push(예외 사용자·그룹 없음)·강제 push·삭제 금지, 승인 1~2명이면 승인 수, 키트의 `bitbucket-pipelines.yml` 이 기본 브랜치에 있으면 빌드 통과. 승인 수·빌드 통과를 머지 때 막는 것은 Bitbucket Premium 이다 (Standard 는 경고만). 예외는 저장소 설정 → 브랜치 제한에서 직접 |
+| draft 브랜치·제출 | GitHub 과 같다. 제출 수락은 `/src` 커밋 한 번 (브랜치가 그 사이 움직였으면 거부). 실행 권한·심볼릭 링크는 그대로 둔다 |
+| PR → 티켓 | 브랜치 push → 진행 중, PR 열림(draft 가 아니면) → 리뷰, 머지 → 완료(머지 커밋 기록, 짧은 해시는 늘림), 거절 → 진행 중. 같은 배달(`X-Request-UUID`)은 한 번만 |
+| 작업 폴더 받기 | 읽기 전용 토큰을 API 로 만들 수 없어서, 데스크톱·`cplane`·VS Code 는 각자 PC 의 Git 로그인으로 clone 한다 (처음이면 Atlassian API 토큰을 비밀번호로). 연결 토큰은 PC 로 내려가지 않는다 |
+| 키트 | PR 로 넣는다. `bitbucket-pipelines.yml`: `pull-requests: '**'` 에서 타입·린트·시험을 `parallel` 로, 단계마다 GitLab 판과 같은 언어 이미지. 저장소 설정에서 Pipelines 를 켜야 돈다. Bitbucket Cloud 에는 파일로 된 PR 틀·CODEOWNERS 가 없어 넣지 않는다 |
+| 아직 안 됨 (다음 단계) | DB 파이프라인, 티켓에서 main 합치기, 배포 승인, Bitbucket 로그인 |
+
+테스트는 가짜 Bitbucket(`apps/api/src/dev/mock-bitbucket.ts`, API 주소는 `BITBUCKET_API_URL`)으로 돌아간다.
 
 ## 실시간 갱신과 알림
 

@@ -1,6 +1,6 @@
 /**
  * 설정 → Azure DevOps 저장소. dev.azure.com 또는 사내 Azure DevOps Server 의 Git 저장소를 개인 액세스 토큰(PAT)으로 연결한다.
- * 한 프로젝트에는 저장소 하나만: GitHub·GitLab 저장소가 연결되어 있으면 여기서는 안내만 한다.
+ * 한 프로젝트에는 저장소 하나만: GitHub·GitLab·Bitbucket 저장소가 연결되어 있으면 여기서는 안내만 한다.
  * 연결하면 draft 브랜치·제출 커밋·PR 추적·키트 PR·배포 연결이 GitHub 과 같게 돈다.
  */
 import type { Role } from "@cp/shared";
@@ -17,6 +17,7 @@ export function AzureRepo({ project, me }: { project: Project; me: Member }) {
   const status = useQuery({ queryKey: ["azure", project.id, me.userId], queryFn: () => api.azure(project.id) });
   const github = useQuery({ queryKey: ["github", project.id, me.userId], queryFn: () => api.github(project.id) });
   const gitlab = useQuery({ queryKey: ["gitlab", project.id, me.userId], queryFn: () => api.gitlab(project.id) });
+  const bitbucket = useQuery({ queryKey: ["bitbucket", project.id, me.userId], queryFn: () => api.bitbucket(project.id) });
   const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState<Msg>();
   const lead = can(me.role as Role, "repo.manage");
@@ -34,7 +35,7 @@ export function AzureRepo({ project, me }: { project: Project; me: Member }) {
   });
   if (!status.data) return null;
   const link = status.data.link;
-  const other = github.data?.configured === true && github.data.link ? "GitHub" : gitlab.data?.link ? "GitLab" : null;
+  const other = github.data?.configured === true && github.data.link ? "GitHub" : gitlab.data?.link ? "GitLab" : bitbucket.data?.link ? "Bitbucket" : null;
 
   return (
     <section className="card" aria-label="Azure DevOps 저장소">

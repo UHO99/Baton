@@ -39,7 +39,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   const go = useMutation({
     mutationFn: () =>
       api.installKit(project.id, {
-        modules: mods,
+        modules: mods.filter((m) => shown.includes(m)),
         checkCommand: check,
         lintCommand: lint,
         testCommand: test,
@@ -53,6 +53,8 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
     onError: (e: Error) => setMsg({ kind: "error", text: e.message }),
   });
 
+  // Bitbucket Cloud 는 파일로 된 PR 틀이 없어 그 묶음을 보이지 않는다
+  const shown = s?.host === "bitbucket" ? ORDER.filter((m) => m !== "pr") : ORDER;
   const toggle = (m: KitModule) => setMods((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : ORDER.filter((x) => x === m || cur.includes(x))));
   const changed = s?.files.filter((f) => f.action !== "same") ?? [];
 
@@ -88,7 +90,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
           </div>
           <fieldset className="kit-mods">
             <legend>넣을 묶음</legend>
-            {ORDER.map((m) => (
+            {shown.map((m) => (
               <label key={m} className="kit-mod">
                 <input type="checkbox" checked={mods.includes(m)} onChange={() => toggle(m)} />
                 <span>
@@ -152,7 +154,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
               바뀔 파일 {changed.length}개 {showFiles ? "접기" : "보기"}
             </button>
             <span className="erd-bar-push" />
-            <button className="primary" onClick={() => go.mutate()} disabled={!mods.length || go.isPending}>
+            <button className="primary" onClick={() => go.mutate()} disabled={!mods.some((m) => shown.includes(m)) || go.isPending}>
               {go.isPending ? `${pr} 만드는 중…` : s.pull ? `${pr} 갱신` : `${pr} 열기`}
             </button>
           </div>

@@ -9,6 +9,7 @@ import { startRelay } from "./github/relay.js";
 import { GithubService } from "./domain/github.service.js";
 import { GitlabService } from "./domain/gitlab.service.js";
 import { AzureService } from "./domain/azure.service.js";
+import { BitbucketService } from "./domain/bitbucket.service.js";
 import { applyAdmin, applyStoredSetup, setupCode } from "./setup/store.js";
 
 // 화면에서 자동으로 만든 GitHub App 설정을 .env에 없는 칸에 채운다 (.env가 우선)
@@ -80,6 +81,7 @@ if (pollSeconds > 0) {
   const github = app.get(GithubService);
   const gitlab = app.get(GitlabService);
   const azure = app.get(AzureService);
+  const bitbucket = app.get(BitbucketService);
   let busy = false;
   setInterval(() => {
     if (busy) return;
@@ -91,6 +93,7 @@ if (pollSeconds > 0) {
     void run("GitHub", () => github.pollWithoutWebhooks())
       .then(() => run("GitLab", () => gitlab.pollWithoutWebhooks()))
       .then(() => run("Azure DevOps", () => azure.pollWithoutWebhooks()))
+      .then(() => run("Bitbucket", () => bitbucket.pollWithoutWebhooks()))
       .finally(() => (busy = false));
   }, pollSeconds * 1000).unref();
 }

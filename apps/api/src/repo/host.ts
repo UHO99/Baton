@@ -1,16 +1,17 @@
 /**
- * 저장소 호스트 하나(GitHub·GitLab·Azure DevOps)에 묶인 연결.
+ * 저장소 호스트 하나(GitHub·GitLab·Azure DevOps·Bitbucket)에 묶인 연결.
  * 티켓 브랜치·제출 커밋·비교·키트 MR·배포 연결처럼 두 곳에서 같게 도는 흐름은 이것만 부른다.
  * GitHub 에만 있는 것(Actions 비밀·배포 승인·설치)은 지금처럼 GithubAppClient 를 직접 쓴다.
  */
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { azureLinks, gitlabLinks, repoLinks } from "../db/schema.js";
+import { azureLinks, bitbucketLinks, gitlabLinks, repoLinks } from "../db/schema.js";
 import { open } from "../deploy/secrets.js";
 import type { GithubAppClient } from "../github/app-client.js";
 import { DomainError } from "../domain/errors.js";
 import type { HostError } from "./errors.js";
 import { AzureClient } from "./azure-client.js";
+import { BitbucketClient } from "./bitbucket-client.js";
 import { GitlabClient } from "./gitlab-client.js";
 
 export interface Tree {
@@ -25,8 +26,8 @@ export interface Tree {
 }
 
 export interface RepoHost {
-  kind: "github" | "gitlab" | "azure";
-  label: "GitHub" | "GitLab" | "Azure DevOps";
+  kind: "github" | "gitlab" | "azure" | "bitbucket";
+  label: "GitHub" | "GitLab" | "Azure DevOps" | "Bitbucket";
   /** 변경 요청을 부르는 이름 */
   pr: "PR" | "MR";
   projectId: string;
@@ -129,7 +130,36 @@ export function azureHost(link: typeof azureLinks.$inferSelect, az = azureClient
   };
 }
 
-/** 이 프로젝트에 연결된 저장소. GitHub 연결이 먼저, 없으면 GitLab, 그다음 Azure DevOps. 아무것도 없으면 null */
+export function bitbucketClientOf(link: typeof bitbucketLinks.$inferSelect) {
+  return new BitbucketClient(open(link.tokenSealed), link.emailSealed ? open(link.emailSealed) : null);
+}
+
+export function bitbucketHost(link: typeof bitbucketLinks.$inferSelect, bb = bitbucketClientOf(link)): RepoHost {
+  const ids = [link.workspace, link.repoSlug] as const;
+  return {
+    kind: "bitbucket",
+    label: "Bitbucket",
+    pr: "PR",
+    projectId: link.projectId,
+    orgId: link.orgId,
+    fullName: link.fullName,
+    defaultBranch: link.defaultBranch,
+    branchUrl: (name) => `${link.webUrl}/src/${encodeURIComponent(name)}`,
+    branchSha: (b) => bb.branchSha(...ids, b),
+    createBranch: (n, sha) => bb.createBranch(...ids, n, sha),
+    treeOf: (sha) => bb.treeOf(...ids, sha),
+    blob: (sha) => bb.blob(...ids, sha),
+    commitChanges: ({ base, ...i }) => bb.commitChanges(...ids, { ...i, existing: base.modes }),
+    compare: (a, b) => bb.compare(...ids, a, b),
+    openPull: (i) => bb.openPull(...ids, link.webUrl, i),
+    findPull: async (h, b) => {
+      const [p] = await bb.pulls(...ids, { source: h, target: b });
+      return p ? { number: p.id, url: bb.pullUrl(link.webUrl, p.id) } : null;
+    },
+  };
+}
+
+/** 이 프로젝트에 연결된 저장소. GitHub 연결이 먼저, 없으면 GitLab, Azure DevOps, Bitbucket 순서. 아무것도 없으면 null */
 export async function hostFor(db: Db, gh: GithubAppClient | null, projectId: string): Promise<RepoHost | null> {
   const [link] = await db.select().from(repoLinks).where(eq(repoLinks.projectId, projectId));
   if (link) {
@@ -140,6 +170,8 @@ export async function hostFor(db: Db, gh: GithubAppClient | null, projectId: str
   if (gl) return gitlabHost(gl);
   const [az] = await db.select().from(azureLinks).where(eq(azureLinks.projectId, projectId));
   if (az) return azureHost(az);
+  const [bb] = await db.select().from(bitbucketLinks).where(eq(bitbucketLinks.projectId, projectId));
+  if (bb) return bitbucketHost(bb);
   return null;
 }
 

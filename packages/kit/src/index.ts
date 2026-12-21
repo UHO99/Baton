@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "8";
+export const KIT_VERSION = "9";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -28,10 +28,17 @@ export const MODULES = {
 } as const;
 export type KitModule = keyof typeof MODULES;
 /** 저장소가 있는 곳 (CI·PR 틀 파일이 달라진다) */
-export type Host = "github" | "gitlab" | "azure";
+export type Host = "github" | "gitlab" | "azure" | "bitbucket";
 /** 화면에 보이는 묶음 이름 (GitLab 이면 GitLab CI·MR 틀, Azure DevOps 면 Azure Pipelines·PR 틀) */
 export function modulesFor(host: Host = "github"): Record<KitModule, { label: string; detail: string }> {
   if (host === "github") return MODULES;
+  if (host === "bitbucket") {
+    return {
+      ...MODULES,
+      ci: { label: "Bitbucket Pipelines", detail: "bitbucket-pipelines.yml: PR 마다 타입·린트·시험을 동시에 (저장소 설정에서 Pipelines 를 켜야 돕니다)" },
+      pr: { label: "PR 틀", detail: "Bitbucket Cloud 는 파일로 된 PR 틀이 없어 넣지 않습니다 (저장소 설정 → Pull requests → 기본 설명)" },
+    };
+  }
   if (host === "azure") {
     return {
       ...MODULES,
@@ -54,6 +61,11 @@ export const withDbInclude = (text: string) => `${text.replace(/\s*$/, "")}\n\n$
 /** GitLab: 키트가 넣지 않은 .gitlab-ci.yml 이 있는지 */
 const otherGitlabCi = (read: Read) => {
   const cur = read(".gitlab-ci.yml");
+  return cur !== null && !cur.includes(KIT_MARK);
+};
+/** Bitbucket: 키트가 넣지 않은 bitbucket-pipelines.yml 이 있는지 */
+const otherBitbucketPipelines = (read: Read) => {
+  const cur = read("bitbucket-pipelines.yml");
   return cur !== null && !cur.includes(KIT_MARK);
 };
 /** Azure DevOps: 키트가 넣지 않은 azure-pipelines.yml 이 있는지 */
@@ -187,6 +199,8 @@ export function detect(read: Read, list: List = noList, host: Host = "github"): 
   if (host === "gitlab") root.modules = otherGitlabCi(read) ? ["claude", "githooks", "pr"] : ["claude", "githooks", "ci", "pr"];
   // Azure DevOps 면 azure-pipelines.yml 로 본다
   if (host === "azure") root.modules = otherAzurePipelines(read) ? ["claude", "githooks", "pr"] : ["claude", "githooks", "ci", "pr"];
+  // Bitbucket 은 파일로 된 PR 틀이 없다
+  if (host === "bitbucket") root.modules = otherBitbucketPipelines(read) ? ["claude", "githooks"] : ["claude", "githooks", "ci"];
   const rootMarked = hasMarker(read, list);
   const workspaces = read("pnpm-workspace.yaml") !== null || /"workspaces"\s*:/.test(read("package.json") ?? "");
   const parts: KitPart[] = [];
@@ -915,6 +929,64 @@ export function azurePipelines(o: KitOptions): string {
   ].join("\n");
 }
 
+/**
+ * bitbucket-pipelines.yml: PR 마다 타입 검사·린트·시험을 동시에(parallel). 단계마다 GitLab 판과 같은 언어 이미지.
+ * 환경변수는 단계마다 export 로 (Bitbucket 은 단계별 variables 가 없다). macOS 는 Bitbucket 클라우드에 없어 자체 러너(self.hosted, macos)로.
+ */
+export function bitbucketPipelines(o: KitOptions): string {
+  const s = (v: string) => JSON.stringify(v);
+  const step = (p: Omit<KitPart, "dir">, dir: string, name: string, cmd: string, env: Record<string, string> = {}) => {
+    if (!cmd) return [];
+    const g = gitlabSetup(p, cmd);
+    const mac = !g.image;
+    return [
+      "          - step:",
+      `              name: ${s(`${dir ? `${dir} ` : ""}${name}`)}`,
+      ...(mac ? ["              runs-on:", "                - self.hosted", "                - macos"] : [`              image: ${s(g.image)}`]),
+      `              max-time: ${mac || p.android ? 40 : 20}`,
+      "              script:",
+      ...Object.entries(env).map(([k, v]) => `                - ${s(`export ${k}=${JSON.stringify(v)}`)}`),
+      ...(dir ? [`                - ${s(`cd ${JSON.stringify(dir)}`)}`] : []),
+      ...g.setup.map((x) => `                - ${s(x)}`),
+      `                - ${s(cmd)}`,
+    ];
+  };
+  const three = (p: Omit<KitPart, "dir">, dir = "") => [
+    step(p, dir, "타입 검사", p.checkCommand, (p.stack ?? "node") === "node" ? { NODE_OPTIONS: "--max-old-space-size=4096" } : {}),
+    step(p, dir, "린트", p.lintCommand),
+    step(p, dir, "시험", p.testCommand, { TZ: o.timezone }),
+  ];
+  const docker = o.dockerfiles?.length
+    ? [
+        [
+          "          - step:",
+          `              name: ${s("Dockerfile 린트 (오류만 실패)")}`,
+          '              image: "hadolint/hadolint:latest-debian"',
+          "              max-time: 10",
+          "              script:",
+          ...o.dockerfiles.map((f) => `                - ${s(`hadolint --failure-threshold error ${f}`)}`),
+        ],
+      ]
+    : [];
+  const steps = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker].filter((x) => x.length);
+  // parallel 은 단계가 둘 이상일 때만 쓸 수 있다
+  const body = !steps.length
+    ? ["      - step:", `          name: ${s("검사 명령 없음")}`, "          script:", `            - ${s("echo .claude/kit.json 에 검사 명령을 적고 이 파일을 다시 만드세요")}`]
+    : steps.length === 1
+      ? steps[0]!.map((l) => l.slice(4))
+      : ["      - parallel:", ...steps.flat()];
+  return [
+    `# ${KIT_MARK}가 넣은 CI. PR 마다 타입 검사·린트·시험을 동시에 돌린다 (하나가 느려도 다른 결과는 먼저 본다).`,
+    "# 명령은 .claude/kit.json 과 같게 두세요.",
+    "# 저장소 설정 → Pipelines → Settings 에서 Pipelines 를 켜야 돕니다. 기본 브랜치 보호를 걸면 '빌드 통과' 조건이 함께 걸립니다.",
+    "pipelines:",
+    "  pull-requests:",
+    "    '**':",
+    ...body,
+    "",
+  ].join("\n");
+}
+
 const CLAUDE_IMPORT = "@.claude/KIT.md";
 const ATTR = ["# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf"];
 
@@ -997,7 +1069,11 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
       });
     }
   }
-  if (has("ci") && host === "azure") {
+  if (has("ci") && host === "bitbucket") {
+    const p = "bitbucket-pipelines.yml";
+    if (otherBitbucketPipelines(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 bitbucket-pipelines.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일의 pull-requests 에 같은 일을 더하세요" });
+    else put(p, bitbucketPipelines(o));
+  } else if (has("ci") && host === "azure") {
     const p = "azure-pipelines.yml";
     if (otherAzurePipelines(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 azure-pipelines.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일에 같은 일을 더하세요" });
     else put(p, azurePipelines(o));
@@ -1012,7 +1088,9 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
     if (cur !== null && !cur.includes("Control Plane 키트")) out.push({ path: p, text: cur, action: "skip", note: "이미 다른 ci.yml 이 있어 건드리지 않습니다" });
     else put(p, ciWorkflow(o), others.length ? { note: `다른 워크플로(${others.join(", ")})가 이미 있어 같은 검사가 두 번 돌 수 있습니다. 겹치면 하나를 끄세요` } : {});
   }
-  if (has("pr") && host === "azure") {
+  if (has("pr") && host === "bitbucket") {
+    // Bitbucket Cloud 는 파일로 된 PR 틀·CODEOWNERS 를 쓰지 않는다
+  } else if (has("pr") && host === "azure") {
     // Azure Repos 는 CODEOWNERS 를 쓰지 않는다 (자동 검토자는 브랜치 정책에서)
     own(".azuredevops/pull_request_template.md", FILES[".github/pull_request_template.md"]!);
   } else if (has("pr") && host === "gitlab") {

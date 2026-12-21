@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { auditLogs, azureLinks, devAccounts, gitlabLinks, repoLinks, tickets } from "../db/schema.js";
+import { auditLogs, azureLinks, bitbucketLinks, devAccounts, gitlabLinks, repoLinks, tickets } from "../db/schema.js";
 
 interface Rule {
   action: string;
@@ -48,6 +48,10 @@ const RULES: Record<string, Rule> = {
   "DELETE /projects/:projectId/azure": { action: "azure.unlink" },
   "POST /projects/:projectId/azure/protect": { action: "azure.protect", body: ["approvals", "bypass"] },
   "POST /azure/webhook": { action: "azure.webhook" },
+  "POST /projects/:projectId/bitbucket/link": { action: "bitbucket.link", body: ["repo"] },
+  "DELETE /projects/:projectId/bitbucket": { action: "bitbucket.unlink" },
+  "POST /projects/:projectId/bitbucket/protect": { action: "bitbucket.protect", body: ["approvals", "bypass"] },
+  "POST /bitbucket/webhook": { action: "bitbucket.webhook" },
   "POST /projects/:projectId/deploy/targets": { action: "deploy.target_add", body: ["name", "environment", "provider", "externalId"] },
   "DELETE /projects/:projectId/deploy/targets/:id": { action: "deploy.target_remove" },
   "PUT /projects/:projectId/vercel/integration": { action: "vercel.integration_save", body: ["slug", "clientId"] },
@@ -196,6 +200,20 @@ export function installAudit(fastify: FastifyInstance, db: Db) {
         if (typeof res.refUpdates?.[0]?.name === "string") detail.ref = res.refUpdates[0].name;
         if (typeof res.repository?.id === "string") {
           const ls = await db.select({ projectId: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.repoId, res.repository.id));
+          projectId = ls.length === 1 ? ls[0]!.projectId : null;
+        }
+      }
+      if (rule.action === "bitbucket.webhook") {
+        const b = (req.body ?? {}) as Record<string, any>;
+        const ev = req.headers["x-event-key"];
+        detail.event = typeof ev === "string" ? ev : "";
+        if (typeof ev === "string" && ev.startsWith("pullrequest:")) detail.webhookAction = ev.slice("pullrequest:".length);
+        if (b.repository?.full_name) detail.repo = String(b.repository.full_name);
+        if (typeof b.pullrequest?.id === "number") detail.pr = b.pullrequest.id;
+        const ch = b.push?.changes?.[0];
+        if (typeof (ch?.new ?? ch?.old)?.name === "string") detail.ref = `refs/heads/${(ch.new ?? ch.old).name}`;
+        if (typeof b.repository?.uuid === "string") {
+          const ls = await db.select({ projectId: bitbucketLinks.projectId }).from(bitbucketLinks).where(eq(bitbucketLinks.repoUuid, b.repository.uuid));
           projectId = ls.length === 1 ? ls[0]!.projectId : null;
         }
       }

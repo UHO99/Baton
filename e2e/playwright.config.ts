@@ -49,6 +49,8 @@ export default defineConfig({
         // Notion 티켓 기록: 시험이 띄우는 가짜 Notion(127.0.0.1:4198). 자동 기록은 끈다
         NOTION_API_BASE: "http://127.0.0.1:4198",
         CP_NOTION_SYNC: "off",
+        // Bitbucket: 시험이 띄우는 가짜 Bitbucket(127.0.0.1:4197)
+        BITBUCKET_API_URL: "http://127.0.0.1:4197/2.0",
       },
       reuseExistingServer: false,
       timeout: 120_000,

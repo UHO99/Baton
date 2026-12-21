@@ -103,6 +103,18 @@ export interface AzureLink {
   webhook: boolean;
   lastWebhookAt: string | null;
 }
+/** 연결한 Bitbucket Cloud 저장소 (토큰·이메일은 서버에만 봉인되어 있고 여기에는 오지 않는다) */
+export interface BitbucketLink {
+  /** 워크스페이스/저장소 */
+  fullName: string;
+  webUrl: string;
+  defaultBranch: string;
+  /** access: 저장소·워크스페이스 액세스 토큰, api: Atlassian API 토큰(+이메일) */
+  tokenKind: "access" | "api";
+  protected: boolean;
+  webhook: boolean;
+  lastWebhookAt: string | null;
+}
 /** draft 브랜치와 기본 브랜치 비교 (main 따라잡기·충돌 경고) */
 export interface BranchStatus {
   branch: string;
@@ -517,7 +529,7 @@ export interface KitOptions {
   parts?: { dir: string; stack?: string; checkCommand: string; lintCommand: string; testCommand: string }[];
 }
 export interface KitStatus {
-  host: "github" | "gitlab" | "azure";
+  host: "github" | "gitlab" | "azure" | "bitbucket";
   repo: string;
   branch: string;
   installed: string | null;
@@ -629,6 +641,13 @@ export function client(userId: string) {
     azureProtection: (projectId: string) => call<{ settings: (Protection & { checks: boolean }) | null }>("GET", `/projects/${projectId}/azure/protect`),
     azureProtect: (projectId: string, settings: Protection) =>
       call<{ protected: boolean; created: boolean; note: string | null }>("POST", `/projects/${projectId}/azure/protect`, settings),
+    bitbucket: (projectId: string) => call<{ link: BitbucketLink | null }>("GET", `/projects/${projectId}/bitbucket`),
+    bitbucketLink: (projectId: string, body: { repo: string; token: string; email?: string }) =>
+      call<{ link: BitbucketLink; note: string | null }>("POST", `/projects/${projectId}/bitbucket/link`, body),
+    bitbucketUnlink: (projectId: string) => call<{ ok: true }>("DELETE", `/projects/${projectId}/bitbucket`),
+    bitbucketProtection: (projectId: string) => call<{ settings: (Protection & { checks: boolean }) | null }>("GET", `/projects/${projectId}/bitbucket/protect`),
+    bitbucketProtect: (projectId: string, settings: Protection) =>
+      call<{ protected: boolean; created: boolean; note: string | null }>("POST", `/projects/${projectId}/bitbucket/protect`, settings),
     gitlabProtection: (projectId: string) => call<{ settings: Protection | null }>("GET", `/projects/${projectId}/gitlab/protect`),
     gitlabProtect: (projectId: string, settings: Protection) =>
       call<{ protected: boolean; created: boolean; note: string | null }>("POST", `/projects/${projectId}/gitlab/protect`, settings),

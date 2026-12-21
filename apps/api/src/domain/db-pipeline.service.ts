@@ -26,7 +26,7 @@ import { z } from "zod";
 import type { AuthService } from "../auth/auth.service.js";
 import type { Db } from "../db/client.js";
 import { GITLAB_DB_FILE, GITLAB_DB_INCLUDE, withDbInclude } from "@cp/kit";
-import { apiTokens, azureLinks, gitlabLinks, projects, repoLinks } from "../db/schema.js";
+import { apiTokens, azureLinks, bitbucketLinks, gitlabLinks, projects, repoLinks } from "../db/schema.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
 import { AzureError, type AzBuildDefinition } from "../repo/azure-client.js";
 import { GitlabError } from "../repo/gitlab-client.js";
@@ -133,7 +133,11 @@ export class DbPipelineService {
 
   private async ctx(actor: Actor) {
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
-    if (!link) throw invalid("먼저 설정 → 저장소에서 GitHub·GitLab·Azure DevOps 저장소를 연결하세요");
+    if (!link) {
+      const [bb] = await this.db.select({ p: bitbucketLinks.projectId }).from(bitbucketLinks).where(eq(bitbucketLinks.projectId, actor.projectId));
+      if (bb) throw invalid("Bitbucket 저장소의 DB 파이프라인은 아직 지원하지 않습니다");
+      throw invalid("먼저 설정 → 저장소에서 GitHub·GitLab·Azure DevOps·Bitbucket 저장소를 연결하세요");
+    }
     if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
     const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, actor.projectId));
     return { gh: this.gh, link, key: p!.key, ids: [link.installationId, link.repoId, link.fullName] as const };

@@ -17,6 +17,7 @@ export function GitlabRepo({ project, me }: { project: Project; me: Member }) {
   const status = useQuery({ queryKey: ["gitlab", project.id, me.userId], queryFn: () => api.gitlab(project.id) });
   const github = useQuery({ queryKey: ["github", project.id, me.userId], queryFn: () => api.github(project.id) });
   const azure = useQuery({ queryKey: ["azure", project.id, me.userId], queryFn: () => api.azure(project.id) });
+  const bitbucket = useQuery({ queryKey: ["bitbucket", project.id, me.userId], queryFn: () => api.bitbucket(project.id) });
   const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState<Msg>();
   const lead = can(me.role as Role, "repo.manage");
@@ -34,7 +35,7 @@ export function GitlabRepo({ project, me }: { project: Project; me: Member }) {
   });
   if (!status.data) return null;
   const link = status.data.link;
-  const other = github.data?.configured === true && github.data.link ? "GitHub" : azure.data?.link ? "Azure DevOps" : null;
+  const other = github.data?.configured === true && github.data.link ? "GitHub" : azure.data?.link ? "Azure DevOps" : bitbucket.data?.link ? "Bitbucket" : null;
 
   return (
     <section className="card" aria-label="GitLab 저장소">

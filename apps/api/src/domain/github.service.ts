@@ -14,6 +14,7 @@ import {
   githubInstallations,
   githubInstallStates,
   azureLinks,
+  bitbucketLinks,
   gitlabLinks,
   projects,
   repoLinks,
@@ -66,7 +67,9 @@ export function wrap(e: unknown): never {
         e.host === "GitLab"
           ? `GitLab이 거부했습니다: ${e.message}. 토큰 범위(api)와 역할(Maintainer)을 확인하세요`
           : e.host === "Azure DevOps"
-            ? `Azure DevOps가 거부했습니다: ${e.message}. 토큰 범위(Code 읽기·쓰기)와 권한(프로젝트 관리자)을 확인하세요`
+            ? `Azure DevOps가 거부했습니다: ${e.message}. 토큰 범위(Code 읽기·쓰기, Build 읽기·실행)와 권한(프로젝트 관리자)을 확인하세요`
+            : e.host === "Bitbucket"
+              ? `Bitbucket이 거부했습니다: ${e.message}. 토큰 권한(저장소 쓰기·관리, PR 쓰기)을 확인하세요`
             : `GitHub이 거부했습니다: ${e.message}. App 권한(Contents·Administration)을 확인하세요`,
       );
     }
@@ -287,6 +290,8 @@ export class GithubService {
     if (gl) throw conflict("이 프로젝트에는 이미 GitLab 저장소가 연결되어 있습니다. 설정에서 GitLab 연결을 끊은 뒤 바꾸세요");
     const [az] = await this.db.select({ p: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.projectId, actor.projectId));
     if (az) throw conflict("이 프로젝트에는 이미 Azure DevOps 저장소가 연결되어 있습니다. 설정에서 Azure DevOps 연결을 끊은 뒤 바꾸세요");
+    const [bb] = await this.db.select({ p: bitbucketLinks.projectId }).from(bitbucketLinks).where(eq(bitbucketLinks.projectId, actor.projectId));
+    if (bb) throw conflict("이 프로젝트에는 이미 Bitbucket 저장소가 연결되어 있습니다. 설정에서 Bitbucket 연결을 끊은 뒤 바꾸세요");
     // 설치가 실제로 접근할 수 있는 저장소인지 GitHub 목록으로 확인한다. (요청 값을 그대로 믿지 않는다)
     let repo;
     try {
@@ -326,7 +331,7 @@ export class GithubService {
     return link;
   }
 
-  /** 연결된 저장소 (GitHub·GitLab·Azure DevOps) */
+  /** 연결된 저장소 (GitHub·GitLab·Azure DevOps·Bitbucket) */
   private async hostOf(actor: Actor): Promise<RepoHost> {
     const host = await hostFor(this.db, this.gh, actor.projectId);
     if (!host) throw notFound("이 프로젝트에 연결된 저장소가 없습니다. 팀장이 설정에서 연결하세요");
@@ -585,7 +590,7 @@ export class GithubService {
       throw invalid(
         host.kind === "gitlab"
           ? `GitLab 에서는 아직 여기서 ${host.defaultBranch}를 합칠 수 없습니다. MR 화면의 Rebase 버튼이나 git 으로 합치세요`
-          : `Azure DevOps 에서는 아직 여기서 ${host.defaultBranch}를 합칠 수 없습니다. git 으로 합치거나 PR 을 연 뒤 Azure DevOps 에서 처리하세요`,
+          : `${host.label} 에서는 아직 여기서 ${host.defaultBranch}를 합칠 수 없습니다. git 으로 합치거나 PR 을 연 뒤 ${host.label} 에서 처리하세요`,
       );
     }
     const link = await this.linkOf(actor);

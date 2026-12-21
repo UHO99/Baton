@@ -125,16 +125,18 @@ export class CpClient {
   github(projectId: string) {
     return this.call<{ configured: boolean; link?: { fullName: string; defaultBranch: string } | null }>("GET", `/projects/${projectId}/github`);
   }
-  /** 연결된 저장소 (GitHub, 없으면 GitLab, 그다음 Azure DevOps). 없으면 link 가 null */
+  /** 연결된 저장소 (GitHub, 없으면 GitLab, Azure DevOps, Bitbucket 순서). 없으면 link 가 null */
   async repo(projectId: string): Promise<{ link: { fullName: string; defaultBranch: string } | null }> {
     const gh = await this.github(projectId).catch(() => null);
     if (gh?.link) return { link: gh.link };
     const gl = await this.call<{ link: { fullName: string; defaultBranch: string } | null }>("GET", `/projects/${projectId}/gitlab`).catch(() => null);
     if (gl?.link) return { link: gl.link };
     const az = await this.call<{ link: { fullName: string; defaultBranch: string } | null }>("GET", `/projects/${projectId}/azure`).catch(() => null);
-    return { link: az?.link ?? null };
+    if (az?.link) return { link: az.link };
+    const bb = await this.call<{ link: { fullName: string; defaultBranch: string } | null }>("GET", `/projects/${projectId}/bitbucket`).catch(() => null);
+    return { link: bb?.link ?? null };
   }
-  /** clone 용 읽기 토큰. username 은 git 에 함께 보낼 이름 (GitLab 배포 토큰). Azure DevOps 는 token 이 null (이 PC 의 Git 로그인으로) */
+  /** clone 용 읽기 토큰. username 은 git 에 함께 보낼 이름 (GitLab 배포 토큰). Azure DevOps·Bitbucket 은 token 이 null (이 PC 의 Git 로그인으로) */
   readToken(projectId: string) {
     return this.call<{ token: string | null; cloneUrl: string; fullName: string; expiresAt: string | null; username?: string; note?: string }>("POST", `/projects/${projectId}/github/read-token`);
   }
