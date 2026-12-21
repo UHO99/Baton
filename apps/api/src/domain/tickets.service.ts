@@ -20,7 +20,7 @@ export interface NewTicketInput {
   parentId?: string | null;
   sourceSpecId?: string | null;
   /** 어디서 들어왔는지 (생성 기록에 남긴다) */
-  via?: "notion";
+  via?: "notion" | "github" | "gitlab" | "azure" | "jira";
 }
 
 export interface TicketFilter {
@@ -352,14 +352,14 @@ export class TicketsService {
   }
 
   /** 바깥(Notion)에서 가져온 티켓에 담당자를 정한다. 상태는 할당·진행·리뷰 중 하나로 */
-  async assignFromOutside(projectId: string, id: string, assigneeId: string, status: TicketStatus, via: "notion") {
+  async assignFromOutside(projectId: string, id: string, assigneeId: string, status: TicketStatus, via: NonNullable<NewTicketInput["via"]>, actorId: string | null = null) {
     const [t] = await this.db
       .update(tickets)
       .set({ assigneeId, status, version: sql`${tickets.version} + 1` })
       .where(and(eq(tickets.id, id), eq(tickets.projectId, projectId)))
       .returning();
     if (!t) return;
-    await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "assigned", actorId: null, payload: { assigneeId, via } });
+    await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "assigned", actorId, payload: { assigneeId, via } });
     if (status !== "assigned") await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "status_changed", actorId: null, payload: { from: "assigned", to: status, via } });
   }
 

@@ -1063,3 +1063,20 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .gitlab-form label { display: grid; gap: 4px; font-size: 13px; }
 .gitlab-form > p { margin: 0; }
 .gitlab-form .row .error { margin: 0; }
+
+/* 이슈 가져오기 */
+.import-modal .modal-body { display: flex; flex-direction: column; gap: 10px; }
+.import-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.import-head input { width: 220px; }
+.import-all { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
+.import-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.import-list li { border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; background: var(--canvas); }
+.import-list li.imported { opacity: .6; }
+.import-list label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.import-ref { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; }
+.import-title { font-weight: 600; color: var(--fg); }
+.import-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 0 24px; font-size: 12px; }
+.import-meta a { margin-left: auto; }
+.import-excerpt { margin: 4px 0 0 24px; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.import-done { padding: 9px 12px; border-radius: 8px; background: var(--green-bg); color: var(--green); font-size: 13px; }

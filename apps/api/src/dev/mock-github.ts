@@ -81,6 +81,8 @@ interface MockState {
   secrets: Record<string, Record<string, string>>;
   variables: Record<string, Record<string, string>>;
   pulls: { repo: string; number: number; head: string; base: string; title: string; body?: string; state: "open" | "closed"; merged?: boolean; draft?: boolean; createdAt?: string }[];
+  /** 이슈 (가져오기 시험용). pull 이 있으면 PR 이 목록에 섞여 나오는 것을 흉내 낸다 */
+  issues: { repo: string; number: number; title: string; body?: string | null; state: "open" | "closed"; labels?: string[]; assignees?: string[]; pull?: boolean }[];
   /** Actions 워크플로 실행 (배포 대상 "GitHub Actions"): 저장소 → 실행들 (최신이 뒤) */
   workflowRuns: Record<string, { id: number; workflow: string; status: string; conclusion: string | null; head_sha: string; head_branch: string; created_at: string }[]>;
 }
@@ -107,6 +109,7 @@ export async function startMockGithub(
     secrets: {},
     variables: {},
     pulls: [],
+    issues: [],
     workflowRuns: {},
   };
   /** 저장소 비밀 봉인용 키쌍 (진짜 sealed box) */
@@ -311,6 +314,31 @@ export async function startMockGithub(
       const p = { repo: fullName, number: 100 + state.pulls.length, head: String(body.head), base: String(body.base), title: String(body.title), body: String(body.body ?? ""), state: "open" as const };
       state.pulls.push(p);
       return send(res, 201, view(p));
+    }
+    // 이슈 목록: 실제 GitHub 처럼 PR 도 섞여 나오고, 한 쪽에 per_page 개씩
+    const issues = req.method === "GET" ? /^\/repos\/([^/]+\/[^/]+)\/issues$/.exec(u.pathname) : null;
+    if (issues) {
+      const fullName = issues[1]!;
+      const r = tokenFor(auth, fullName, ["issues", "read"]);
+      if (r.error) return send(res, r.error, { message: "Resource not accessible by integration" });
+      const want = u.searchParams.get("state") ?? "open";
+      const per = Number(u.searchParams.get("per_page") ?? 30);
+      const page = Number(u.searchParams.get("page") ?? 1);
+      const all = state.issues.filter((i) => i.repo === fullName && (want === "all" || i.state === want)).sort((a, b) => b.number - a.number);
+      return send(
+        res,
+        200,
+        all.slice((page - 1) * per, page * per).map((i) => ({
+          number: i.number,
+          title: i.title,
+          body: i.body ?? null,
+          state: i.state,
+          html_url: `https://github.com/${fullName}/${i.pull ? "pull" : "issues"}/${i.number}`,
+          labels: (i.labels ?? []).map((name) => ({ name })),
+          assignees: (i.assignees ?? []).map((login) => ({ login })),
+          ...(i.pull ? { pull_request: { url: "x" } } : {}),
+        })),
+      );
     }
     // 테스트 전용: 워크플로 실행을 하나 만든다 (conclusion 이 없으면 아직 도는 중)
     if (req.method === "POST" && u.pathname === "/_mock/workflow-run") {

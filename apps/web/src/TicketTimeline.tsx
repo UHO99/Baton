@@ -68,6 +68,10 @@ function line(i: TimelineItem, nameOf: (id: string | null) => string): { what: s
       return p.via === "gitlab"
         ? { what: `${EVENT_LABEL[i.type]!.replace("PR", "MR")}${p.number ? ` !${String(p.number)}` : ""}` }
         : { what: `${EVENT_LABEL[i.type]}${p.number ? ` #${String(p.number)}` : ""}` };
+    case "created": {
+      const FROM: Record<string, string> = { github: "GitHub 이슈", gitlab: "GitLab 이슈", azure: "Azure Boards 작업 항목", jira: "Jira 이슈", notion: "Notion" };
+      return FROM[String(p.via)] ? { what: EVENT_LABEL.created!, detail: `${FROM[String(p.via)]}에서 가져옴` } : { what: EVENT_LABEL.created! };
+    }
     case "edited": {
       const NAME: Record<string, string> = { title: "제목", description: "설명", acceptanceCriteria: "완료 조건" };
       return { what: EVENT_LABEL.edited!, detail: ((p.fields as string[]) ?? []).map((f) => NAME[f] ?? f).join("·") };

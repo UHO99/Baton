@@ -710,6 +710,25 @@ export const specNotionPages = pgTable(
 );
 
 /** 티켓마다 만든 Notion 페이지. hash 가 같으면 다시 보내지 않는다 */
+/**
+ * 다른 곳(저장소 이슈·Jira)에서 가져온 티켓. 같은 이슈를 두 번 가져오지 않게 (프로젝트, 출처, 바깥 번호)가 하나뿐이다.
+ * 가져온 뒤에는 따로 맞추지 않는다 (한 번 옮겨 오는 것).
+ */
+export const ticketImports = pgTable(
+  "ticket_imports",
+  {
+    ticketId: uuid("ticket_id").primaryKey().references(() => tickets.id),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
+    source: text("source", { enum: ["github", "gitlab", "azure", "jira"] }).notNull(),
+    /** 출처 안에서 이슈를 가리키는 값. 예: team/shop#12, 42#7, Shop App#120, ACME-31 */
+    externalId: text("external_id").notNull(),
+    url: text("url"),
+    importedBy: uuid("imported_by").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ticket_imports_external").on(t.projectId, t.source, t.externalId)],
+);
+
 export const ticketNotionPages = pgTable("ticket_notion_pages", {
   ticketId: uuid("ticket_id").primaryKey().references(() => tickets.id),
   projectId: uuid("project_id").notNull().references(() => projects.id),

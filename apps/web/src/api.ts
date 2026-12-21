@@ -154,6 +154,32 @@ export interface TicketDetail {
 export type TicketSpec =
   | { id: string; hidden: true }
   | { id: string; hidden: false; title: string; body: string; author: string; createdAt: string };
+/** 이미 쓰던 이슈 가져오기 (연결된 저장소) */
+export interface IssueImportItem {
+  externalId: string;
+  ref: string;
+  title: string;
+  url: string;
+  kind: string | null;
+  labels: string[];
+  priority: Priority | null;
+  criteria: number;
+  excerpt: string;
+  assignee: string | null;
+  assigneeMember: { id: string; name: string } | null;
+  importedAs: string | null;
+}
+export interface IssueImportPreview {
+  source: { kind: "github" | "gitlab" | "azure" | "jira"; name: string; label: string };
+  truncated: boolean;
+  items: IssueImportItem[];
+}
+export interface IssueImportResult {
+  created: { id: string; key: string; title: string; assignee: string | null }[];
+  skipped: number;
+  missing: number;
+}
+
 export interface Spec {
   id: string;
   title: string;
@@ -618,6 +644,8 @@ export function client(userId: string) {
     assign: (projectId: string, id: string, assigneeId: string) =>
       call<Ticket>("POST", `/projects/${projectId}/tickets/${id}/assign`, { assigneeId }),
     claim: (projectId: string, id: string) => call<Ticket>("POST", `/projects/${projectId}/tickets/${id}/claim`),
+    issuePreview: (projectId: string) => call<IssueImportPreview>("GET", `/projects/${projectId}/issue-import`),
+    importIssues: (projectId: string, ids: string[]) => call<IssueImportResult>("POST", `/projects/${projectId}/issue-import`, { ids }),
     /** 티켓 내용 고치기: 제목·설명·완료 조건 (팀장·담당자), 기획서 연결 (팀장) */
     editTicket: (
       projectId: string,

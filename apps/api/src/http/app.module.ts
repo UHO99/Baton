@@ -68,6 +68,7 @@ import { ApprovalsService } from "../domain/approvals.service.js";
 import { DevAccountsService } from "../domain/dev-accounts.service.js";
 import { ReportsService } from "../domain/reports.service.js";
 import { NotionTicketsService } from "../domain/notion-tickets.service.js";
+import { IssueImportService } from "../domain/issue-import.service.js";
 import { KitService } from "../domain/kit.service.js";
 import { ProjectsService } from "../domain/projects.service.js";
 import { DeployService } from "../deploy/deploy.service.js";
@@ -167,7 +168,22 @@ class TicketsController {
     @Inject(TimelineService) private readonly timeline: TimelineService,
     @Inject(AgentsService) private readonly agents: AgentsService,
     @Inject(OnboardingService) private readonly onboardingSvc: OnboardingService,
+    @Inject(IssueImportService) private readonly issues: IssueImportService,
   ) {}
+
+  /** 이미 쓰던 이슈 가져오기: 연결된 저장소의 열린 이슈 목록 (팀장) */
+  @Get("issue-import")
+  async issuePreview(@UserId() userId: string, @Param("projectId") projectId: string) {
+    return this.issues.preview(await resolveActor(this.db, userId, projectId));
+  }
+
+  /** 고른 이슈를 티켓으로 (팀장). 같은 이슈는 두 번 가져오지 않는다 */
+  @Post("issue-import")
+  async issueImport(@UserId() userId: string, @Param("projectId") projectId: string, @Body() body: unknown) {
+    const actor = await resolveActor(this.db, userId, projectId);
+    const b = parse(z.object({ ids: z.array(z.string().min(1).max(300)).min(1).max(300) }), body);
+    return this.issues.import(actor, b.ids);
+  }
 
   /** AI 에이전트 상태 보고 (데스크톱 앱의 Herdr 연동) */
   @Post("tickets/:id/agent")
@@ -444,6 +460,11 @@ export function buildAppModule(
       { provide: DevAccountsService, useFactory: () => new DevAccountsService(db) },
       { provide: ReportsService, useFactory: () => new ReportsService(db) },
       { provide: NotionTicketsService, useFactory: () => new NotionTicketsService(db) },
+      {
+        provide: IssueImportService,
+        useFactory: (c: GithubAppClient | null, t: TicketsService) => new IssueImportService(db, c, t),
+        inject: [GithubAppClient, TicketsService],
+      },
       { provide: ProjectsService, useFactory: () => new ProjectsService(db) },
       { provide: KitService, useFactory: (c: GithubAppClient | null) => new KitService(db, c), inject: [GithubAppClient] },
       {

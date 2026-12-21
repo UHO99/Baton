@@ -139,6 +139,41 @@ export class AzureClient {
     return `/${enc(project)}/_apis/git/repositories/${enc(repoId)}`;
   }
 
+  /** 닫히지 않은 작업 항목 (최근에 바뀐 것부터, 최대 max 개). 테스트용 항목·검토 요청 같은 것은 뺀다 */
+  async openWorkItems(project: string, max = 300) {
+    const query =
+      "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project" +
+      " AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Resolved')" +
+      " AND [System.WorkItemType] NOT IN ('Test Case', 'Test Plan', 'Test Suite', 'Shared Steps', 'Shared Parameter', 'Code Review Request', 'Code Review Response', 'Feedback Request', 'Feedback Response')" +
+      " ORDER BY [System.ChangedDate] DESC";
+    const found = await this.req<{ workItems: { id: number }[] }>("POST", `/${enc(project)}/_apis/wit/wiql?$top=${max}`, { query });
+    const ids = found.workItems.map((w) => w.id).slice(0, max);
+    const fields = [
+      "System.Id",
+      "System.Title",
+      "System.Description",
+      "System.Tags",
+      "System.AssignedTo",
+      "System.State",
+      "System.WorkItemType",
+      "Microsoft.VSTS.Common.AcceptanceCriteria",
+      "Microsoft.VSTS.Common.Priority",
+      "Microsoft.VSTS.TCM.ReproSteps",
+    ];
+    const out: { id: number; fields: Record<string, any> }[] = [];
+    // 한 번에 200개까지
+    for (let i = 0; i < ids.length; i += 200) {
+      const r = await this.req<{ value: { id: number; fields: Record<string, any> }[] }>(
+        "GET",
+        `/${enc(project)}/_apis/wit/workitems?ids=${ids.slice(i, i + 200).join(",")}&fields=${fields.join(",")}&errorPolicy=omit`,
+      );
+      out.push(...r.value.filter(Boolean));
+    }
+    // WIQL 순서대로
+    const order = new Map(ids.map((id, n) => [id, n]));
+    return out.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+  }
+
   repository(project: string, repo: string) {
     return this.req<AzRepo>("GET", this.r(project, repo));
   }

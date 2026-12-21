@@ -125,6 +125,8 @@ export class SetupController {
         contents: "write",
         administration: "write",
         pull_requests: "write",
+        // 이미 쓰던 이슈를 티켓으로 가져온다
+        issues: "read",
         deployments: "write",
         actions: "read",
         secrets: "write",

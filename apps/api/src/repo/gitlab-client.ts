@@ -107,6 +107,19 @@ export class GitlabClient {
     return this.req<GlProject>("GET", this.p(idOrPath));
   }
 
+  /** 열린 이슈 (최근 것부터, 최대 max 개) */
+  async openIssues(pid: number, max = 300) {
+    type GlIssue = { iid: number; title: string; description: string | null; web_url: string; labels: string[]; assignees?: { username: string; name: string }[] };
+    const out: GlIssue[] = [];
+    for (let page = 1; out.length < max; page++) {
+      const res = await this.raw("GET", `${this.p(pid)}/issues?state=opened&order_by=created_at&sort=desc&per_page=100&page=${page}`);
+      const items = (await res.json()) as GlIssue[];
+      out.push(...items);
+      if (!res.headers.get("x-next-page") || !items.length) break;
+    }
+    return out.slice(0, max);
+  }
+
   async branchSha(pid: number, branch: string): Promise<string> {
     return (await this.req<{ commit: { id: string } }>("GET", `${this.p(pid)}/repository/branches/${enc(branch)}`)).commit.id;
   }

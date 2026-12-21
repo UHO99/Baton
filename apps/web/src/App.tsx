@@ -30,6 +30,7 @@ import { Mindmap } from "./Mindmap";
 import { Logs, type LogsPreset } from "./Logs";
 import { Bell, useRealtime, useToasts } from "./Realtime";
 import { Modal } from "./ui";
+import { IssueImportDialog } from "./IssueImport";
 import { Reports } from "./Reports";
 import { NewProjectDialog, rememberedProject, rememberProject } from "./Projects";
 import { getMotionPref, type MotionPref, setMotionPref, systemReduces } from "./motion";
@@ -565,9 +566,11 @@ function Board({
   });
 
   const nameOf = (id: string | null) => project.members.find((m) => m.userId === id)?.name ?? "미할당";
+  const [importing, setImporting] = useState(false);
 
   return (
     <main>
+      {importing && <IssueImportDialog project={project} me={me} onClose={() => setImporting(false)} onOpen={onSelect} />}
       <div className="toolbar">
         <select aria-label="토픽 필터" value={topic} onChange={(e) => setTopic(e.target.value)}>
           <option value="">모든 토픽</option>
@@ -589,6 +592,12 @@ function Board({
               <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="새 티켓 제목 (팀장)" aria-label="새 티켓 제목" />
               <button disabled={!title.trim() || create.isPending}>추가</button>
             </form>
+          )}
+          {can(me.role, "ticket.create") && (
+            <button aria-label="이슈 가져오기" title="연결된 저장소(GitHub·GitLab·Azure Boards)의 열린 이슈를 티켓으로 가져옵니다" onClick={() => setImporting(true)}>
+              <Icon name="import" />
+              가져오기
+            </button>
           )}
           <button
             className={can(me.role, "ticket.create") ? "" : "primary"}

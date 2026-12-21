@@ -43,6 +43,10 @@ export interface MockAzureState {
   hooks: { id: string; eventType: string; url: string; headers: string; projectId: string; repository: string }[];
   /** 내 PC 주소로 가는 서비스 훅을 막는다 */
   rejectLocalHooks: boolean;
+  /** 작업 항목 (가져오기 시험용). fields 는 Azure 가 주는 이름 그대로 */
+  workItems: { id: number; fields: Record<string, unknown> }[];
+  /** 작업 항목 읽기 권한이 없는 토큰 흉내 */
+  denyWorkItems?: boolean;
   log: string[];
 }
 
@@ -65,6 +69,7 @@ export async function startMockAzure(port = 0): Promise<{ url: string; org: stri
     pipelines: [],
     hooks: [],
     rejectLocalHooks: false,
+    workItems: [],
     log: [],
   };
   let ids = 10;
@@ -188,6 +193,22 @@ export async function startMockAzure(port = 0): Promise<{ url: string; org: stri
       if (proj !== state.project.name && proj !== state.project.id) return err(res, 404, `TF200016: The following project does not exist: ${proj}`);
       rest = pm[2]!;
 
+      // 작업 항목: WIQL 로 번호를 찾고, 번호로 내용을 읽는다 (질의는 닫힌 상태만 걸러 흉내 낸다)
+      if (rest === "/_apis/wit/wiql" && M === "POST") {
+        if (state.denyWorkItems) return err(res, 401, "TF401444: Work Items (Read) scope is required");
+        const b = await body(req);
+        if (typeof b.query !== "string" || !/FROM WorkItems/i.test(b.query)) return err(res, 400, "WIQL query required");
+        const closed = ["Closed", "Done", "Removed", "Resolved"];
+        const top = Number(u.searchParams.get("$top") ?? 20000);
+        const hits = state.workItems.filter((w) => !closed.includes(String(w.fields["System.State"]))).slice(0, top);
+        return send(res, 200, { workItems: hits.map((w) => ({ id: w.id })) });
+      }
+      if (rest === "/_apis/wit/workitems" && M === "GET") {
+        if (state.denyWorkItems) return err(res, 401, "TF401444: Work Items (Read) scope is required");
+        const ids = (u.searchParams.get("ids") ?? "").split(",").filter(Boolean).map(Number);
+        if (ids.length > 200) return err(res, 400, "VS402337: The number of work items requested exceeds the limit of 200");
+        return send(res, 200, { count: ids.length, value: state.workItems.filter((w) => ids.includes(w.id)).map((w) => ({ id: w.id, fields: w.fields })) });
+      }
       if (rest === "/_apis/policy/types" && M === "GET") return send(res, 200, { count: TYPES.length, value: TYPES });
       if (rest === "/_apis/policy/configurations" && M === "POST") {
         if (!admin) return forbid();

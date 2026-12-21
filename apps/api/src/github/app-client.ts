@@ -185,6 +185,19 @@ export class GithubAppClient {
   }
 
   /** 저장소 번호로 지금 이름·기본 브랜치 (이름이 바뀌어도 번호는 그대로) */
+  /** 열린 이슈 (PR 은 뺀다, 최근 것부터 최대 max 개). 설치에 Issues 읽기 권한이 있어야 한다 */
+  async openIssues(installationId: number, repoId: number, fullName: string, max = 300) {
+    type GhIssue = { number: number; title: string; body: string | null; html_url: string; labels: ({ name?: string } | string)[]; assignees?: { login: string }[]; pull_request?: unknown };
+    const token = await this.scoped(installationId, repoId, { issues: "read", metadata: "read" });
+    const out: GhIssue[] = [];
+    for (let page = 1; page <= 10 && out.length < max; page++) {
+      const items = await this.req<GhIssue[]>("GET", `/repos/${fullName}/issues?state=open&sort=created&direction=desc&per_page=100&page=${page}`, token);
+      out.push(...items.filter((i) => !i.pull_request));
+      if (items.length < 100) break;
+    }
+    return out.slice(0, max);
+  }
+
   async repoById(installationId: number, repoId: number) {
     const { token } = await this.installationToken(installationId, { repositoryIds: [repoId], permissions: { metadata: "read" } });
     return this.req<{ id: number; full_name: string; default_branch: string }>("GET", `/repositories/${repoId}`, token);

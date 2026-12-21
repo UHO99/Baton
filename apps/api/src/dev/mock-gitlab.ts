@@ -31,6 +31,8 @@ interface Project {
   branches: Record<string, string>;
   defaultBranch: string | null;
   mrs: Mr[];
+  /** 이슈 (가져오기 시험용) */
+  issues: { iid: number; title: string; description?: string | null; state: "opened" | "closed"; labels?: string[]; assignees?: { username: string; name: string }[] }[];
   protected: Record<string, { id: number; push: number; merge: number; allow_force_push: boolean }>;
   approvalRules: { id: number; name: string; approvals_required: number; protected_branch_ids: number[] }[];
   hooks: { id: number; url: string; token: string; push_events: boolean; merge_requests_events: boolean }[];
@@ -78,8 +80,8 @@ export async function startMockGitlab(port = 0): Promise<{ url: string; close: (
   };
   const init = commit(textFiles({ "README.md": "# shop\n", "screens/cart.md": "장바구니\n", "package.json": '{"name":"shop","scripts":{"test":"vitest"}}\n' }), [], "init");
   state.projects.push(
-    { id: 42, path: "team/shop", branches: { main: init }, defaultBranch: "main", mrs: [], protected: { main: { id: 1, push: 40, merge: 40, allow_force_push: false } }, approvalRules: [], hooks: [], deployTokens: [], variables: [], schedules: [] },
-    { id: 43, path: "team/empty", branches: {}, defaultBranch: null, mrs: [], protected: {}, approvalRules: [], hooks: [], deployTokens: [], variables: [], schedules: [] },
+    { id: 42, path: "team/shop", branches: { main: init }, defaultBranch: "main", mrs: [], issues: [], protected: { main: { id: 1, push: 40, merge: 40, allow_force_push: false } }, approvalRules: [], hooks: [], deployTokens: [], variables: [], schedules: [] },
+    { id: 43, path: "team/empty", branches: {}, defaultBranch: null, mrs: [], issues: [], protected: {}, approvalRules: [], hooks: [], deployTokens: [], variables: [], schedules: [] },
   );
 
   const ancestors = (c: string) => {
@@ -259,6 +261,25 @@ export async function startMockGitlab(port = 0): Promise<{ url: string; close: (
         return send(res, 200, { commits, diffs });
       }
 
+      // 이슈: 쪽마다 per_page 개, 다음 쪽이 있으면 x-next-page
+      if (rest === "/issues" && M === "GET") {
+        const st = u.searchParams.get("state") ?? "all";
+        const per = Number(u.searchParams.get("per_page") ?? 20);
+        const page = Number(u.searchParams.get("page") ?? 1);
+        const all = p.issues.filter((x) => st === "all" || x.state === st).sort((a, b) => b.iid - a.iid);
+        const items = all.slice((page - 1) * per, page * per).map((x) => ({
+          iid: x.iid,
+          title: x.title,
+          description: x.description ?? null,
+          state: x.state,
+          web_url: `http://gitlab.test/${p.path}/-/issues/${x.iid}`,
+          labels: x.labels ?? [],
+          assignees: x.assignees ?? [],
+        }));
+        res.writeHead(200, { "content-type": "application/json", "x-next-page": page * per < all.length ? String(page + 1) : "" });
+        res.end(JSON.stringify(items));
+        return;
+      }
       // MR
       if (rest === "/merge_requests" && M === "GET") {
         const st = u.searchParams.get("state") ?? "all";
