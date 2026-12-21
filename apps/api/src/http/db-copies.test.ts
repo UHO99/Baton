@@ -251,6 +251,32 @@ describe("DB 사본", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+
+    // SQL Server: IDENTITY·계산 칸·INCLUDE 인덱스가 든 구조도 받는다 (형·기본값 글 그대로)
+    const ms = {
+      version: 1,
+      dialect: "mssql",
+      schema: "dbo",
+      enums: [],
+      sequences: [],
+      tables: [
+        {
+          name: "users",
+          columns: [
+            { name: "id", type: "int", nullable: false, default: "identity(1,1)" },
+            { name: "email", type: "nvarchar(200)", nullable: false, default: null },
+            { name: "shout", type: "nvarchar(51)", nullable: true, default: "computed as ([name]+N'!')" },
+          ],
+          primaryKey: ["id"],
+          uniques: [{ name: "users_email_key", columns: ["email"] }],
+          foreignKeys: [],
+          indexes: [{ name: "users_email", def: "CREATE NONCLUSTERED INDEX [users_email] ON [users] ([email]) INCLUDE ([shout])" }],
+        },
+      ],
+    };
+    expect((await call(LEAD, "POST", `${base()}/snapshots`, { source: "dev", label: "mssql:app", snapshot: ms })).status).toBe(201);
+    expect((await call(PLANNER, "GET", `${base()}/schema`)).json.snapshot).toMatchObject({ dialect: "mssql", tables: [{ name: "users", columns: expect.arrayContaining([expect.objectContaining({ default: "identity(1,1)" })]) }] });
+    expect((await call(DEV, "GET", `${base()}/submissions/${sub!.id}/schema-preview`)).json.error).toContain("SQL Server 마이그레이션은 아직 미리 보지 못합니다");
   });
 
   it("규칙 변경·스냅샷 업로드는 감사 로그에 남는다", async () => {

@@ -1,3 +1,4 @@
+import { readSchemaMssql, toDDLMssql } from "./mssql.js";
 import { readSchemaMysql, toDDLMysql } from "./mysql.js";
 import { readSchemaSqlite, toDDLSqlite } from "./sqlite.js";
 
@@ -8,7 +9,7 @@ import { readSchemaSqlite, toDDLSqlite } from "./sqlite.js";
 export interface Sql {
   query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
   /** 없으면 Postgres (PGlite 포함) */
-  dialect?: "postgres" | "mysql" | "sqlite";
+  dialect?: "postgres" | "mysql" | "sqlite" | "mssql";
 }
 
 export interface Column {
@@ -36,7 +37,7 @@ export interface Table {
 export interface SchemaSnapshot {
   version: 1;
   /** 없으면 Postgres */
-  dialect?: "postgres" | "mysql" | "sqlite";
+  dialect?: "postgres" | "mysql" | "sqlite" | "mssql";
   schema: string;
   enums: { name: string; values: string[] }[];
   sequences: { name: string; ownedBy: string | null }[];
@@ -57,6 +58,7 @@ const ACTION: Record<string, string> = { a: "NO ACTION", r: "RESTRICT", c: "CASC
 export async function readSchema(sql: Sql, schema?: string): Promise<SchemaSnapshot> {
   if (sql.dialect === "mysql") return readSchemaMysql(sql, schema);
   if (sql.dialect === "sqlite") return readSchemaSqlite(sql);
+  if (sql.dialect === "mssql") return readSchemaMssql(sql, schema);
   return readSchemaPg(sql, schema ?? "public");
 }
 
@@ -141,6 +143,7 @@ export const quoteIdent = q;
 export function toDDL(s: SchemaSnapshot): { before: string[]; after: string[] } {
   if (s.dialect === "mysql") return toDDLMysql(s);
   if (s.dialect === "sqlite") return toDDLSqlite(s);
+  if (s.dialect === "mssql") return toDDLMssql(s);
   const before: string[] = [];
   const after: string[] = [];
   for (const e of s.enums) before.push(`CREATE TYPE ${q(e.name)} AS ENUM (${e.values.map((v) => `'${v.replace(/'/g, "''")}'`).join(", ")})`);

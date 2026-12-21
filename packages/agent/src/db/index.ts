@@ -5,3 +5,4 @@ export * from "./dump.js";
 export { diffSchemas, describeChange } from "./drift.js";
 export { connect, isLocalUrl } from "./connect.js";
 export { isSqliteUrl, sqliteKey } from "./sqlite.js";
+export { isMssqlUrl } from "./mssql.js";

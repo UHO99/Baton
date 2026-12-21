@@ -34,7 +34,7 @@ const Table = z
 export const Snapshot = z
   .object({
     version: z.literal(1),
-    dialect: z.enum(["postgres", "mysql", "sqlite"]).optional(),
+    dialect: z.enum(["postgres", "mysql", "sqlite", "mssql"]).optional(),
     schema: name,
     enums: z.array(z.object({ name, values: z.array(z.string().max(200)).max(500) }).strict()).max(200),
     sequences: z.array(z.object({ name, ownedBy: z.string().max(260).nullable() }).strict()).max(1000),

@@ -21,6 +21,7 @@ export const DB_HELP = `DB 사본 (데이터는 서버를 거치지 않습니다
   공통: [--schema public] [--max-rows N(테이블마다)]
   URL 예: postgres://app:비밀번호@localhost:5433/app · mysql://app:비밀번호@localhost:3306/app  (주소는 화면·서버에 남기지 않습니다)
   MySQL·MariaDB: 사본은 옆 DB(<이름>__cp_restore)에 먼저 넣고 다 되면 옮깁니다 (사본 계정에 CREATE·DROP DATABASE 권한 필요)
+  SQL Server: mssql://app:비밀번호@localhost:1433/app (sqlserver:// 도). 사본은 한 트랜잭션으로 넣어 실패하면 그대로. 이 PC 밖 서버의 자체 서명 인증서는 ?trustServerCertificate=true
   SQLite: sqlite:./dev.db · sqlite:C:/data/app.db 처럼 파일 경로 (Node 22.13 이상). 원본은 읽기 전용으로 엽니다
   CI에서는 --url/--from 대신 환경변수 DEV_DB_URL, --project 대신 CPLANE_PROJECT 를 쓸 수 있습니다`;
 
