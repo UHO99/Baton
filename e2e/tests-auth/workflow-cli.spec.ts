@@ -116,7 +116,8 @@ test("cplane login: 브라우저 로그인(가짜 GitHub)으로 토큰을 받아
 test("cplane tickets: 내 티켓에 방금 맡은 티켓이 보인다", async () => {
   const r = await cplane("tickets", "--json");
   const rows = JSON.parse(r.out) as { key: string; status: string; branch: string }[];
-  expect(rows.find((x) => x.key === key)).toMatchObject({ status: "assigned", branch: `draft/${key}-demo-planner` });
+  // draft 브랜치를 만들었으니 진행 중 (직접 push 하지 않으므로 브랜치가 작업 시작)
+  expect(rows.find((x) => x.key === key)).toMatchObject({ status: "in_progress", branch: `draft/${key}-demo-planner` });
   expect((await cplane("tickets")).out).toContain(`${key}`);
 });
 

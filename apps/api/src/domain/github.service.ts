@@ -79,6 +79,14 @@ export function wrap(e: unknown): never {
   throw e;
 }
 
+/**
+ * 개발자는 직접 push 하지 않고 제출만 하므로(push 로 "진행 중"이 되지 않는다), draft 브랜치를 만들거나 연결하면 작업을 시작한 것으로 본다.
+ * 할당됨일 때만 진행 중으로. 그 밖의 상태(리뷰·보류 등)는 건드리지 않는다
+ */
+function startWork(status: string): { status?: "in_progress" } {
+  return status === "assigned" ? { status: "in_progress" } : {};
+}
+
 export class GithubService {
   private readonly sync: TicketSync;
   constructor(
@@ -438,6 +446,18 @@ export class GithubService {
 
   // ───────────── 티켓 브랜치·토큰 ─────────────
 
+  /** 브랜치를 만들거나 연결해 "할당됨 → 진행 중"으로 옮겼으면 상태 이력을 남긴다 */
+  private async startedEvent(actor: Actor, t: { id: string; status: string }) {
+    if (t.status !== "assigned") return;
+    await this.db.insert(ticketEvents).values({
+      orgId: actor.orgId,
+      ticketId: t.id,
+      type: "status_changed",
+      actorId: actor.userId,
+      payload: { from: "assigned", to: "in_progress", via: "branch" },
+    });
+  }
+
   /**
    * 티켓의 draft 브랜치를 기본 브랜치에서 만든다. 이름: draft/<티켓키>-<담당자 GitHub 아이디>
    * 팀장·개발자, 또는 그 티켓의 담당자만 만들 수 있다.
@@ -467,7 +487,7 @@ export class GithubService {
       throw conflict(`${host.label} 에 ${name} 브랜치가 이미 있습니다. 이 티켓에 쓰려면 '기존 브랜치 연결'로 그 브랜치를 고르세요`);
     }
     if (!t.branch) {
-      await this.db.update(tickets).set({ branch: name, version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
+      await this.db.update(tickets).set({ branch: name, ...startWork(t.status), version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
       await this.db.insert(ticketEvents).values({
         orgId: actor.orgId,
         ticketId: t.id,
@@ -475,6 +495,7 @@ export class GithubService {
         actorId: actor.userId,
         payload: { branch: name, repo: host.fullName },
       });
+      await this.startedEvent(actor, t);
     }
     return { branch: name, created, url: host.branchUrl(name) };
   }
@@ -508,7 +529,7 @@ export class GithubService {
       if (e instanceof HostError && e.status === 404) throw notFound(`${host.label} 에 ${name} 브랜치가 없습니다`);
       wrap(e);
     }
-    await this.db.update(tickets).set({ branch: name, version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
+    await this.db.update(tickets).set({ branch: name, ...startWork(t.status), version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
     await this.db.insert(ticketEvents).values({
       orgId: actor.orgId,
       ticketId: t.id,
@@ -516,6 +537,7 @@ export class GithubService {
       actorId: actor.userId,
       payload: { branch: name, repo: host.fullName },
     });
+    await this.startedEvent(actor, t);
     return { branch: name, linked: true, url: host.branchUrl(name) };
   }
 

@@ -269,6 +269,9 @@ describe("draft 브랜치와 읽기 전용 토큰", () => {
     const detail = await getTicket(t.id);
     expect(detail.ticket.branch).toBe(`draft/${t.key}-demo-planner`);
     expect(detail.events.filter((e: any) => e.type === "branch_created")).toHaveLength(1);
+    // 직접 push 하지 않고 제출만 하므로, 브랜치를 만들면 할당됨 → 진행 중 (다시 눌러도 이력은 한 번)
+    expect(detail.ticket.status).toBe("in_progress");
+    expect(detail.events.filter((e: any) => e.type === "status_changed").map((e: any) => e.payload)).toEqual([{ from: "assigned", to: "in_progress", via: "branch" }]);
   });
 
   it("다른 사람의 티켓 브랜치는 기획자가 만들 수 없다", async () => {
@@ -302,6 +305,10 @@ describe("draft 브랜치와 읽기 전용 토큰", () => {
     const d = await getTicket(x.id);
     expect(d.ticket.branch).toBe("feature/jira-login");
     expect(d.events.map((e: any) => e.type)).toContain("branch_linked");
+    // 개발자는 push 하지 않고 제출만 하므로, 브랜치를 연결하면 할당됨 → 진행 중
+    expect(d.ticket.status).toBe("in_progress");
+    // push 로 "진행 중"이 되는 경로 시험: 브랜치는 만들었지만 아직 할당됨인 티켓(이 변경 전에 만든 것)처럼 되돌린다
+    await db.update(schema.tickets).set({ status: "assigned" }).where(eq(schema.tickets.id, x.id));
     // 다른 티켓은 같은 브랜치를 쓸 수 없다
     const y = await ticket("같은 브랜치를 노리는 티켓");
     expect((await link("feature/jira-login", DEV, y.id)).status).toBe(409);
@@ -891,6 +898,8 @@ describe("웹훅이 오지 않는 설치: GitHub 을 직접 확인해 티켓 상
     const x = await ticket("웹훅 없이 따라가기");
     await call(LEAD, "POST", `/projects/${P}/tickets/${x.id}/assign`, { assigneeId: DEV });
     const branch = (await call(DEV, "POST", `/projects/${P}/tickets/${x.id}/branch`)).json.branch as string;
+    // push 로 "진행 중"이 되는 경로 시험: 브랜치는 만들었지만 아직 할당됨인 티켓(이 변경 전에 만든 것)처럼 되돌린다
+    await db.update(schema.tickets).set({ status: "assigned" }).where(eq(schema.tickets.id, x.id));
     const status = async () => (await getTicket(x.id)).ticket.status;
     const events = async () => (await getTicket(x.id)).events.length;
 

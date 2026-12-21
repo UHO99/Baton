@@ -591,7 +591,7 @@ export function inviteGuide(project: Project, who: { login: string; role: Role }
     `   웹으로 열기: ${web}`,
     `   데스크톱 앱의 서버 주소: ${API_BASE}`,
     `2) GitHub 아이디 ${who.login} 으로 로그인하면 바로 참여됩니다.`,
-    "3) 데스크톱 앱에서 티켓을 열고 «내 PC로 가져오기»를 누르면 작업 폴더와 push 전 검사가 자동으로 준비됩니다.",
+    "3) 데스크톱 앱에서 티켓을 열고 «내 PC로 가져오기»를 누르면 작업 폴더가 준비됩니다. 작업한 뒤 «제출»로 올리면 다른 사람이 검토해 커밋합니다 (직접 commit·push 하지 않습니다).",
   ].join("\n");
 }
 

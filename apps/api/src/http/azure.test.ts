@@ -304,6 +304,8 @@ describe("PR → 티켓 상태 (서비스 훅)", () => {
     t = await ticket("PR 추적");
     await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/assign`, { assigneeId: DEV });
     branch = (await call(DEV, "POST", `/projects/${P}/tickets/${t.id}/branch`)).json.branch;
+    // push 로 "진행 중"이 되는 경로 시험: 브랜치는 만들었지만 아직 할당됨인 티켓(이 변경 전에 만든 것)처럼 되돌린다
+    await db.update(schema.tickets).set({ status: "assigned" }).where(eq(schema.tickets.id, t.id));
   });
 
   it("비밀 헤더가 틀리면 거부한다", async () => {
@@ -346,6 +348,8 @@ describe("서비스 훅 없이 확인", () => {
     const t = await ticket("확인으로 맞추기");
     await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/assign`, { assigneeId: DEV });
     const branch = (await call(DEV, "POST", `/projects/${P}/tickets/${t.id}/branch`)).json.branch;
+    // push 로 "진행 중"이 되는 경로 시험: 브랜치는 만들었지만 아직 할당됨인 티켓(이 변경 전에 만든 것)처럼 되돌린다
+    await db.update(schema.tickets).set({ status: "assigned" }).where(eq(schema.tickets.id, t.id));
     const svc = new AzureService(db, API);
     expect((await svc.pollWithoutWebhooks()).checked).toBe(0);
     await push(branch, { "a.md": "a\n" });

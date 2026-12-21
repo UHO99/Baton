@@ -110,8 +110,8 @@ export class SubmissionsService {
       }
       const content = Buffer.from(c.contentBase64, "base64");
       if (content.subarray(0, LFS_POINTER.length).equals(LFS_POINTER))
-        errors.push({ path: c.path, message: "Git LFS 파일은 제출로 올릴 수 없습니다. 개발자가 git push 로 올려야 합니다" });
-      if (content.length > LIMITS.fileBytes) errors.push({ path: c.path, message: `파일 하나는 ${LIMITS.fileBytes >> 20}MB까지 제출할 수 있습니다. 더 큰 파일은 개발자가 git push 로 올려야 합니다` });
+        errors.push({ path: c.path, message: "Git LFS 파일은 제출로 올릴 수 없습니다. 저장소에 push 권한이 있는 사람(팀장)에게 직접 올려 달라고 하세요" });
+      if (content.length > LIMITS.fileBytes) errors.push({ path: c.path, message: `파일 하나는 ${LIMITS.fileBytes >> 20}MB까지 제출할 수 있습니다. 더 큰 파일은 저장소에 push 권한이 있는 사람(팀장)에게 직접 올려 달라고 하세요` });
       total += content.length;
       return { ...c, content };
     });
