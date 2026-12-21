@@ -92,6 +92,9 @@ describe("DB 파이프라인 원클릭 설치", () => {
     expect((await call(DEV, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "http://localhost:4310" })).status).toBe(403);
     expect((await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "not a url" })).status).toBe(400);
     expect((await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "http://x.test", devDbUrl: "redis://a" })).status).toBe(400);
+    const lite = await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "http://x.test", devDbUrl: "sqlite:./dev.db" });
+    expect(lite.status).toBe(400);
+    expect(JSON.stringify(lite.json)).toContain("SQLite 파일은 GitHub Actions 에서 닿지 않습니다");
   });
 
   it("App 권한이 모자라면 단계마다 무엇을 켤지 알려 주고, 만든 CI 토큰은 남기지 않는다", async () => {

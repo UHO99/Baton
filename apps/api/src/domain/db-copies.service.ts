@@ -16,7 +16,8 @@ import { type Actor, require } from "./access.js";
 import { assertId, forbidden, invalid, notFound } from "./errors.js";
 
 const name = z.string().min(1).max(128);
-const Column = z.object({ name, type: z.string().min(1).max(200), nullable: z.boolean(), default: z.string().max(500).nullable() }).strict();
+/** 형: SQLite 는 형 없는 칸이 있어 빈 글을 받는다 */
+const Column = z.object({ name, type: z.string().max(200), nullable: z.boolean(), default: z.string().max(500).nullable() }).strict();
 const Table = z
   .object({
     name,
@@ -33,7 +34,7 @@ const Table = z
 export const Snapshot = z
   .object({
     version: z.literal(1),
-    dialect: z.enum(["postgres", "mysql"]).optional(),
+    dialect: z.enum(["postgres", "mysql", "sqlite"]).optional(),
     schema: name,
     enums: z.array(z.object({ name, values: z.array(z.string().max(200)).max(500) }).strict()).max(200),
     sequences: z.array(z.object({ name, ownedBy: z.string().max(260).nullable() }).strict()).max(1000),

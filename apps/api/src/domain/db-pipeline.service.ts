@@ -43,7 +43,8 @@ export const InstallBody = z.object({
     .string()
     .trim()
     .max(2000)
-    .refine((u) => u === "" || /^(postgres(ql)?|mysql|mariadb):\/\//.test(u), "dev DB 주소는 postgres:// 또는 mysql:// 로 시작해야 합니다")
+    .refine((u) => !/^sqlite:/i.test(u), "SQLite 파일은 GitHub Actions 에서 닿지 않습니다. 내 PC 에서 cplane db snapshot --url sqlite:… 로 올리세요")
+    .refine((u) => u === "" || /^sqlite:/i.test(u) || /^(postgres(ql)?|mysql|mariadb):\/\//.test(u), "dev DB 주소는 postgres:// 또는 mysql:// 로 시작해야 합니다")
     .optional(),
   /** 자체 호스팅 러너 라벨. 빈 문자열이면 변수를 지워 GitHub 러너(ubuntu-latest)를 쓴다. 생략하면 그대로 */
   runner: z

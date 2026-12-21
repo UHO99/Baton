@@ -1,6 +1,9 @@
 /** 8단계 DB 사본: 마스킹 규칙, 구조만 받는 스냅샷, 드리프트 */
 import "reflect-metadata";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { NestFactory } from "@nestjs/core";
@@ -39,7 +42,7 @@ async function call(user: string, method: string, url: string, body?: unknown) {
 }
 const base = () => `/projects/${P}/db`;
 import { PGlite as Lite } from "@electric-sql/pglite";
-import { readSchema } from "@cp/agent/db";
+import { connect, readSchema } from "@cp/agent/db";
 import { createTwoFilesPatch } from "diff";
 const settle = () => new Promise((r) => setTimeout(r, 50));
 
@@ -230,6 +233,24 @@ describe("DB 사본", () => {
     const r = (await call(DEV, "GET", `${base()}/submissions/${sub!.id}/schema-preview`)).json;
     expect(r).toMatchObject({ hasMigrations: true });
     expect(r.error).toContain("MySQL 마이그레이션은 아직 미리 보지 못합니다");
+
+    // SQLite: 실제 파일에서 읽은 구조 (형 없는 칸 포함)를 받는다
+    const dir = mkdtempSync(join(tmpdir(), "cp-api-sqlite-"));
+    try {
+      const lite = await connect(`sqlite:${join(dir, "app.db").replace(/\\/g, "/")}`);
+      await lite.query("CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, memo)");
+      await lite.query("CREATE TABLE orders (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users)");
+      const snap = await readSchema(lite);
+      await lite.close();
+      expect((await call(LEAD, "POST", `${base()}/snapshots`, { source: "dev", label: "sqlite:app.db", snapshot: snap })).status).toBe(201);
+      expect((await call(PLANNER, "GET", `${base()}/schema`)).json.snapshot).toMatchObject({
+        dialect: "sqlite",
+        tables: [{ name: "orders", foreignKeys: [{ refTable: "users", refColumns: ["id"] }] }, { name: "users", columns: expect.arrayContaining([{ name: "memo", type: "", nullable: true, default: null }]) }],
+      });
+      expect((await call(DEV, "GET", `${base()}/submissions/${sub!.id}/schema-preview`)).json.error).toContain("SQLite 마이그레이션은 아직 미리 보지 못합니다");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("규칙 변경·스냅샷 업로드는 감사 로그에 남는다", async () => {

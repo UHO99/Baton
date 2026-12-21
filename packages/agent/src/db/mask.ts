@@ -18,7 +18,7 @@ export type Strategy = "keep" | "email" | "phone" | "name" | "hash" | "null" | "
 /** "테이블.칸" 또는 "*.칸" → 전략 */
 export type MaskRules = Record<string, Strategy>;
 
-const TEXTUAL = /^(text|character varying|varchar|character|char|citext|json|jsonb|tinytext|mediumtext|longtext)/i;
+const TEXTUAL = /^(text|character varying|varchar|character|char|citext|json|jsonb|tinytext|mediumtext|longtext|clob|nvarchar|nchar|varying character|native character)/i;
 
 export function isStrategy(s: string): s is Strategy {
   return ["keep", "email", "phone", "name", "hash", "null", "redact", "auto"].includes(s) || s.startsWith("fixed:");

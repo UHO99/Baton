@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { Masker, type MaskRules, pickStrategy, type Strategy } from "./mask.js";
 import { quoteIdent as q, readSchema, type SchemaSnapshot, type Sql, toDDL } from "./schema.js";
 import { dumpMysql, MYSQL_DIALECT_LINE, restoreMysql } from "./mysql.js";
+import { dumpSqlite, restoreSqlite, SQLITE_DIALECT_LINE } from "./sqlite.js";
 
 export const STATEMENT_SEP = "\n-- @@\n";
 
@@ -34,6 +35,7 @@ const lit = (v: string | null) => (v === null ? "NULL" : `'${v.replace(/'/g, "''
 /** 덤프 SQL 조각을 차례로 내보낸다 (파일에 이어 쓰면 된다) */
 export async function* dump(sql: Sql, opts: DumpOptions = {}): AsyncGenerator<string, DumpReport> {
   if (sql.dialect === "mysql") return yield* dumpMysql(sql, opts);
+  if (sql.dialect === "sqlite") return yield* dumpSqlite(sql, opts);
   const schema = opts.schema ?? "public";
   const rules = opts.rules ?? {};
   const masker = new Masker(opts.salt ?? randomBytes(16).toString("hex"));
@@ -96,11 +98,14 @@ export async function dumpToString(sql: Sql, opts: DumpOptions = {}): Promise<{ 
 
 /** 덤프 파일을 빈 DB(사본)에 넣는다. 한 트랜잭션으로: 중간에 실패하면 아무것도 바뀌지 않는다 */
 export async function restore(sql: Sql, text: string, opts: { clean?: boolean; schema?: string } = {}) {
-  const mysqlDump = text.slice(0, 500).includes(MYSQL_DIALECT_LINE);
-  if (mysqlDump !== (sql.dialect === "mysql")) {
-    throw new Error(mysqlDump ? "MySQL 덤프는 MySQL 사본에만 넣을 수 있습니다" : "Postgres 덤프는 Postgres 사본에만 넣을 수 있습니다");
+  const head = text.slice(0, 500);
+  const kind = head.includes(MYSQL_DIALECT_LINE) ? "mysql" : head.includes(SQLITE_DIALECT_LINE) ? "sqlite" : "postgres";
+  if (kind !== (sql.dialect ?? "postgres")) {
+    const name = { mysql: "MySQL", sqlite: "SQLite", postgres: "Postgres" }[kind];
+    throw new Error(`${name} 덤프는 ${name} 사본에만 넣을 수 있습니다`);
   }
-  if (mysqlDump) return restoreMysql(sql, text, opts);
+  if (kind === "mysql") return restoreMysql(sql, text, opts);
+  if (kind === "sqlite") return restoreSqlite(sql, text, opts);
   const schema = opts.schema ?? "public";
   const statements = text
     .split(STATEMENT_SEP)

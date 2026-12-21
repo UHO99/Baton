@@ -6,7 +6,8 @@ import { createWriteStream, readFileSync } from "node:fs";
 import { once } from "node:events";
 import type { CpClient } from "@cp/agent";
 import { ApiError } from "@cp/agent";
-import { connect, dump, dumpToString, isLocalUrl, type MaskRules, readSchema, restore } from "@cp/agent/db";
+import { basename } from "node:path";
+import { connect, dump, dumpToString, isLocalUrl, isSqliteUrl, type MaskRules, readSchema, restore, sqliteKey } from "@cp/agent/db";
 import type { Io } from "./cli.js";
 
 export const DB_FLAGS = ["from", "to", "out", "rules", "url", "project", "source", "label", "salt", "schema", "max-rows"];
@@ -20,6 +21,7 @@ export const DB_HELP = `DB 사본 (데이터는 서버를 거치지 않습니다
   공통: [--schema public] [--max-rows N(테이블마다)]
   URL 예: postgres://app:비밀번호@localhost:5433/app · mysql://app:비밀번호@localhost:3306/app  (주소는 화면·서버에 남기지 않습니다)
   MySQL·MariaDB: 사본은 옆 DB(<이름>__cp_restore)에 먼저 넣고 다 되면 옮깁니다 (사본 계정에 CREATE·DROP DATABASE 권한 필요)
+  SQLite: sqlite:./dev.db · sqlite:C:/data/app.db 처럼 파일 경로 (Node 22.13 이상). 원본은 읽기 전용으로 엽니다
   CI에서는 --url/--from 대신 환경변수 DEV_DB_URL, --project 대신 CPLANE_PROJECT 를 쓸 수 있습니다`;
 
 type Flags = Record<string, string | true>;
@@ -41,6 +43,8 @@ const need = (f: Flags, k: string, example: string) => {
 
 /** 접속 주소에서 비밀번호를 뺀 이름 (화면·서버에는 이것만) */
 export function safeLabel(url: string): string {
+  // SQLite 는 파일 이름만 (폴더 경로에 PC 사용자 이름이 들어 있을 수 있다)
+  if (isSqliteUrl(url)) return `sqlite:${basename(url.replace(/^sqlite:/i, "")) || "db"}`;
   try {
     const u = new URL(url);
     return `${u.hostname}${u.port ? `:${u.port}` : ""}${u.pathname}`;
@@ -89,7 +93,7 @@ export async function dbCommand(args: string[], flags: Flags, ctx: Ctx): Promise
       const from = need(flags, "from", "--from postgres://app:…@localhost:5433/app");
       const out = need(flags, "out", "--out dev-copy.sql");
       const { rules, from: rulesFrom } = await loadRules(flags, ctx);
-      const db = await connect(from);
+      const db = await connect(from, { readOnly: true });
       try {
         const w = createWriteStream(out, { encoding: "utf8" });
         const it = dump(db, dumpOpts(flags, rules));
@@ -132,9 +136,10 @@ export async function dbCommand(args: string[], flags: Flags, ctx: Ctx): Promise
       const from = need(flags, "from", "--from postgres://…@localhost:5433/app");
       const to = need(flags, "to", "--to postgres://…@localhost:5434/app");
       guardTarget(to, flags);
-      if (safeLabel(from) === safeLabel(to)) throw new ApiError(400, "원본과 사본이 같은 DB입니다");
+      const same = isSqliteUrl(from) && isSqliteUrl(to) ? sqliteKey(from) === sqliteKey(to) : safeLabel(from) === safeLabel(to);
+      if (same) throw new ApiError(400, "원본과 사본이 같은 DB입니다");
       const { rules, from: rulesFrom } = await loadRules(flags, ctx);
-      const src = await connect(from);
+      const src = await connect(from, { readOnly: true });
       let text: string, report;
       try {
         ({ text, report } = await dumpToString(src, dumpOpts(flags, rules)));
@@ -167,7 +172,7 @@ export async function dbCommand(args: string[], flags: Flags, ctx: Ctx): Promise
       const project = need(flags, "project", "--project PRJ");
       const source = (str(flags, "source") ?? "copy") as "dev" | "copy";
       if (source !== "dev" && source !== "copy") throw new ApiError(400, "--source 는 dev 또는 copy 입니다");
-      const db = await connect(url);
+      const db = await connect(url, { readOnly: true });
       let snapshot;
       try {
         snapshot = await readSchema(db, str(flags, "schema"));
