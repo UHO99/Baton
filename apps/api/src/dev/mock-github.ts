@@ -57,7 +57,7 @@ export function mockUser(login: string) {
 type Perms = Record<string, string>;
 interface MockState {
   refs: Record<string, Record<string, string>>;
-  rulesets: Record<string, { id: number; name: string; enforcement: string; rules: unknown[]; conditions: unknown }[]>;
+  rulesets: Record<string, { id: number; name: string; enforcement: string; rules: unknown[]; conditions: unknown; bypass_actors?: unknown[] }[]>;
   tokens: { token: string; installationId: number; repositoryIds?: number[]; permissions?: Perms }[];
   /** Git 데이터: 커밋 → 트리(경로 → blob), blob → 내용(base64) */
   commits: Record<string, { tree: string; parents: string[]; message: string; author?: { name: string; email: string } }>;
@@ -188,6 +188,7 @@ export async function startMockGithub(
     }
     return { t, inst };
   };
+  const lookedUp = new Map<number, string>();
   const server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://x");
     const auth = req.headers.authorization;
@@ -493,15 +494,22 @@ export async function startMockGithub(
         return send(res, 201, { ref: body.ref, object: { sha: body.sha } });
       }
       if (repoMatch[2]!.startsWith("rulesets")) {
-        const write = req.method === "POST";
+        const write = req.method === "POST" || req.method === "PUT";
         const r = tokenFor(auth, fullName, ["administration", write ? "write" : "read"]);
         if (r.error) return send(res, r.error, { message: "Resource not accessible by integration" });
         const list = (state.rulesets[fullName] ??= []);
-        if (write) {
+        if (req.method === "POST") {
           const body = await readBody(req);
-          const rs = { id: nextRuleset++, name: body.name, enforcement: body.enforcement, rules: body.rules, conditions: body.conditions };
+          const rs = { id: nextRuleset++, name: body.name, enforcement: body.enforcement, rules: body.rules, conditions: body.conditions, bypass_actors: body.bypass_actors ?? [] };
           list.push(rs);
           return send(res, 201, rs);
+        }
+        if (req.method === "PUT") {
+          const rs = list.find((x) => x.id === Number(repoMatch[4]));
+          if (!rs) return send(res, 404, { message: "Not Found" });
+          const body = await readBody(req);
+          Object.assign(rs, { name: body.name, enforcement: body.enforcement, rules: body.rules, conditions: body.conditions, bypass_actors: body.bypass_actors ?? [] });
+          return send(res, 200, rs);
         }
         const rs = list.find((x) => x.id === Number(repoMatch[4]));
         return rs ? send(res, 200, rs) : send(res, 404, { message: "Not Found" });
@@ -583,6 +591,20 @@ export async function startMockGithub(
       codes.delete(body.code!); // 코드는 한 번만 쓸 수 있다 (실제 GitHub과 같게)
       res.end(JSON.stringify({ access_token: `tok-${login}`, token_type: "bearer", scope: "read:user" }));
       return;
+    }
+    // 사용자 찾기 (보호 규칙 예외). "no-such-user" 는 없는 사용자
+    const userMatch = /^\/(users\/([^/]+)|user\/(\d+))$/.exec(u.pathname);
+    if (req.method === "GET" && userMatch) {
+      if (!state.tokens.some((x) => `Bearer ${x.token}` === auth)) return send(res, 401, { message: "Bad credentials" });
+      if (userMatch[2]) {
+        const login = decodeURIComponent(userMatch[2]);
+        if (login === "no-such-user") return send(res, 404, { message: "Not Found" });
+        const user = mockUser(login);
+        lookedUp.set(user.id, user.login);
+        return send(res, 200, user);
+      }
+      const login = lookedUp.get(Number(userMatch[3]));
+      return login ? send(res, 200, mockUser(login)) : send(res, 404, { message: "Not Found" });
     }
     if (req.method === "GET" && u.pathname === "/user") {
       const m = /^Bearer tok-(.+)$/.exec(req.headers.authorization ?? "");

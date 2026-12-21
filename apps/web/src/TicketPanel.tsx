@@ -485,7 +485,7 @@ function BranchHealth(props: {
       )}
       {s.overlap.length > 0 && (
         <p className="error" role="alert">
-          충돌 주의: {s.defaultBranch}와 이 티켓이 같은 파일을 고쳤습니다 — {fileList(s.overlap)}. 자동으로 합칠 수 없으면 개발자가 GitHub에서 정리해야 합니다.
+          충돌 주의: {s.defaultBranch}와 이 티켓이 같은 파일을 고쳤습니다: {fileList(s.overlap)}. 자동으로 합칠 수 없으면 개발자가 GitHub에서 정리해야 합니다.
         </p>
       )}
       {s.others.length > 0 && (

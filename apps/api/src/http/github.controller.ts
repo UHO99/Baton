@@ -7,7 +7,7 @@ import type { AuthConfig } from "../auth/config.js";
 import type { Db } from "../db/client.js";
 import { resolveActor } from "../domain/access.js";
 import { DomainError } from "../domain/errors.js";
-import { GithubService } from "../domain/github.service.js";
+import { DEFAULT_PROTECTION, GithubService, ProtectInput } from "../domain/github.service.js";
 import { SubmissionsService } from "../domain/submissions.service.js";
 import { AUTH_CONFIG, currentUserId, DB_TOKEN } from "./auth.controller.js";
 
@@ -123,9 +123,18 @@ export class GithubController {
     return this.github.link(await this.actor(req, projectId), r.data);
   }
 
+  @Get("projects/:projectId/github/protect")
+  async protection(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
+    return { settings: await this.github.protection(await this.actor(req, projectId)) };
+  }
+
   @Post("projects/:projectId/github/protect")
-  async protect(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
-    return this.github.protect(await this.actor(req, projectId));
+  async protect(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Body() body: unknown) {
+    // 본문이 없으면 예전과 같은 기본값 (PR + 승인 1명, 예외 없음)
+    const empty = body === undefined || body === null || (typeof body === "object" && !Object.keys(body).length);
+    const r = empty ? { success: true as const, data: DEFAULT_PROTECTION } : ProtectInput.safeParse(body);
+    if (!r.success) throw new DomainError("invalid", r.error.issues[0]?.message ?? "보호 설정이 올바르지 않습니다");
+    return this.github.protect(await this.actor(req, projectId), r.data);
   }
 
   @Post("projects/:projectId/github/read-token")

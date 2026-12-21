@@ -182,6 +182,34 @@ describe("저장소 연결과 보호", () => {
     gh.state.rulesets["demo-org/shop"] = [];
     expect((await call(LEAD, "POST", `/projects/${P}/github/protect`)).json.created).toBe(true);
   });
+
+  it("기존 저장소용: 승인 수와 예외(관리자·Actions·배포 키·사람)를 골라 같은 규칙을 고친다", async () => {
+    const before = (await call(LEAD, "GET", `/projects/${P}/github/protect`)).json.settings;
+    expect(before).toEqual({ approvals: 1, bypass: { admins: false, actions: false, deployKeys: false, users: [] } });
+    const settings = { approvals: 0, bypass: { admins: true, actions: true, deployKeys: true, users: ["release-bot"] } };
+    const r = await call(LEAD, "POST", `/projects/${P}/github/protect`, settings);
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ protected: true, created: false });
+    const sets = gh.state.rulesets["demo-org/shop"]!;
+    expect(sets).toHaveLength(1);
+    expect((sets[0]!.rules[0] as any).parameters.required_approving_review_count).toBe(0);
+    expect(sets[0]!.bypass_actors).toEqual([
+      { actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" },
+      { actor_id: 15368, actor_type: "Integration", bypass_mode: "always" },
+      { actor_id: null, actor_type: "DeployKey", bypass_mode: "always" },
+      { actor_id: expect.any(Number), actor_type: "User", bypass_mode: "always" },
+    ]);
+    expect((await call(LEAD, "GET", `/projects/${P}/github/protect`)).json.settings).toEqual(settings);
+  });
+
+  it("없는 GitHub 사용자나 잘못된 값은 거부하고, 팀장만 고칠 수 있다", async () => {
+    const bad = await call(LEAD, "POST", `/projects/${P}/github/protect`, { approvals: 1, bypass: { admins: false, actions: false, deployKeys: false, users: ["no-such-user"] } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.message).toContain("no-such-user");
+    expect((await call(LEAD, "POST", `/projects/${P}/github/protect`, { approvals: 9, bypass: { admins: false, actions: false, deployKeys: false, users: [] } })).status).toBe(400);
+    expect((await call(DEV, "POST", `/projects/${P}/github/protect`, { approvals: 0, bypass: { admins: true, actions: false, deployKeys: false, users: [] } })).status).toBe(403);
+    expect((await call(DEV, "GET", `/projects/${P}/github/protect`)).status).toBe(403);
+  });
 });
 
 describe("draft 브랜치와 읽기 전용 토큰", () => {
@@ -428,6 +456,28 @@ describe("웹훅 → 티켓 상태", () => {
     const n = Number(t.key.split("-")[1]);
     const longer = pr("x", { head: { ref: `draft/PRJ-${n}0-x` }, title: "다른 티켓" });
     expect((await hook("pull_request", { action: "opened", pull_request: longer, repository: repo })).json.handled).toBe("no_ticket");
+  });
+
+  it("이미 쓰던 저장소: 연결 전에 열린 PR, 티켓보다 먼저 열린 PR 은 같은 키가 있어도 붙이지 않는다", async () => {
+    const t = await ticket("예전 PR 과 같은 키");
+    await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/assign`, { assigneeId: DEV });
+    const old = pr("x", { head: { ref: "feature/login" }, title: `${t.key} 로그인 고침 (Jira)`, created_at: "2020-01-01T00:00:00Z" });
+    expect((await hook("pull_request", { action: "closed", pull_request: { ...old, merged: true }, repository: repo })).json.handled).toBe("no_ticket");
+    expect((await getTicket(t.id)).ticket.status).toBe("assigned");
+    const fresh = pr("x", { head: { ref: "feature/login" }, title: `${t.key} 로그인 고침`, created_at: new Date().toISOString() });
+    expect((await hook("pull_request", { action: "opened", pull_request: fresh, repository: repo })).json.ticket).toBe(t.key);
+  });
+
+  it("티켓에 draft 브랜치가 있으면 그 브랜치의 PR·푸시만 받는다", async () => {
+    const t = await ticket("자기 브랜치만");
+    await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/assign`, { assigneeId: PLANNER });
+    await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/branch`);
+    const branch = (await getTicket(t.id)).ticket.branch;
+    expect(branch).toBe(`draft/${t.key}-demo-planner`);
+    const other = pr("x", { head: { ref: "feature/other" }, title: `${t.key} 다른 작업` });
+    expect((await hook("pull_request", { action: "opened", pull_request: other, repository: repo })).json.handled).toBe("no_ticket");
+    expect((await hook("push", { ref: `refs/heads/draft/${t.key}-someone`, repository: repo, commits: [{}] })).json.handled).toBe("no_ticket");
+    expect((await hook("pull_request", { action: "opened", pull_request: pr(t.key), repository: repo })).json.status).toBe("review");
   });
 
   it("연결되지 않은 저장소의 이벤트는 무시한다", async () => {

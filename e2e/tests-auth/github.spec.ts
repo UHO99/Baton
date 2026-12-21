@@ -69,9 +69,24 @@ test("팀장: 저장소를 연결하고 기본 브랜치 보호 규칙을 건다
   await gh.getByRole("button", { name: "연결" }).click();
   await expect(gh).toContainText("연결됨: demo-org/shop (기본 브랜치 main)");
   await expect(gh).toContainText("보호 규칙 없음");
-  await gh.getByRole("button", { name: "기본 브랜치 보호 규칙 적용" }).click();
+  const form = gh.getByRole("form", { name: "기본 브랜치 보호" });
+  await expect(form.getByLabel("PR 승인 수")).toHaveValue("1");
+  await form.getByRole("button", { name: "보호 규칙 적용" }).click();
   await expect(gh).toContainText("보호 규칙 적용됨");
-  await expect(gh.getByRole("button", { name: "기본 브랜치 보호 규칙 적용" })).toHaveCount(0);
+  await expect(form.getByRole("button", { name: "보호 규칙 적용" })).toHaveCount(0);
+  // 이미 쓰던 저장소: 릴리스 워크플로가 main 에 push 하므로 Actions 를 예외로, 혼자 머지할 수 있게 승인 0명
+  await form.getByLabel("PR 승인 수").selectOption("0");
+  await form.getByLabel(/GitHub Actions 워크플로/).check();
+  await form.getByLabel("예외 계정").fill("release-bot");
+  await form.getByRole("button", { name: "보호 설정 저장" }).click();
+  await expect(form.getByRole("status")).toHaveText("보호 규칙을 고쳤습니다");
+  await page.reload();
+  const again = page.getByRole("region", { name: "GitHub 저장소" }).getByRole("form", { name: "기본 브랜치 보호" });
+  await expect(again.getByLabel("PR 승인 수")).toHaveValue("0");
+  await expect(again.getByLabel(/GitHub Actions 워크플로/)).toBeChecked();
+  await expect(again.getByLabel("예외 계정")).toHaveValue("release-bot");
+  await expect(again.getByRole("button", { name: "보호 설정 저장" })).toBeDisabled();
+  await again.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/protect.png` : "test-results/protect.png" });
 });
 
 test("팀장: 티켓을 기획자에게 맡기고, 담당자가 정해지면 draft 브랜치를 만들 수 있다", async () => {

@@ -222,10 +222,11 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
           {msg.text}
         </p>
       )}
-      <table className="audit">
-        <tbody>
-          {list.data?.map((t) => (
-            <tr key={t.id} className={t.lastError ? "denied" : ""}>
+      {!!list.data?.length && (
+        <table className="audit">
+          <tbody>
+            {list.data.map((t) => (
+              <tr key={t.id} className={t.lastError ? "denied" : ""}>
               <td>
                 <strong>{t.name}</strong> <span className={`env env-${t.environment}`}>{t.environment}</span>
               </td>
@@ -257,8 +258,9 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
               </td>
             </tr>
           ))}
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      )}
       <VercelConnect project={project} me={me} info={vercel.data} onChanged={() => void qc.invalidateQueries({ queryKey: ["vercel", project.id] })} />
       <form
         className="deploy-form"

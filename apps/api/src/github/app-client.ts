@@ -45,6 +45,18 @@ type Perms = Record<string, "read" | "write">;
 /** 브랜치 이름의 / 는 그대로 두고 나머지만 주소용으로 바꾼다 */
 const refPath = (r: string) => r.split("/").map(encodeURIComponent).join("/");
 
+/** GitHub 저장소 기본 역할 번호: admin = 5 (maintain 2, write 4) */
+export const ADMIN_ROLE_ID = 5;
+/** GitHub Actions(GITHUB_TOKEN 으로 도는 워크플로) 의 App 번호 */
+export const ACTIONS_APP_ID = 15368;
+
+export interface RulesetInfo {
+  id: number;
+  enforcement: string;
+  rules?: { type: string; parameters?: Record<string, unknown> }[];
+  bypass_actors?: { actor_id: number | null; actor_type: string; bypass_mode?: string }[];
+}
+
 export class GithubAppClient {
   private cache = new Map<string, { token: string; expiresAt: number }>();
 
@@ -111,22 +123,33 @@ export class GithubAppClient {
 
   async ruleset(installationId: number, repoId: number, fullName: string, id: number) {
     const { token } = await this.installationToken(installationId, { repositoryIds: [repoId], permissions: { administration: "read" } });
-    return this.req<{ id: number; enforcement: string }>("GET", `/repos/${fullName}/rulesets/${id}`, token);
+    return this.req<RulesetInfo>("GET", `/repos/${fullName}/rulesets/${id}`, token);
   }
 
-  async createDefaultBranchRuleset(installationId: number, repoId: number, fullName: string) {
+  /**
+   * 기본 브랜치 보호 규칙을 만들거나(id 없음) 고친다(id 있음).
+   * 기본 브랜치는 PR 을 거쳐야 바뀌고(승인 수는 고를 수 있다), 강제 푸시와 삭제는 막는다.
+   * bypass: 규칙을 건너뛸 수 있는 쪽. 기존 저장소의 배포·릴리스 봇이 main 에 직접 push 하면 여기에 넣어야 막히지 않는다.
+   */
+  async saveDefaultBranchRuleset(installationId: number, repoId: number, fullName: string, p: { approvals: number; bypass: { admins: boolean; actions: boolean; deployKeys: boolean }; userIds: number[] }, id?: number) {
     const { token } = await this.installationToken(installationId, { repositoryIds: [repoId], permissions: { administration: "write" } });
-    return this.req<{ id: number }>("POST", `/repos/${fullName}/rulesets`, token, {
+    const bypass_actors = [
+      ...(p.bypass.admins ? [{ actor_id: ADMIN_ROLE_ID, actor_type: "RepositoryRole", bypass_mode: "always" }] : []),
+      ...(p.bypass.actions ? [{ actor_id: ACTIONS_APP_ID, actor_type: "Integration", bypass_mode: "always" }] : []),
+      ...(p.bypass.deployKeys ? [{ actor_id: null, actor_type: "DeployKey", bypass_mode: "always" }] : []),
+      ...p.userIds.map((u) => ({ actor_id: u, actor_type: "User", bypass_mode: "always" })),
+    ];
+    const body = {
       name: "control-plane: 기본 브랜치 보호",
       target: "branch",
       enforcement: "active",
+      bypass_actors,
       conditions: { ref_name: { include: ["~DEFAULT_BRANCH"], exclude: [] } },
       rules: [
-        // 기본 브랜치는 PR과 승인 1명을 거쳐야 바뀐다. 강제 푸시와 삭제는 막는다.
         {
           type: "pull_request",
           parameters: {
-            required_approving_review_count: 1,
+            required_approving_review_count: p.approvals,
             dismiss_stale_reviews_on_push: true,
             require_code_owner_review: false,
             require_last_push_approval: false,
@@ -136,7 +159,21 @@ export class GithubAppClient {
         { type: "non_fast_forward" },
         { type: "deletion" },
       ],
-    });
+    };
+    return id === undefined
+      ? this.req<{ id: number }>("POST", `/repos/${fullName}/rulesets`, token, body)
+      : this.req<{ id: number }>("PUT", `/repos/${fullName}/rulesets/${id}`, token, body);
+  }
+
+  /** GitHub 아이디 → 번호 (보호 규칙 예외에 사람을 넣을 때) */
+  async userByLogin(installationId: number, login: string) {
+    const { token } = await this.installationToken(installationId, { permissions: { metadata: "read" } });
+    return this.req<{ id: number; login: string }>("GET", `/users/${encodeURIComponent(login)}`, token);
+  }
+
+  async userById(installationId: number, id: number) {
+    const { token } = await this.installationToken(installationId, { permissions: { metadata: "read" } });
+    return this.req<{ id: number; login: string }>("GET", `/user/${id}`, token);
   }
 
   // ───── Git Data API: 서버에서 직접 커밋을 만든다 (저장소를 내려받지 않는다) ─────

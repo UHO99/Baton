@@ -564,8 +564,9 @@ export function client(userId: string) {
     githubRepos: (projectId: string) => call<GithubRepo[]>("GET", `/projects/${projectId}/github/repos`),
     githubLink: (projectId: string, installationId: number, repoId: number) =>
       call<unknown>("POST", `/projects/${projectId}/github/link`, { installationId, repoId }),
-    githubProtect: (projectId: string) =>
-      call<{ protected: boolean; created: boolean }>("POST", `/projects/${projectId}/github/protect`),
+    githubProtection: (projectId: string) => call<{ settings: Protection | null }>("GET", `/projects/${projectId}/github/protect`),
+    githubProtect: (projectId: string, settings: Protection) =>
+      call<{ protected: boolean; created: boolean }>("POST", `/projects/${projectId}/github/protect`, settings),
     approvals: (projectId: string) => call<ApprovalList>("GET", `/projects/${projectId}/approvals`),
     enableApprovals: (projectId: string, environment: string) =>
       call<{ environment: string; enabled: boolean }>("POST", `/projects/${projectId}/approvals/enable`, { environment }),
@@ -809,4 +810,10 @@ export interface OnboardingItem {
   optional: boolean;
   detail: string;
   tab: OnboardingTab;
+}
+
+/** 기본 브랜치 보호 설정 (승인 수와 규칙을 건너뛸 수 있는 쪽) */
+export interface Protection {
+  approvals: number;
+  bypass: { admins: boolean; actions: boolean; deployKeys: boolean; users: string[] };
 }

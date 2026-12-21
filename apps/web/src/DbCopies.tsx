@@ -278,7 +278,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
             CI 토큰: {!s.secrets ? "확인 못함" : s.secrets.includes("CPLANE_TOKEN") ? "있음" : "없음"}
             {s.ciToken ? ` (만료 ${new Date(s.ciToken.expiresAt).toLocaleDateString()}${s.ciToken.lastUsedAt ? `, 마지막 사용 ${when(s.ciToken.lastUsedAt)}` : ", 아직 안 씀"})` : ""}
           </li>
-          <li className={hasDb ? "ok" : ""}>dev DB 주소: {!s.secrets ? "확인 못함" : hasDb ? "있음 (값은 볼 수 없음)" : "없음 — 아래에 넣어 주세요"}</li>
+          <li className={hasDb ? "ok" : ""}>dev DB 주소: {!s.secrets ? "확인 못함" : hasDb ? "있음 (값은 볼 수 없음)" : "없음 - 아래에 넣어 주세요"}</li>
           {s.problems.map((p) => (
             <li key={p} className="error">
               {p}
@@ -354,7 +354,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
               <a href={install.data.pull.url} target="_blank" rel="noreferrer">
                 PR #{install.data.pull.number} 열기
               </a>{" "}
-              — 머지하면 설치가 끝납니다
+              - 머지하면 설치가 끝납니다
             </li>
           )}
         </ul>

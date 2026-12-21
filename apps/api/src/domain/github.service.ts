@@ -21,7 +21,26 @@ import {
   users,
   webhookDeliveries,
 } from "../db/schema.js";
-import { type GithubAppClient, GithubError, verifyWebhookSignature } from "../github/app-client.js";
+import { ACTIONS_APP_ID, ADMIN_ROLE_ID, type GithubAppClient, GithubError, type RulesetInfo, verifyWebhookSignature } from "../github/app-client.js";
+import { z } from "zod";
+
+/** 기본 브랜치 보호 설정 */
+export const ProtectInput = z.object({
+  /** PR 승인 수. 0 이면 PR 은 거쳐야 하지만 자기 PR 도 바로 머지할 수 있다 (혼자 쓰는 저장소) */
+  approvals: z.number().int().min(0).max(6),
+  bypass: z.object({
+    /** 저장소 관리자(admin) */
+    admins: z.boolean(),
+    /** GitHub Actions 워크플로 (GITHUB_TOKEN 으로 main 에 push 하는 릴리스·버전 올리기 등) */
+    actions: z.boolean(),
+    /** 배포 키 (서버·CI 가 배포 키로 push) */
+    deployKeys: z.boolean(),
+    /** 사람·봇 계정 GitHub 아이디 */
+    users: z.array(z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/, "GitHub 아이디가 올바르지 않습니다")).max(10),
+  }),
+});
+export type Protection = z.infer<typeof ProtectInput>;
+export const DEFAULT_PROTECTION: Protection = { approvals: 1, bypass: { admins: false, actions: false, deployKeys: false, users: [] } };
 import { type Actor, require } from "./access.js";
 import { assertId, conflict, DomainError, forbidden, invalid, notFound } from "./errors.js";
 
@@ -261,7 +280,13 @@ export class GithubService {
       rulesetId: null,
       linkedBy: actor.userId,
     };
-    await this.db.insert(repoLinks).values(values).onConflictDoUpdate({ target: repoLinks.projectId, set: values });
+    // 연결 시각은 웹훅이 "연결 전에 열린 PR"을 거를 때 쓴다. 다른 저장소로 바꿀 때만 새로 잡는다
+    const [prev] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    const createdAt = prev && prev.repoId === repo.id ? prev.createdAt : new Date();
+    await this.db
+      .insert(repoLinks)
+      .values({ ...values, createdAt })
+      .onConflictDoUpdate({ target: repoLinks.projectId, set: { ...values, createdAt } });
     return { fullName: repo.full_name, defaultBranch: repo.default_branch, protected: false };
   }
 
@@ -271,25 +296,70 @@ export class GithubService {
     return link;
   }
 
-  /** 기본 브랜치 보호 규칙을 건다. 이미 걸려 있으면 그대로 둔다. */
-  async protect(actor: Actor) {
+  /** 우리가 만든 보호 규칙 (없거나 GitHub 에서 지워졌으면 null) */
+  private async currentRuleset(gh: GithubAppClient, link: typeof repoLinks.$inferSelect): Promise<RulesetInfo | null> {
+    if (link.rulesetId === null) return null;
+    try {
+      return await gh.ruleset(link.installationId, link.repoId, link.fullName, link.rulesetId);
+    } catch (e) {
+      if (e instanceof GithubError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  /** 지금 걸린 보호 규칙의 설정 (화면에서 고칠 때 처음 값) */
+  async protection(actor: Actor): Promise<Protection | null> {
     require(actor, "repo.manage");
     const gh = this.client();
     const link = await this.linkOf(actor);
     try {
-      if (link.rulesetId !== null) {
+      const r = await this.currentRuleset(gh, link);
+      if (!r) return null;
+      const pr = r.rules?.find((x) => x.type === "pull_request");
+      const actors = r.bypass_actors ?? [];
+      const users = await Promise.all(
+        actors
+          .filter((a) => a.actor_type === "User" && a.actor_id !== null)
+          .map((a) => gh.userById(link.installationId, a.actor_id!).then((u) => u.login, () => `#${a.actor_id}`)),
+      );
+      return {
+        approvals: Number(pr?.parameters?.required_approving_review_count ?? 0),
+        bypass: {
+          admins: actors.some((a) => a.actor_type === "RepositoryRole" && a.actor_id === ADMIN_ROLE_ID),
+          actions: actors.some((a) => a.actor_type === "Integration" && a.actor_id === ACTIONS_APP_ID),
+          deployKeys: actors.some((a) => a.actor_type === "DeployKey"),
+          users,
+        },
+      };
+    } catch (e) {
+      wrap(e);
+    }
+  }
+
+  /**
+   * 기본 브랜치 보호 규칙을 건다. 이미 있으면 고른 설정으로 고친다 (규칙은 하나만).
+   * 기존 저장소: 혼자 쓰는 저장소는 승인 0명, main 에 직접 push 하는 봇이 있으면 예외에 넣어야 한다.
+   */
+  async protect(actor: Actor, input: Protection = DEFAULT_PROTECTION) {
+    require(actor, "repo.manage");
+    const gh = this.client();
+    const link = await this.linkOf(actor);
+    try {
+      const userIds: number[] = [];
+      for (const login of input.bypass.users) {
         try {
-          const r = await gh.ruleset(link.installationId, link.repoId, link.fullName, link.rulesetId);
-          if (r.enforcement === "active") return { protected: true, rulesetId: r.id, created: false };
+          userIds.push((await gh.userByLogin(link.installationId, login)).id);
         } catch (e) {
-          // 누가 GitHub에서 규칙을 지웠으면 다시 만든다.
-          if (!(e instanceof GithubError && e.status === 404)) throw e;
+          if (e instanceof GithubError && e.status === 404) throw invalid(`GitHub 사용자 ${login}을(를) 찾을 수 없습니다`);
+          throw e;
         }
       }
-      const r = await gh.createDefaultBranchRuleset(link.installationId, link.repoId, link.fullName);
-      await this.db.update(repoLinks).set({ rulesetId: r.id }).where(eq(repoLinks.projectId, actor.projectId));
-      return { protected: true, rulesetId: r.id, created: true };
+      const existing = await this.currentRuleset(gh, link);
+      const r = await gh.saveDefaultBranchRuleset(link.installationId, link.repoId, link.fullName, { ...input, userIds }, existing?.id);
+      if (!existing) await this.db.update(repoLinks).set({ rulesetId: r.id }).where(eq(repoLinks.projectId, actor.projectId));
+      return { protected: true, rulesetId: r.id, created: !existing, settings: input };
     } catch (e) {
+      if (e instanceof DomainError) throw e;
       wrap(e);
     }
   }
@@ -540,8 +610,13 @@ export class GithubService {
     }
   }
 
-  /** 저장소 → 프로젝트, 브랜치·제목의 티켓 키 → 티켓 */
-  private async findTicket(repoId: number, branch: string, title = "") {
+  /**
+   * 저장소 → 프로젝트, 브랜치·제목의 티켓 키 → 티켓.
+   * 이미 쓰던 저장소에는 다른 도구(Jira 등)가 남긴 같은 모양의 키(PRJ-3)가 PR 제목·브랜치에 있을 수 있다. 잘못 붙이지 않도록:
+   * - 티켓에 draft 브랜치가 있으면 그 브랜치의 PR·푸시만 그 티켓의 것이다
+   * - 저장소를 연결하기 전, 또는 티켓을 만들기 전에 열린 PR 은 그 티켓의 것이 아니다 (openedAt 이 있을 때)
+   */
+  private async findTicket(repoId: number, branch: string, title = "", openedAt?: unknown) {
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.repoId, repoId));
     if (!link) return null;
     const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, link.projectId));
@@ -552,7 +627,12 @@ export class GithubService {
       .select()
       .from(tickets)
       .where(and(eq(tickets.projectId, link.projectId), eq(tickets.key, key)));
-    return t ? { ticket: t, orgId: link.orgId } : null;
+    if (!t) return null;
+    if (t.branch && t.branch !== branch) return null;
+    const at = typeof openedAt === "string" ? Date.parse(openedAt) : NaN;
+    // GitHub 과 이 서버의 시계가 조금 어긋나도 막 만든 티켓의 PR 을 놓치지 않게 1분 여유를 둔다
+    if (!Number.isNaN(at) && at + 60_000 < Math.max(link.createdAt.getTime(), t.createdAt.getTime())) return null;
+    return { ticket: t, orgId: link.orgId };
   }
 
   private async move(
@@ -580,7 +660,7 @@ export class GithubService {
 
   private async onPullRequest(body: Record<string, any>) {
     const pr = body.pull_request;
-    const found = await this.findTicket(Number(body.repository?.id), String(pr?.head?.ref ?? ""), String(pr?.title ?? ""));
+    const found = await this.findTicket(Number(body.repository?.id), String(pr?.head?.ref ?? ""), String(pr?.title ?? ""), pr?.created_at);
     if (!found) return { handled: "no_ticket" };
     const status = found.ticket.status;
     const info = { number: pr.number, url: pr.html_url, title: pr.title };

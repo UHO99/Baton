@@ -11,7 +11,7 @@ import type { Role, TicketTemplate } from "@cp/shared";
 import { topicProblems } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { client, type Member, type Project, type ProjectMember, postManifest, setupGithubStart } from "./api";
+import { client, type Member, type Project, type ProjectMember, type Protection, postManifest, setupGithubStart } from "./api";
 
 const ROLE_LABEL: Record<Role, string> = { lead: "팀장", developer: "개발자", planner: "기획자" };
 
@@ -107,15 +107,6 @@ function GithubRepo({ project, me }: { project: Project; me: Member }) {
     },
     onError,
   });
-  const protect = useMutation({
-    mutationFn: () => api.githubProtect(project.id),
-    onSuccess: (r) => {
-      setMessage({ kind: "ok", text: r.created ? "기본 브랜치 보호 규칙을 적용했습니다" : "이미 보호 규칙이 적용되어 있습니다" });
-      refresh();
-    },
-    onError,
-  });
-
   if (!status.data) return null;
   if (!status.data.configured) {
     return (
@@ -168,11 +159,6 @@ function GithubRepo({ project, me }: { project: Project; me: Member }) {
             </button>
           </>
         )}
-        {linked && !linked.protected && (
-          <button disabled={protect.isPending} onClick={() => protect.mutate()}>
-            기본 브랜치 보호 규칙 적용
-          </button>
-        )}
       </div>
       {pickToken && (
         <div className="card" role="group" aria-label="가져올 설치 고르기">
@@ -206,13 +192,128 @@ function GithubRepo({ project, me }: { project: Project; me: Member }) {
       <p className="hint">
         GitHub에 이미 App을 설치했다면 "GitHub App 설치" 대신 "이미 설치한 App 가져오기"를 누르세요. (설치 화면이 GitHub 설정으로 끝나 돌아오지 않는 경우)
       </p>
-      <p className="hint">보호 규칙: 기본 브랜치는 PR과 승인 1명을 거쳐야 바뀌고, 강제 푸시·삭제가 막힙니다.</p>
       {message && (
         <p className={message.kind === "error" ? "error" : "hint"} role={message.kind === "error" ? "alert" : "status"}>
           {message.text}
         </p>
       )}
+      {linked && <BranchProtection project={project} me={me} isProtected={linked.protected} onSaved={refresh} />}
     </section>
+  );
+}
+
+const NO_PROTECTION: Protection = { approvals: 1, bypass: { admins: false, actions: false, deployKeys: false, users: [] } };
+
+/**
+ * 기본 브랜치 보호 규칙. 이미 쓰던 저장소에 걸 때 막히는 일이 없도록 승인 수와 예외를 고른다.
+ * (main 에 직접 push 하는 배포·릴리스 봇, 혼자 쓰는 저장소)
+ */
+function BranchProtection({ project, me, isProtected, onSaved }: { project: Project; me: Member; isProtected: boolean; onSaved: () => void }) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const current = useQuery({
+    queryKey: ["github-protect", project.id, me.userId],
+    queryFn: () => api.githubProtection(project.id),
+    enabled: isProtected,
+  });
+  // 저장 뒤 다시 읽으면 폼이 새로 그려지므로 결과 문구는 여기에 둔다
+  const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string }>();
+  if (isProtected && current.isPending) return null;
+  if (current.error) return <p className="error">{(current.error as Error).message}</p>;
+  const initial = current.data?.settings ?? NO_PROTECTION;
+  return (
+    <BranchProtectionForm
+      key={JSON.stringify(initial)}
+      project={project}
+      me={me}
+      initial={initial}
+      exists={!!current.data?.settings}
+      msg={msg}
+      setMsg={setMsg}
+      onSaved={onSaved}
+    />
+  );
+}
+
+type Msg = { kind: "ok" | "error"; text: string } | undefined;
+
+function BranchProtectionForm({
+  project,
+  me,
+  initial,
+  exists,
+  msg,
+  setMsg,
+  onSaved,
+}: {
+  project: Project;
+  me: Member;
+  initial: Protection;
+  exists: boolean;
+  msg: Msg;
+  setMsg: (m: Msg) => void;
+  onSaved: () => void;
+}) {
+  const api = useMemo(() => client(me.userId), [me.userId]);
+  const qc = useQueryClient();
+  const [approvals, setApprovals] = useState(initial.approvals);
+  const [bypass, setBypass] = useState(initial.bypass);
+  const [users, setUsers] = useState(initial.bypass.users.join(", "));
+  const settings: Protection = { approvals, bypass: { ...bypass, users: users.split(/[,\s]+/).filter(Boolean) } };
+  const dirty = !exists || JSON.stringify(settings) !== JSON.stringify(initial);
+  const save = useMutation({
+    mutationFn: () => api.githubProtect(project.id, settings),
+    onSuccess: (r) => {
+      setMsg({ kind: "ok", text: r.created ? "기본 브랜치 보호 규칙을 적용했습니다" : "보호 규칙을 고쳤습니다" });
+      onSaved();
+      void qc.invalidateQueries({ queryKey: ["github-protect", project.id] });
+    },
+    onError: (e: Error) => setMsg({ kind: "error", text: e.message }),
+  });
+  const flag = (k: keyof Omit<Protection["bypass"], "users">, label: string) => (
+    <label>
+      <input type="checkbox" checked={bypass[k]} onChange={(e) => setBypass({ ...bypass, [k]: e.target.checked })} /> {label}
+    </label>
+  );
+  return (
+    <form
+      className="protect-form"
+      aria-label="기본 브랜치 보호"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <h4>기본 브랜치 보호</h4>
+      <p className="hint">기본 브랜치는 PR 을 거쳐야 바뀌고 강제 푸시·삭제가 막힙니다. 이미 쓰던 저장소라면 아래 예외를 먼저 확인하세요.</p>
+      <label className="protect-approvals">
+        PR 승인 수
+        <select aria-label="PR 승인 수" value={approvals} onChange={(e) => setApprovals(Number(e.target.value))}>
+          <option value={0}>0명 - PR 은 거치지만 자기 PR 도 바로 머지 (혼자 쓰는 저장소)</option>
+          <option value={1}>1명</option>
+          <option value={2}>2명</option>
+        </select>
+      </label>
+      <fieldset className="protect-bypass">
+        <legend>규칙을 건너뛸 수 있는 쪽 (main 에 직접 push 해야 하는 경우)</legend>
+        {flag("admins", "저장소 관리자(admin)")}
+        {flag("actions", "GitHub Actions 워크플로 (GITHUB_TOKEN 으로 버전 올리기·릴리스 커밋을 push)")}
+        {flag("deployKeys", "배포 키 (서버·외부 CI 가 배포 키로 push)")}
+        <label className="protect-users">
+          그 밖의 계정 (GitHub 아이디, 쉼표로)
+          <input aria-label="예외 계정" value={users} onChange={(e) => setUsers(e.target.value)} placeholder="예: release-bot, renovate[bot]" />
+        </label>
+      </fieldset>
+      <div className="row">
+        <button className="primary" disabled={!dirty || save.isPending}>
+          {exists ? "보호 설정 저장" : "보호 규칙 적용"}
+        </button>
+        {msg && (
+          <span className={msg.kind === "error" ? "error" : "hint"} role={msg.kind === "error" ? "alert" : "status"}>
+            {msg.text}
+          </span>
+        )}
+      </div>
+    </form>
   );
 }
 
@@ -450,7 +551,7 @@ function TemplateForm({ initial, project, me }: { initial: TicketTemplate; proje
 /** 마지막 웹훅 수신 시각 → "3분 전에 받음" / 안내 */
 function webhookLabel(installs: { lastWebhookAt: string | null }[]): string {
   const last = installs.map((i) => i.lastWebhookAt).filter((x): x is string => !!x).sort().pop();
-  if (!last) return "아직 받은 적 없음 — PR 열림·머지로 티켓 상태가 자동으로 바뀌려면 GitHub App의 Webhook을 켜야 합니다 (README의 '웹훅 중계')";
+  if (!last) return "아직 받은 적 없음 - PR 열림·머지로 티켓 상태가 자동으로 바뀌려면 GitHub App의 Webhook을 켜야 합니다 (README의 '웹훅 중계')";
   const min = Math.round((Date.now() - new Date(last).getTime()) / 60_000);
   return `${min < 1 ? "방금" : min < 60 ? `${min}분 전` : min < 1440 ? `${Math.round(min / 60)}시간 전` : `${Math.round(min / 1440)}일 전`}에 마지막으로 받음`;
 }
@@ -469,6 +570,7 @@ function GithubAppSetup() {
   });
   return (
     <form
+      className="gh-setup"
       aria-label="GitHub App 자동 만들기"
       onSubmit={(e) => {
         e.preventDefault();
@@ -477,7 +579,7 @@ function GithubAppSetup() {
       }}
     >
       <p>
-        <strong>GitHub App 자동 만들기</strong> — 필요한 권한·웹훅·로그인 주소를 채운 App을 GitHub에 만들고, 받은 키를 서버에 암호화해 저장합니다.
+        <strong>GitHub App 자동 만들기</strong> - 필요한 권한·웹훅·로그인 주소를 채운 App을 GitHub에 만들고, 받은 키를 서버에 암호화해 저장합니다.
         GitHub 화면에서 <em>Create GitHub App</em>만 누르면 되고, .env를 고칠 필요가 없습니다. 끝나면 서버가 다시 시작되고 GitHub 로그인으로 바뀝니다.
       </p>
       {err && (
@@ -485,14 +587,14 @@ function GithubAppSetup() {
           {err}
         </p>
       )}
-      <p>
+      <div className="row">
         <input aria-label="처음 설정 코드" placeholder="처음 설정 코드 (서버 창에 표시)" value={code} onChange={(e) => setCode(e.target.value)} required />{" "}
         <input aria-label="내 GitHub 아이디" placeholder="내 GitHub 아이디 (팀장으로 등록)" value={admin} onChange={(e) => setAdmin(e.target.value)} required />{" "}
         <input aria-label="조직 이름" placeholder="조직 이름 (개인 계정이면 비움)" value={owner} onChange={(e) => setOwner(e.target.value)} />{" "}
         <button className="primary" disabled={go.isPending}>
           {go.isPending ? "준비 중…" : "GitHub에서 만들기"}
         </button>
-      </p>
+      </div>
       <p className="hint">처음 설정 코드는 서버를 켠 창, 또는 apps/api/.data/setup-code.txt 에 있습니다 (서버 주인만 설정하도록).</p>
     </form>
   );
