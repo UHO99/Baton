@@ -307,6 +307,40 @@ test("팀장: draft가 main보다 뒤처지면 티켓 상세에서 보이고, 'm
   }
 });
 
+test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언어·명령)가 보인다", async () => {
+  const GH = "http://localhost:4998";
+  const MAIN = "a".repeat(40);
+  const mockCommit = (body: unknown) =>
+    fetch(`${GH}/_mock/commit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  await mockCommit({
+    fullName: "demo-org/shop",
+    files: {
+      "README.md": "shop\n",
+      "docs/guide.md": "안내\n",
+      "backend/pom.xml": "<project><properties><java.version>21</java.version></properties></project>",
+      "backend/mvnw": "",
+      "web/package.json": JSON.stringify({ scripts: { typecheck: "tsc --noEmit", lint: "eslint .", test: "vitest run" } }),
+      "web/pnpm-lock.yaml": "",
+      "ml/requirements.txt": "pytest\nruff\n",
+    },
+    parents: [MAIN],
+    branch: "main",
+  });
+  try {
+    await loginAs("demo-lead");
+    await page.getByRole("button", { name: "설정", exact: true }).click();
+    const parts = page.getByRole("region", { name: "Claude 공통 키트" }).getByRole("region", { name: "폴더별 검사" });
+    await expect(parts.getByRole("listitem")).toHaveCount(3);
+    await expect(parts.getByRole("listitem").nth(0)).toContainText("backend/Java타입 ./mvnw -B -q test-compile");
+    await expect(parts.getByRole("listitem").nth(1)).toContainText("ml/Python린트 ruff check .시험 pytest");
+    await expect(parts.getByRole("listitem").nth(2)).toContainText("web/Node타입 pnpm run typecheck린트 pnpm run lint시험 pnpm run test");
+    await parts.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/kit-parts.png` : "test-results/kit-parts.png" });
+  } finally {
+    await mockCommit({ fullName: "demo-org/shop", sha: MAIN, files: { "README.md": "shop\n", "docs/guide.md": "안내\n" }, branch: "main" });
+  }
+});
+
 test("팀장: 배포 대상을 연결하면, PR 머지 커밋이 든 성공 배포에 티켓이 묶여 배포 탭·보드·상세에 보인다", async () => {
   const DEPLOY = "http://127.0.0.1:4997";
   const MAIN = "a".repeat(40);

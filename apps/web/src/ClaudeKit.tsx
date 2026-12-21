@@ -9,6 +9,8 @@ const ORDER: KitModule[] = ["claude", "githooks", "ci", "pr"];
  * 설정 → Claude 공통 키트. 어느 프로젝트에나 도움이 되는 규칙·스킬·에이전트·안전 훅과 push 전 검사·CI·PR 틀을
  * 연결된 저장소에 PR 로 넣는다. 머지는 사람이 한다. 로컬에서는 cplane kit 으로 같은 것을 넣을 수 있다.
  */
+const STACK_LABEL: Record<string, string> = { node: "Node", python: "Python", go: "Go", rust: "Rust", java: "Java", dotnet: ".NET", ruby: "Ruby", php: "PHP" };
+
 export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const qc = useQueryClient();
@@ -111,6 +113,34 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
               <input aria-label="보호 브랜치" value={branches} onChange={(e) => setBranches(e.target.value)} placeholder="main, develop" />
             </label>
           </div>
+          {!!s.options.parts?.length && (
+            <section className="kit-parts" aria-label="폴더별 검사">
+              <h4>
+                폴더별 검사 <span className="hint">언어가 다른 폴더는 그 폴더에서 따로 검사합니다 (push 전에는 바뀐 폴더만). 넣은 뒤 .claude/kit.json 의 parts 에서 고칠 수 있습니다</span>
+              </h4>
+              <ul>
+                {s.options.parts.map((p) => (
+                  <li key={p.dir}>
+                    <code>{p.dir}/</code>
+                    <span className="kit-stack">{STACK_LABEL[p.stack ?? "node"] ?? p.stack}</span>
+                    <span className="kit-part-cmds">
+                      {[
+                        ["타입", p.checkCommand],
+                        ["린트", p.lintCommand],
+                        ["시험", p.testCommand],
+                      ]
+                        .filter(([, c]) => c)
+                        .map(([k, c]) => (
+                          <span key={k}>
+                            {k} <code>{c}</code>
+                          </span>
+                        ))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <label className="nt-auto">
             <input type="checkbox" checked={dbGuard} onChange={(e) => setDbGuard(e.target.checked)} /> AI 의 DB 쓰기 명령 막기 (마이그레이션 적용·psql 쓰기 등)
           </label>

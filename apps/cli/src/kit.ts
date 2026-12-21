@@ -26,7 +26,11 @@ export function kitCommand(dir: string, flags: Record<string, string | true>, ou
   const list = (d: string) => {
     const p = join(root, d);
     try {
-      return readdirSync(p).filter((n) => statSync(join(p, n)).isFile());
+      // 하위 폴더는 끝에 / 를 붙인다 (여러 언어 저장소의 폴더별 짐작)
+      return readdirSync(p).flatMap((n) => {
+        const st = statSync(join(p, n));
+        return st.isFile() ? [n] : st.isDirectory() ? [`${n}/`] : [];
+      });
     } catch {
       return [];
     }
@@ -49,6 +53,7 @@ export function kitCommand(dir: string, flags: Record<string, string | true>, ou
   } else {
     out(`키트 넣기: ${root}`);
     out(`  짐작: ${opts.stack === "node" || !opts.stack ? opts.packageManager : opts.stack}${opts.hookManager ? ` · 훅 도구 ${opts.hookManager}` : ""} · 타입 검사 ${opts.checkCommand || "(없음)"} · 린트 ${opts.lintCommand || "(없음)"} · 시험 ${opts.testCommand || "(없음)"}${opts.dbGuard ? " · DB 쓰기 막기 켬" : ""}`);
+    for (const p of opts.parts ?? []) out(`  폴더 ${p.dir}/: ${p.stack ?? "node"} · 타입 검사 ${p.checkCommand || "(없음)"} · 린트 ${p.lintCommand || "(없음)"} · 시험 ${p.testCommand || "(없음)"}`);
     for (const f of files) if (f.action !== "same") out(`  ${ACTION[f.action].padEnd(3)} ${f.path}${f.note ? `  - ${f.note}` : ""}`);
     if (!todo.length) out("  바뀌는 파일이 없습니다 (이미 최신).");
   }

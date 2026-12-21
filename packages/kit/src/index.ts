@@ -10,13 +10,15 @@
  * - husky·lefthook 이 git 훅을 맡고 있으면 core.hooksPath 를 바꾸지 않고 그쪽 pre-push 에서 키트 검사를 부른다
  * - 다른 CI 워크플로가 있으면 CI 묶음은 기본으로 빼 둔다 (같은 검사가 두 번 돌지 않게)
  * - Node 가 아닌 저장소(Python·Go·Rust)는 그 언어의 검사 명령과 CI 를 짐작한다. 모노레포는 하위 패키지를 모두 도는 명령을 쓴다
+ * - 여러 언어가 섞인 저장소(backend/ 는 Java, web/ 은 Node 처럼)는 폴더마다 언어를 짐작해 parts 로 둔다.
+ *   push 전 검사는 바뀐 폴더만, CI 는 폴더마다 따로 돈다
  *
  * 쓰는 곳: API(GitHub App 으로 PR 열기), CLI(cplane kit, 로컬 폴더에 바로 쓰기)
  */
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "3";
+export const KIT_VERSION = "4";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -58,10 +60,21 @@ export interface KitOptions {
   dbGuard: boolean;
   /** CI 시험의 시간대 (날짜 버그를 로컬과 같게) */
   timezone: string;
+  /** Node: lock 파일이 없으면 CI 에서 npm ci 대신 npm install */
+  noLockfile?: boolean;
+  /** 루트와 다른 언어의 하위 폴더 (그 폴더에서 따로 검사한다) */
+  parts?: KitPart[];
 }
 
+/** 하위 폴더 하나의 언어·검사 명령 */
+export type KitPart = { dir: string } & Pick<
+  KitOptions,
+  | "stack" | "packageManager" | "pinnedPackageManager" | "nodeVersion" | "noLockfile" | "pythonVersion" | "installCommand" | "javaBuild" | "javaVersion"
+  | "dotnetVersion" | "dotnetGlobalJson" | "rubyVersion" | "phpVersion" | "checkCommand" | "lintCommand" | "testCommand"
+>;
+
 export type Read = (path: string) => string | null;
-/** 폴더 바로 아래 파일 이름들 (없으면 빈 배열) */
+/** 폴더 바로 아래 파일 이름들 (없으면 빈 배열). 하위 폴더는 이름 끝에 / 를 붙여 함께 줄 수 있다 */
 export type List = (dir: string) => string[];
 const noList: List = () => [];
 
@@ -82,8 +95,58 @@ export function otherWorkflows(read: Read, list: List): string[] {
   return list(".github/workflows").filter((n) => /\.ya?ml$/.test(n) && !(n === "ci.yml" && ours));
 }
 
-/** 저장소를 보고 옵션을 짐작한다 */
+/** 이 파일이 있으면 그 폴더는 따로 빌드되는 프로젝트다 */
+export const STACK_MARKERS = [
+  "package.json", "pyproject.toml", "setup.py", "requirements.txt", "go.mod", "Cargo.toml",
+  "pom.xml", "build.gradle", "build.gradle.kts", "global.json", "Gemfile", "composer.json",
+];
+const hasMarker = (read: Read, list: List) => STACK_MARKERS.some((f) => read(f) !== null) || list("").some((f) => /\.(sln|slnx|csproj|fsproj)$/i.test(f));
+/** 프로젝트로 보지 않는 폴더 (의존성·빌드 결과·문서·예제·시험 자료) */
+const SKIP_DIR = /^(\.|_|node_modules$|vendor$|dist$|build$|target$|out$|bin$|obj$|coverage$|docs?$|examples?$|samples?$|fixtures?$|testdata$|tests?$|spec$|third_party$|venv$|env$|tmp$|__)/i;
+const MAX_PARTS = 12;
+
+/** 하위 폴더 이름 (list 가 / 를 붙여 준 것) */
+export const subdirs = (list: List, dir: string) => list(dir).filter((n) => n.endsWith("/")).map((n) => n.slice(0, -1)).filter((n) => !SKIP_DIR.test(n));
+const scoped = (read: Read, list: List, dir: string): [Read, List] => [(p) => read(`${dir}/${p}`), (d) => list(d ? `${dir}/${d}` : dir)];
+
+/**
+ * 따로 검사할 하위 폴더 후보: 맨 위 폴더, 그리고 표시 파일이 없는 맨 위 폴더(apps/·services/ 같은)의 한 단계 아래.
+ * API 는 이 순서대로 파일을 받아 온다 (먼저 1단계의 표시 파일과 목록, 그다음 2단계)
+ */
+export function partCandidates(read: Read, list: List): string[] {
+  const out: string[] = [];
+  for (const d of subdirs(list, "")) {
+    const [r, l] = scoped(read, list, d);
+    if (hasMarker(r, l)) out.push(d);
+    else for (const s of subdirs(list, d)) out.push(`${d}/${s}`);
+  }
+  return out.sort().slice(0, 60);
+}
+
+/** 저장소를 보고 옵션을 짐작한다 (루트, 그리고 루트와 다른 언어의 하위 폴더) */
 export function detect(read: Read, list: List = noList): KitOptions {
+  const root = detectOne(read, list);
+  const rootMarked = hasMarker(read, list);
+  const workspaces = read("pnpm-workspace.yaml") !== null || /"workspaces"\s*:/.test(read("package.json") ?? "");
+  const parts: KitPart[] = [];
+  for (const dir of partCandidates(read, list)) {
+    const [r, l] = scoped(read, list, dir);
+    if (!hasMarker(r, l)) continue;
+    const o = detectOne(r, l);
+    // 루트의 같은 언어 도구가 하위 폴더까지 돈다 (Node 워크스페이스·Maven 모듈·Cargo 워크스페이스·.NET 솔루션…).
+    // 워크스페이스가 아닌 Node 패키지와 따로 go.mod 를 가진 Go 모듈은 루트 명령이 닿지 않아 따로 둔다
+    const covered = o.stack === "node" ? workspaces : o.stack !== "go";
+    if (rootMarked && o.stack === root.stack && covered) continue;
+    if (!o.checkCommand && !o.lintCommand && !o.testCommand) continue;
+    const { modules: _m, protectedBranches: _p, dbGuard: _d, timezone: _t, hookManager: _h, parts: _x, ...rest } = o;
+    parts.push({ dir, ...rest });
+    if (o.dbGuard) root.dbGuard = true;
+    if (parts.length >= MAX_PARTS) break;
+  }
+  return parts.length ? { ...root, parts: parts.sort((x, y) => (x.dir < y.dir ? -1 : 1)) } : root;
+}
+
+function detectOne(read: Read, list: List): KitOptions {
   const pkgRaw = read("package.json");
   let pkg: { scripts?: Record<string, string>; engines?: { node?: string }; packageManager?: string; workspaces?: unknown } = {};
   try {
@@ -95,7 +158,7 @@ export function detect(read: Read, list: List = noList): KitOptions {
   const py = read("pyproject.toml") ?? read("setup.py") ?? read("requirements.txt");
   const pom = read("pom.xml");
   const gradle = read("build.gradle.kts") ?? read("build.gradle");
-  const rootFiles = list("");
+  const rootFiles = list("").filter((n) => !n.endsWith("/"));
   const dotnet = rootFiles.some((f) => /\.(sln|slnx|csproj|fsproj)$/i.test(f)) || read("global.json") !== null;
   const gemfile = read("Gemfile");
   const composer = read("composer.json");
@@ -234,6 +297,7 @@ export function detect(read: Read, list: List = noList): KitOptions {
   const test = pick("test:unit", "test");
   return {
     ...base,
+    ...(pkgRaw !== null && pm === "npm" && read("package-lock.json") === null && read("npm-shrinkwrap.json") === null ? { noLockfile: true } : {}),
     checkCommand: check ? run(pm, check) : all("typecheck"),
     lintCommand: lint ? run(pm, lint) : all("lint"),
     testCommand: test ? (/no test specified/.test(s[test]!) ? "" : run(pm, test)) : all("test"),
@@ -313,6 +377,7 @@ export function kitConfig(o: KitOptions, installed: Record<string, string> = {})
       checkCommand: o.checkCommand,
       lintCommand: o.lintCommand,
       testCommand: o.testCommand,
+      ...(o.parts?.length ? { parts: o.parts.map(kitPartConfig) } : {}),
       dbGuard: o.dbGuard,
       mergeGate: true,
       blockPrToProtected: false,
@@ -324,8 +389,15 @@ export function kitConfig(o: KitOptions, installed: Record<string, string> = {})
   )}\n`;
 }
 
-export function ciWorkflow(o: KitOptions): string {
-  const install = { pnpm: "pnpm install --frozen-lockfile", npm: "npm ci", yarn: "yarn install --frozen-lockfile", bun: "bun install --frozen-lockfile" }[o.packageManager];
+/** kit.json 의 parts 한 줄 (훅이 읽는 것만) */
+const kitPartConfig = (p: KitPart) => ({ dir: p.dir, stack: p.stack, checkCommand: p.checkCommand, lintCommand: p.lintCommand, testCommand: p.testCommand });
+
+const LOCKS: Record<PackageManager, string> = { pnpm: "pnpm-lock.yaml", npm: "package-lock.json", yarn: "yarn.lock", bun: "bun.lock" };
+
+/** CI 의 준비 단계 (dir 이 있으면 그 폴더 기준) */
+function setupSteps(o: Omit<KitPart, "dir">, dir = ""): string[] {
+  const at = (p: string) => (dir ? `${dir}/${p}` : p);
+  const install = o.noLockfile ? "npm install" : { pnpm: "pnpm install --frozen-lockfile", npm: "npm ci", yarn: "yarn install --frozen-lockfile", bun: "bun install --frozen-lockfile" }[o.packageManager];
   const stack = o.stack ?? "node";
   const other: Record<Exclude<Stack, "node">, string[]> = {
     python: [
@@ -335,7 +407,7 @@ export function ciWorkflow(o: KitOptions): string {
       `          python-version: ${JSON.stringify(o.pythonVersion ?? "3.12")}`,
       `      - run: ${o.installCommand ?? "pip install -e ."}`,
     ],
-    go: ["      - uses: actions/checkout@v4", "      - uses: actions/setup-go@v5", "        with:", "          go-version-file: go.mod"],
+    go: ["      - uses: actions/checkout@v4", "      - uses: actions/setup-go@v5", "        with:", `          go-version-file: ${at("go.mod")}`],
     rust: ["      - uses: actions/checkout@v4", "      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable"],
     java: [
       "      - uses: actions/checkout@v4",
@@ -349,7 +421,7 @@ export function ciWorkflow(o: KitOptions): string {
       "      - uses: actions/checkout@v4",
       "      - uses: actions/setup-dotnet@v4",
       "        with:",
-      o.dotnetGlobalJson ? "          global-json-file: global.json" : `          dotnet-version: ${JSON.stringify(o.dotnetVersion ?? "8.0.x")}`,
+      o.dotnetGlobalJson ? `          global-json-file: ${at("global.json")}` : `          dotnet-version: ${JSON.stringify(o.dotnetVersion ?? "8.0.x")}`,
       `      - run: ${o.installCommand ?? "dotnet restore"}`,
     ],
     ruby: [
@@ -358,6 +430,7 @@ export function ciWorkflow(o: KitOptions): string {
       "        with:",
       `          ruby-version: ${JSON.stringify(o.rubyVersion ?? "3.3")}`,
       "          bundler-cache: true",
+      ...(dir ? [`          working-directory: ${dir}`] : []),
     ],
     php: [
       "      - uses: actions/checkout@v4",
@@ -368,23 +441,41 @@ export function ciWorkflow(o: KitOptions): string {
       `      - run: ${o.installCommand ?? "composer install --no-interaction --prefer-dist --no-progress"}`,
     ],
   };
-  const setup = stack !== "node" ? other[stack] : [
+  return stack !== "node" ? other[stack] : [
     "      - uses: actions/checkout@v4",
-    ...(o.packageManager === "pnpm" ? ["      - uses: pnpm/action-setup@v4", ...(o.pinnedPackageManager ? [] : ["        with:", "          version: 10"])] : []),
+    ...(o.packageManager === "pnpm"
+      ? ["      - uses: pnpm/action-setup@v4", ...(o.pinnedPackageManager ? (dir ? ["        with:", `          package_json_file: ${at("package.json")}`] : []) : ["        with:", "          version: 10"])]
+      : []),
     ...(o.packageManager === "bun" ? ["      - uses: oven-sh/setup-bun@v2"] : []),
     "      - uses: actions/setup-node@v4",
     "        with:",
     `          node-version: ${JSON.stringify(o.nodeVersion)}`,
-    ...(o.packageManager === "bun" ? [] : [`          cache: ${o.packageManager}`]),
+    ...(o.packageManager === "bun" || o.noLockfile ? [] : [`          cache: ${o.packageManager}`, ...(dir ? [`          cache-dependency-path: ${at(LOCKS[o.packageManager])}`] : [])]),
     `      - run: ${install}`,
   ];
-  const job = (id: string, name: string, cmd: string, extra: string[] = []) =>
-    cmd ? [`  ${id}:`, `    name: ${name}`, "    runs-on: ubuntu-latest", "    timeout-minutes: 20", "    steps:", ...setup, `      - run: ${cmd}`, ...extra] : [];
-  const jobs = [
-    ...job("typecheck", "타입 검사", o.checkCommand, ["        env:", "          NODE_OPTIONS: --max-old-space-size=4096"]),
-    ...job("lint", "린트", o.lintCommand),
-    ...job("test", "시험", o.testCommand, ["        env:", `          TZ: ${o.timezone}`]),
+}
+
+export function ciWorkflow(o: KitOptions): string {
+  const job = (p: Omit<KitPart, "dir">, dir: string, id: string, name: string, cmd: string, extra: string[] = []) =>
+    cmd
+      ? [
+          `  ${dir ? `${dir.replace(/[^A-Za-z0-9_-]/g, "-")}-` : ""}${id}:`,
+          `    name: ${dir ? `${dir} ` : ""}${name}`,
+          "    runs-on: ubuntu-latest",
+          "    timeout-minutes: 20",
+          ...(dir ? ["    defaults:", "      run:", `        working-directory: ${dir}`] : []),
+          "    steps:",
+          ...setupSteps(p, dir),
+          `      - run: ${cmd}`,
+          ...extra,
+        ]
+      : [];
+  const three = (p: Omit<KitPart, "dir">, dir = "") => [
+    ...job(p, dir, "typecheck", "타입 검사", p.checkCommand, (p.stack ?? "node") === "node" ? ["        env:", "          NODE_OPTIONS: --max-old-space-size=4096"] : []),
+    ...job(p, dir, "lint", "린트", p.lintCommand),
+    ...job(p, dir, "test", "시험", p.testCommand, ["        env:", `          TZ: ${o.timezone}`]),
   ];
+  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir))];
   return [
     "# Control Plane 키트가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).",
     "# 명령은 .claude/kit.json 과 같게 두세요. 시험이 느리면 matrix 로 나눌 수 있습니다 (vitest --shard=${{ matrix.shard }}/4).",
@@ -503,7 +594,9 @@ export function plan(o: KitOptions, read: Read, list: List = noList): PlannedFil
     else if (!cfg) out.push({ path: ".claude/kit.json", text: cfgRaw, action: "skip", note: "JSON 이 아니라 고치지 못했습니다" });
     else {
       const { installed: _old, ...rest } = cfg;
-      const text = `${JSON.stringify({ ...rest, version: KIT_VERSION, installed }, null, 2)}\n`;
+      // 폴더별 검사(parts)는 처음 짐작할 때만 넣는다. 이미 있으면 사람이 고친 것으로 보고 그대로 둔다
+      const parts = rest.parts === undefined && o.parts?.length ? { parts: o.parts.map(kitPartConfig) } : {};
+      const text = `${JSON.stringify({ ...rest, ...parts, version: KIT_VERSION, installed }, null, 2)}\n`;
       out.push({
         path: ".claude/kit.json",
         text,

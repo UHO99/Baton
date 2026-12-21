@@ -489,6 +489,9 @@ export interface KitOptions {
   testCommand: string;
   protectedBranches: string[];
   dbGuard: boolean;
+  stack?: string;
+  /** 루트와 다른 언어의 하위 폴더 (그 폴더에서 따로 검사) */
+  parts?: { dir: string; stack?: string; checkCommand: string; lintCommand: string; testCommand: string }[];
 }
 export interface KitStatus {
   repo: string;

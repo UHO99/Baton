@@ -995,6 +995,13 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .kit-mod > span { display: grid; gap: 2px; }
 .kit-mod b { font-weight: 600; font-size: var(--fs-sm); color: var(--fg); }
 .kit-cmds { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 14px; }
+.kit-parts h4 { margin: 0 0 6px; font-size: var(--fs-sm); font-weight: 600; }
+.kit-parts h4 .hint { display: block; font-weight: 400; margin-top: 2px; }
+.kit-parts ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.kit-parts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--canvas); font-size: 12px; min-width: 0; }
+.kit-stack { font-size: 11px; color: var(--fg-3); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.kit-part-cmds { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); min-width: 0; }
+.kit-part-cmds code { overflow-wrap: anywhere; }
 .kit-files { list-style: none; margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--canvas); max-height: 260px; overflow: auto; display: grid; gap: 4px; font-size: 12px; }
 .kit-files li { display: flex; align-items: baseline; gap: 8px; }
 .kit-act { min-width: 40px; font-size: 11px; color: var(--fg-3); }

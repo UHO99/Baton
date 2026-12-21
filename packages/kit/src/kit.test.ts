@@ -1,7 +1,7 @@
 /** 키트: 옵션 짐작, 파일 계획(합치기·건너뛰기), 그리고 훅이 실제로 막는지 (stdin JSON 으로 실행) */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -9,6 +9,19 @@ import { describe, expect, it } from "vitest";
 import { changes, ciWorkflow, detect, installedVersion, mergeSettings, plan, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
+/** 파일 묶음 → [읽기, 목록(하위 폴더는 끝에 /)] */
+const tree = (files: Record<string, string>): [(p: string) => string | null, (d: string) => string[]] => [
+  reader(files),
+  (d) => {
+    const pre = d ? `${d}/` : "";
+    const names = new Set<string>();
+    for (const p of Object.keys(files).filter((x) => x.startsWith(pre))) {
+      const rest = p.slice(pre.length);
+      names.add(rest.includes("/") ? `${rest.split("/")[0]}/` : rest);
+    }
+    return [...names];
+  },
+];
 const HOOKS = join(__dirname, "..", "files", ".claude", "hooks");
 
 describe("짐작과 계획", () => {
@@ -27,7 +40,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("3");
+    expect(installedVersion(reader(repo))).toBe("4");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -44,7 +57,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "3", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "4", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -145,6 +158,61 @@ describe("짐작과 계획", () => {
     expect(ciWorkflow(laravel)).toContain("shivammathur/setup-php@v2");
     // package.json 에 검사 스크립트가 있으면 Node 가 먼저
     expect(d({ "composer.json": "{}", "package.json": '{ "scripts": { "test": "vitest" } }' }).stack).toBe("node");
+  });
+
+  it("여러 언어가 섞인 저장소: 폴더마다 언어·검사 명령을 짐작하고, CI 는 폴더마다 따로 돈다", () => {
+    const o = detect(
+      ...tree({
+        "README.md": "",
+        "backend/pom.xml": "<project><properties><java.version>17</java.version></properties></project>",
+        "backend/mvnw": "",
+        "web/package.json": JSON.stringify({ scripts: { typecheck: "tsc", test: "vitest run" } }),
+        "web/package-lock.json": "{}",
+        "services/billing/go.mod": "module billing\n",
+        "docs/package.json": JSON.stringify({ scripts: { test: "x" } }),
+        "node_modules/x/package.json": "{}",
+        "tools/README.md": "",
+      }),
+    );
+    expect(o.checkCommand).toBe("");
+    expect(o.parts).toEqual([
+      expect.objectContaining({ dir: "backend", stack: "java", javaVersion: "17", checkCommand: "./mvnw -B -q test-compile", testCommand: "./mvnw -B test" }),
+      expect.objectContaining({ dir: "services/billing", stack: "go", testCommand: "go test ./..." }),
+      expect.objectContaining({ dir: "web", stack: "node", packageManager: "npm", checkCommand: "npm run typecheck", testCommand: "npm run test" }),
+    ]);
+    const y = ciWorkflow(o);
+    expect(y).toContain("  backend-test:\n    name: backend 시험");
+    expect(y).toMatch(/ {2}web-typecheck:[\s\S]*?working-directory: web[\s\S]*?cache-dependency-path: web\/package-lock\.json[\s\S]*?- run: npm ci\n {6}- run: npm run typecheck/);
+    expect(y).toContain("go-version-file: services/billing/go.mod");
+    expect(y).toContain("  services-billing-test:");
+    expect(y).toContain("java-version: \"17\"");
+    const cfg = JSON.parse(plan(o, reader({})).find((f) => f.path === ".claude/kit.json")!.text);
+    expect(cfg.parts.map((x: { dir: string }) => x.dir)).toEqual(["backend", "services/billing", "web"]);
+    expect(cfg.version).toBe("4");
+
+    // Rails + 화면 폴더: 루트는 Ruby, frontend 는 Node 로 따로
+    const rails = detect(...tree({ Gemfile: "gem 'rspec-rails'\n", "frontend/package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "frontend/pnpm-lock.yaml": "" }));
+    expect(rails).toMatchObject({ stack: "ruby", testCommand: "bundle exec rspec", parts: [{ dir: "frontend", packageManager: "pnpm", lintCommand: "pnpm run lint" }] });
+    expect(ciWorkflow(rails)).toContain("cache-dependency-path: frontend/pnpm-lock.yaml");
+    // 루트의 같은 언어 도구가 닿는 폴더는 따로 두지 않는다 (pnpm 워크스페이스·Maven 모듈)
+    expect(detect(...tree({ "package.json": "{}", "pnpm-lock.yaml": "", "pnpm-workspace.yaml": "", "apps/web/package.json": JSON.stringify({ scripts: { test: "v" } }) })).parts).toBeUndefined();
+    expect(detect(...tree({ "pom.xml": "<project/>", "core/pom.xml": "<project/>" })).parts).toBeUndefined();
+    // 워크스페이스가 아닌 Node 루트 + Python 폴더 → Python 만 따로, lock 파일 없으면 npm install
+    const ml = detect(...tree({ "package.json": JSON.stringify({ scripts: { test: "jest" } }), "ml/requirements.txt": "pytest\n" }));
+    expect(ml.parts).toEqual([expect.objectContaining({ dir: "ml", stack: "python", testCommand: "pytest" })]);
+    expect(ciWorkflow(ml)).toMatch(/- run: npm install\n/);
+    // 폴더에 DB 설정이 있으면 DB 쓰기 막기를 켠다
+    expect(detect(...tree({ "api/package.json": JSON.stringify({ scripts: { test: "x" } }), "api/drizzle.config.ts": "" })).dbGuard).toBe(true);
+  });
+
+  it("이미 넣은 kit.json: 폴더별 검사가 없으면 더하고, 있으면 사람이 고친 것으로 두고 건드리지 않는다", () => {
+    const [read, list] = tree({ "api/go.mod": "module a\n", "web/package.json": JSON.stringify({ scripts: { test: "x" } }) });
+    const o = detect(read, list);
+    const add = JSON.parse(plan(o, reader({ ".claude/kit.json": '{"version":"3","checkCommand":"make"}' })).find((f) => f.path === ".claude/kit.json")!.text);
+    expect(add).toMatchObject({ checkCommand: "make", version: "4", parts: [{ dir: "api" }, { dir: "web" }] });
+    const mine = '{"version":"3","parts":[{"dir":"api","testCommand":"make test"}]}';
+    const keep = JSON.parse(plan(o, reader({ ".claude/kit.json": mine })).find((f) => f.path === ".claude/kit.json")!.text);
+    expect(keep.parts).toEqual([{ dir: "api", testCommand: "make test" }]);
   });
 
   it("Windows 의 git 훅은 ./mvnw·vendor/bin/phpunit 을 cmd 가 읽는 모양으로 바꿔 돌린다", async () => {
@@ -251,6 +319,52 @@ describe("훅", { timeout: 30_000 }, () => {
     expect(r.blocked).toBe(true);
     expect(r.err).toContain("error TS2322");
     expect(hook("check-before-commit.mjs", bash("git status", dir)).blocked).toBe(false);
+  });
+
+  it("폴더별 검사: push 전에는 바뀐 폴더의 명령만 그 폴더에서, 커밋 전에는 바뀐 폴더의 타입 검사만 돈다", () => {
+    const mark = (name: string) => `node -e "require('fs').writeFileSync('ran-${name}','')"`;
+    const { dir, g } = repo({
+      protectedBranches: ["main"],
+      checkCommand: mark("root-check"),
+      testCommand: mark("root-test"),
+      parts: [
+        { dir: "web", checkCommand: mark("web-check"), lintCommand: mark("web-lint"), testCommand: mark("web-test") },
+        { dir: "api", checkCommand: mark("api-check"), testCommand: mark("api-test") },
+      ],
+    });
+    mkdirSync(join(dir, "web"));
+    mkdirSync(join(dir, "api"));
+    writeFileSync(join(dir, "web", "a.ts"), "1");
+    writeFileSync(join(dir, "api", "a.go"), "1");
+    writeFileSync(join(dir, ".gitignore"), "ran-*\n");
+    g("add", "-A");
+    g("commit", "-q", "-m", "base");
+    const base = g("rev-parse", "HEAD").toString().trim();
+    writeFileSync(join(dir, "web", "a.ts"), "2");
+    g("add", "-A");
+    // 커밋 전: web 만
+    expect(hook("check-before-commit.mjs", bash('git commit -m "web"', dir)).blocked).toBe(false);
+    expect(["web/ran-web-check", "api/ran-api-check", "ran-root-check"].map((f) => existsSync(join(dir, f)))).toEqual([true, false, false]);
+    g("commit", "-q", "-m", "web");
+    const head = g("rev-parse", "HEAD").toString().trim();
+    const push = () =>
+      spawnSync(process.execPath, [join(__dirname, "..", "files", ".githooks", "pre-push.mjs")], { cwd: dir, input: `refs/heads/feat/x ${head} refs/heads/feat/x ${base}\n`, encoding: "utf8" });
+    const r = push();
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toContain("(web)");
+    expect(["web/ran-web-check", "web/ran-web-lint", "web/ran-web-test"].every((f) => existsSync(join(dir, f)))).toBe(true);
+    expect(["api/ran-api-check", "api/ran-api-test", "ran-root-check", "ran-root-test"].some((f) => existsSync(join(dir, f)))).toBe(false);
+    // 폴더 밖 코드가 바뀌면 루트도, 폴더 명령이 실패하면 push 를 멈춘다
+    writeFileSync(join(dir, "root.ts"), "1");
+    writeFileSync(join(dir, ".claude", "kit.json"), JSON.stringify({ checkCommand: mark("root-check"), parts: [{ dir: "web", testCommand: 'node -e "process.exit(3)"' }] }));
+    writeFileSync(join(dir, "web", "a.ts"), "3");
+    g("add", "-A");
+    g("commit", "-q", "-m", "both");
+    const head2 = g("rev-parse", "HEAD").toString().trim();
+    const r2 = spawnSync(process.execPath, [join(__dirname, "..", "files", ".githooks", "pre-push.mjs")], { cwd: dir, input: `refs/heads/feat/x ${head2} refs/heads/feat/x ${head}\n`, encoding: "utf8" });
+    expect(r2.status).toBe(1);
+    expect(r2.stderr).toContain("web 시험 실패");
+    expect(existsSync(join(dir, "ran-root-check"))).toBe(true);
   });
 
   it("check-sensitive-logging: 민감 값을 로그로 남기는 줄을 막는다", () => {

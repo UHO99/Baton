@@ -212,14 +212,20 @@ export class GithubAppClient {
     fullName: string,
     commitSha: string,
     need?: { paths?: Iterable<string>; dirs?: Iterable<string> },
-  ): Promise<{ tree: string; files: Map<string, string>; modes: Map<string, string>; partial: boolean }> {
+  ): Promise<{ tree: string; files: Map<string, string>; modes: Map<string, string>; partial: boolean; dirs: Set<string> }> {
     type Entry = { path: string; type: string; sha: string; mode: string };
     const token = await this.repoToken(installationId, repoId, false);
     const c = await this.req<{ tree: { sha: string } }>("GET", `/repos/${fullName}/git/commits/${commitSha}`, token);
     const t = await this.req<{ tree: Entry[]; truncated: boolean }>("GET", `/repos/${fullName}/git/trees/${c.tree.sha}?recursive=1`, token);
     if (!t.truncated) {
       const blobs = t.tree.filter((e) => e.type === "blob");
-      return { tree: c.tree.sha, files: new Map(blobs.map((e) => [e.path, e.sha])), modes: new Map(blobs.map((e) => [e.path, e.mode])), partial: false };
+      return {
+        tree: c.tree.sha,
+        files: new Map(blobs.map((e) => [e.path, e.sha])),
+        modes: new Map(blobs.map((e) => [e.path, e.mode])),
+        partial: false,
+        dirs: new Set(t.tree.filter((e) => e.type === "tree").map((e) => e.path)),
+      };
     }
     if (!need) throw new GithubError(422, "저장소 파일이 너무 많아 한 번에 읽을 수 없습니다");
     // 폴더 하나씩 (같은 폴더는 한 번만 받는다)
@@ -242,6 +248,7 @@ export class GithubAppClient {
     };
     const files = new Map<string, string>();
     const modes = new Map<string, string>();
+    const seenDirs = new Set<string>();
     const put = (path: string, e: Entry) => {
       files.set(path, e.sha);
       modes.set(path, e.mode);
@@ -253,10 +260,14 @@ export class GithubAppClient {
         if (e) put(path, e);
       }),
       ...[...(need.dirs ?? [])].map(async (dir) => {
-        for (const e of await ls(dir)) if (e.type === "blob") put(dir ? `${dir}/${e.path}` : e.path, e);
+        for (const e of await ls(dir)) {
+          const full = dir ? `${dir}/${e.path}` : e.path;
+          if (e.type === "blob") put(full, e);
+          else if (e.type === "tree") seenDirs.add(full);
+        }
       }),
     ]);
-    return { tree: c.tree.sha, files, modes, partial: true };
+    return { tree: c.tree.sha, files, modes, partial: true, dirs: seenDirs };
   }
 
   async blob(installationId: number, repoId: number, fullName: string, blobSha: string): Promise<Buffer> {

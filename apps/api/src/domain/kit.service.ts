@@ -4,7 +4,7 @@
  * control-plane/claude-kit 브랜치에 커밋 하나로 올리고 PR 을 연다. 머지는 사람이 한다.
  * 권한: 보기·넣기 모두 repo.manage (팀장).
  */
-import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan, usesHooksPath } from "@cp/kit";
+import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
@@ -27,7 +27,7 @@ export const InstallKit = z.object({
 
 /** 계획에 필요한 파일만 읽는다 */
 const PROBE = [
-  "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lockb", "bun.lock", ".nvmrc",
+  "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lockb", "bun.lock", ".nvmrc", "package-lock.json", "npm-shrinkwrap.json",
   "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "requirements-dev.txt", "uv.lock", ".python-version",
   "go.mod", ".golangci.yml", ".golangci.yaml", ".golangci.toml", "Cargo.toml",
   "pom.xml", "build.gradle", "build.gradle.kts", ".java-version", "global.json",
@@ -37,6 +37,9 @@ const PROBE = [
 ];
 /** 파일 이름 목록이 필요한 폴더 (맨 위: .NET 프로젝트 파일·빌드 래퍼, 다른 CI 워크플로, husky, 시험 폴더) */
 const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec"];
+/** 하위 폴더(여러 언어 저장소)에서 읽는 파일: 언어 짐작에 쓰는 것만 */
+const PART_PROBE = PROBE.filter((p) => !p.includes("/") && !/^(\.?lefthook|\.husky)/.test(p));
+const PART_LIST = ["", "tests", "spec"];
 
 export class KitService {
   constructor(
@@ -66,11 +69,28 @@ export class KitService {
     const { gh, link, ids } = await this.ctx(actor);
     const head = await gh.branchSha(...ids, link.defaultBranch);
     const want = new Set([...PROBE, ...plan({ ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] }, () => null).map((f) => f.path)]);
-    const { files } = await gh.treeOf(...ids, head, { paths: want, dirs: LIST_DIRS });
+    const first = await gh.treeOf(...ids, head, { paths: want, dirs: LIST_DIRS });
+    const files = new Map(first.files);
+    const dirs = new Set(first.dirs);
     const list = (dir: string) => {
       const pre = dir ? `${dir}/` : "";
-      return [...files.keys()].filter((p) => p.startsWith(pre) && !p.slice(pre.length).includes("/")).map((p) => p.slice(pre.length));
+      const direct = (p: string) => p.startsWith(pre) && p.length > pre.length && !p.slice(pre.length).includes("/");
+      return [...[...files.keys()].filter(direct).map((p) => p.slice(pre.length)), ...[...dirs].filter(direct).map((p) => `${p.slice(pre.length)}/`)];
     };
+    // 여러 언어 저장소: 맨 위 폴더, 그리고 표시 파일이 없는 맨 위 폴더의 한 단계 아래에서 언어 짐작 파일을 받는다
+    const exists: Read = (p) => (files.has(p) ? "" : null);
+    const level = async (folders: string[]) => {
+      const paths = folders.flatMap((d) => PART_PROBE.map((p) => `${d}/${p}`));
+      for (const p of paths) want.add(p);
+      if (!first.partial || !folders.length) return;
+      const more = await gh.treeOf(...ids, head, { paths, dirs: folders.flatMap((d) => PART_LIST.map((x) => (x ? `${d}/${x}` : d))) });
+      for (const [k, v] of more.files) files.set(k, v);
+      for (const d of more.dirs) dirs.add(d);
+    };
+    const top = subdirs(list, "").slice(0, 40);
+    await level(top);
+    const marked = (d: string) => STACK_MARKERS.some((m) => exists(`${d}/${m}`) !== null) || list(d).some((f) => /\.(sln|slnx|csproj|fsproj)$/i.test(f));
+    await level(top.filter((d) => !marked(d)).flatMap((d) => subdirs(list, d).map((s) => `${d}/${s}`)).slice(0, 60));
     const text = new Map<string, string>();
     await Promise.all(
       [...want].filter((p) => files.has(p)).map(async (p) => {

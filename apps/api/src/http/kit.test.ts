@@ -110,9 +110,45 @@ describe("공통 키트 PR", () => {
     gh.state.refs[REPO]!.main = "d".repeat(40);
 
     const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
-    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "3", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
+    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "4", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
     const by = Object.fromEntries(st.files.map((f: any) => [f.path, f.action]));
     expect(by).toMatchObject({ "CLAUDE.md": "merge", ".claude/KIT.md": "create", ".githooks/pre-push": "create", ".github/workflows/ci.yml": "create" });
+  });
+
+  it("여러 언어 저장소: 하위 폴더의 언어를 짐작한다 (큰 저장소라 목록이 잘려도 폴더를 하나씩 읽어 같게)", async () => {
+    const main = gh.state.refs[REPO]!.main!;
+    const add = (path: string, text: string) => {
+      const sha = createHash("sha1").update(`mixed:${path}`).digest("hex");
+      gh.state.blobs[sha] = Buffer.from(text).toString("base64");
+      return [path, sha] as const;
+    };
+    const before = gh.state.trees[gh.state.commits[main]!.tree]!;
+    gh.state.trees["f".repeat(40)] = {
+      ...before,
+      ...Object.fromEntries([
+        add("backend/pom.xml", "<project><properties><java.version>21</java.version></properties></project>"),
+        add("backend/mvnw", ""),
+        add("backend/src/main/App.java", "class App {}"),
+        add("services/billing/go.mod", "module billing\n"),
+        add("docs/guide.md", "x"),
+      ]),
+    };
+    gh.state.commits["c".repeat(40)] = { tree: "f".repeat(40), parents: [main], message: "mixed" };
+    gh.state.refs[REPO]!.main = "c".repeat(40);
+    try {
+      const expected = [
+        { dir: "backend", stack: "java", checkCommand: "./mvnw -B -q test-compile" },
+        { dir: "services/billing", stack: "go", testCommand: "go test ./..." },
+      ];
+      const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
+      expect(st.options).toMatchObject({ stack: "node", checkCommand: "pnpm run typecheck", parts: expected });
+      gh.state.truncateTrees = true;
+      const big = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
+      expect(big.options.parts).toMatchObject(expected);
+    } finally {
+      gh.state.truncateTrees = false;
+      gh.state.refs[REPO]!.main = main;
+    }
   });
 
   it("PR 을 열고, 모든 파일이 PR 브랜치에만 들어간다. 다시 누르면 같은 PR", async () => {
@@ -164,7 +200,7 @@ describe("저장소 연결 뒤 한 번에 설정", () => {
     expect(s.protection.suggested).toEqual({ approvals: 1, bypass: { admins: false, actions: true, deployKeys: false, users: [] } });
     expect(s.protection.reasons.join(" ")).toContain("release.yml (git push)");
     expect(s.protection.reasons.join(" ")).not.toContain("tags.yml");
-    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "3", pull: { number: expect.any(Number) } });
+    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "4", pull: { number: expect.any(Number) } });
     expect(s.webhook).toEqual({ lastWebhookAt: null });
   });
 

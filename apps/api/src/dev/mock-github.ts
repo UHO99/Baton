@@ -361,8 +361,13 @@ export async function startMockGithub(
           const flat = state.trees[at.tree]!;
           const modeOf = (path: string) => state.treeModes[at.tree]?.[path] ?? "100644";
           if (u.searchParams.get("recursive") === "1" && !at.prefix) {
-            const tree = Object.entries(flat).map(([path, s]) => ({ path, mode: modeOf(path), type: "blob", sha: s }));
-            return send(res, 200, { sha: id, tree: state.truncateTrees ? tree.slice(0, 1) : tree, truncated: state.truncateTrees });
+            // 실제 GitHub 처럼 폴더(tree)도 함께 준다
+            const folders = new Set(Object.keys(flat).flatMap((path) => path.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))));
+            const tree = [
+              ...[...folders].sort().map((path) => ({ path, mode: "040000", type: "tree", sha: createHash("sha1").update(`${at.tree}:${path}/`).digest("hex") })),
+              ...Object.entries(flat).map(([path, s]) => ({ path, mode: modeOf(path), type: "blob", sha: s })),
+            ];
+            return send(res, 200, { sha: id, tree: state.truncateTrees ? tree.filter((e) => e.type === "blob").slice(0, 1) : tree, truncated: state.truncateTrees });
           }
           // 한 단계만: 바로 아래 파일과 폴더(폴더는 가짜 트리 번호)
           const seen = new Map<string, { path: string; mode: string; type: string; sha: string }>();
