@@ -219,7 +219,7 @@ function MaskRulesCard({ project, me }: { project: Project; me: Member }) {
   );
 }
 
-const STEP_LABEL = { variables: "변수", dev_db_url: "dev DB 주소", ci_token: "CI 토큰", schedule: "파이프라인 일정", workflow: "워크플로" } as const;
+const STEP_LABEL = { variables: "변수", dev_db_url: "dev DB 주소", ci_token: "CI 토큰", schedule: "파이프라인 일정", workflow: "워크플로", pipeline: "파이프라인 등록" } as const;
 const WORKFLOW_LABEL = { installed: "설치됨", outdated: "예전 버전 (다시 설치하면 갱신 PR)", missing: "아직 없음", unknown: "확인 못함" } as const;
 
 /** 팀장: 고객 저장소에 DB 파이프라인을 버튼 한 번으로 (변수·비밀·CI 토큰·워크플로 PR) */
@@ -234,7 +234,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
   useEffect(() => {
     if (!st.data) return;
     setApiUrl((u) => u || st.data.variables?.CPLANE_API_URL || API_BASE);
-    setRunner(st.data.variables?.CP_RUNNER ?? "");
+    setRunner(st.data.runner ?? st.data.variables?.CP_RUNNER ?? "");
   }, [st.data]);
   const install = useMutation({
     mutationFn: () => api.installDbPipeline(project.id, { apiUrl, devDbUrl: devDbUrl || undefined, runner, rotateToken: rotate }),
@@ -248,11 +248,19 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
   const hasDb = s?.secrets?.includes("DEV_DB_URL");
   const local = /\/\/(localhost|127\.0\.0\.1)/.test(apiUrl);
   const gitlab = s?.host === "gitlab";
+  const azure = s?.host === "azure";
   const prLabel = (n: number) => (gitlab ? `MR !${n}` : `PR #${n}`);
+  const runnerName = gitlab ? "GitLab 러너" : azure ? "Azure Pipelines 에이전트" : "GitHub Actions 러너";
   return (
     <section className="card" aria-label="DB 파이프라인 설치">
       <h3>매일 자동으로: DB 파이프라인 설치</h3>
-      {gitlab ? (
+      {azure ? (
+        <p className="hint">
+          버튼 한 번으로 연결된 Azure DevOps 저장소에 파이프라인 파일(매일 03:17·마이그레이션 변경 때 실행)을 PR로 올립니다. PR을 머지한 뒤 <strong>한 번 더 설치</strong>를 누르면
+          파이프라인을 등록하고 그 파이프라인의 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>)와 비밀 변수(<code>CPLANE_TOKEN</code>·<code>DEV_DB_URL</code>)를
+          넣습니다. dev DB 주소는 Azure DevOps 비밀 변수로만 보내고 Control Plane에는 저장하지 않습니다.
+        </p>
+      ) : gitlab ? (
         <p className="hint">
           버튼 한 번으로 연결된 GitLab 프로젝트에 CI/CD 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>), 가림·보호 변수(<code>CPLANE_TOKEN</code>·
           <code>DEV_DB_URL</code>), 매일 03:17 파이프라인 일정을 넣고 파이프라인 파일을 MR로 올립니다. MR을 머지하면 매일 dev DB 구조가 올라오고 가린 덤프가 그 프로젝트에만
@@ -269,7 +277,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
       {s && (
         <ul className="checks" aria-label="설치 상태">
           <li className={s.workflow === "installed" ? "ok" : ""}>
-            {gitlab ? "파이프라인 파일" : "워크플로"}: {WORKFLOW_LABEL[s.workflow]}
+            {gitlab || azure ? "파이프라인 파일" : "워크플로"}: {WORKFLOW_LABEL[s.workflow]}
             {s.pull && (
               <>
                 {" "}
@@ -280,7 +288,19 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
               </>
             )}
           </li>
-          {gitlab && (
+          {azure && (
+            <li className={s.pipeline ? "ok" : ""}>
+              파이프라인:{" "}
+              {s.pipeline ? (
+                <a href={s.pipeline.url} target="_blank" rel="noreferrer">
+                  {s.pipeline.name}
+                </a>
+              ) : (
+                "아직 등록 안 됨"
+              )}
+            </li>
+          )}
+          {(gitlab || azure) && (
             <li className={s.schedule?.active ? "ok" : ""}>
               파이프라인 일정:{" "}
               {s.schedule ? `${s.schedule.cron} (${s.schedule.timezone})${s.schedule.active ? "" : " · 꺼짐"}${s.schedule.nextRunAt ? ` · 다음 ${new Date(s.schedule.nextRunAt).toLocaleString()}` : ""}` : "없음"}
@@ -288,7 +308,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
           )}
           <li className={s.variables?.CPLANE_API_URL && s.variables?.CPLANE_PROJECT ? "ok" : ""}>
             변수: {s.variables ? (s.variables.CPLANE_API_URL ? `${s.variables.CPLANE_API_URL} · ${s.variables.CPLANE_PROJECT ?? "?"}` : "없음") : "확인 못함"}
-            {s.variables?.CP_RUNNER ? ` · 러너 ${s.variables.CP_RUNNER}` : ""}
+            {s.variables?.CP_RUNNER ? ` · ${azure ? "에이전트 풀" : "러너"} ${s.variables.CP_RUNNER}` : ""}
           </li>
           <li className={s.secrets?.includes("CPLANE_TOKEN") ? "ok" : ""}>
             CI 토큰: {!s.secrets ? "확인 못함" : s.secrets.includes("CPLANE_TOKEN") ? "있음" : "없음"}
@@ -312,13 +332,13 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
       >
         <div className="form-rows">
           <label className="lbl" htmlFor="pl-api">
-            Control Plane 주소<small>{gitlab ? "GitLab 러너" : "GitHub Actions 러너"}에서 닿는 주소</small>
+            Control Plane 주소<small>{runnerName}에서 닿는 주소</small>
           </label>
           <div className="ctl">
             <input id="pl-api" aria-label="Control Plane 주소" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://cp.example.com" />
           </div>
           <label className="lbl" htmlFor="pl-db">
-            dev DB 주소<small>{gitlab ? "GitLab 가림·보호 변수로만 보냄" : "GitHub에만 봉인해 보냄"} · 저장 안 함</small>
+            dev DB 주소<small>{gitlab ? "GitLab 가림·보호 변수로만 보냄" : azure ? "Azure DevOps 비밀 변수로만 보냄" : "GitHub에만 봉인해 보냄"} · 저장 안 함</small>
           </label>
           <div className="ctl">
             <input
@@ -332,10 +352,18 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
             />
           </div>
           <label className="lbl" htmlFor="pl-runner">
-            러너<small>dev DB에 닿는 PC</small>
+            {azure ? "에이전트 풀" : "러너"}<small>dev DB에 닿는 PC{azure ? " · 바꾸면 파일 PR" : ""}</small>
           </label>
           <div className="ctl">
-            {gitlab ? (
+            {azure ? (
+              <input
+                id="pl-runner"
+                aria-label="에이전트 풀"
+                value={runner}
+                onChange={(e) => setRunner(e.target.value)}
+                placeholder="비우면 Microsoft 호스팅 · 자체 에이전트면 풀 이름"
+              />
+            ) : gitlab ? (
               <input id="pl-runner" aria-label="러너 태그" value={runner} onChange={(e) => setRunner(e.target.value)} placeholder="비우면 GitLab 러너 · 자체 러너면 그 태그 (예: dev-db)" />
             ) : (
               <select id="pl-runner" aria-label="러너" value={runner} onChange={(e) => setRunner(e.target.value)}>
@@ -347,7 +375,9 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
           </div>
           {local && !runner && (
             <p className="hint full">
-              {gitlab
+              {azure
+                ? "주소가 localhost이면 Microsoft 호스팅 에이전트에서는 닿지 않습니다. 이 PC에 자체 에이전트를 두었다면 그 에이전트 풀 이름을 적으세요."
+                : gitlab
                 ? "주소가 localhost이면 GitLab 러너에서는 닿지 않습니다. 이 PC에 자체 러너를 두었다면 그 러너의 태그를 적으세요."
                 : '주소가 localhost이면 GitHub 러너에서는 닿지 않습니다. 이 PC에 자체 호스팅 러너를 두었다면 "자체 호스팅"을 고르세요.'}
             </p>
@@ -369,8 +399,8 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
       {install.data && (
         <ul className="checks" aria-label="설치 결과" aria-live="polite">
           {install.data.steps.map((x) => (
-            <li key={x.step} className={x.ok ? "ok" : "error"}>
-              {gitlab && x.step === "workflow" ? "파이프라인 파일" : STEP_LABEL[x.step]}: {x.detail}
+            <li key={x.step} className={x.pending ? "" : x.ok ? "ok" : "error"}>
+              {(gitlab || azure) && x.step === "workflow" ? "파이프라인 파일" : STEP_LABEL[x.step]}: {x.detail}
             </li>
           ))}
           {install.data.pull && (
@@ -378,7 +408,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
               <a href={install.data.pull.url} target="_blank" rel="noreferrer">
                 {prLabel(install.data.pull.number)} 열기
               </a>{" "}
-              - 머지하면 설치가 끝납니다
+              - {azure ? "머지한 뒤 설치를 한 번 더 누르세요" : "머지하면 설치가 끝납니다"}
             </li>
           )}
         </ul>

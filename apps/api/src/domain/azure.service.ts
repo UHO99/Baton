@@ -35,7 +35,7 @@ const MERGE_STRATEGY = "Require a merge strategy";
 const BUILD = "Build";
 /** 키트가 넣는 검사 파이프라인 파일과, 등록할 파이프라인 이름 */
 export const AZURE_PIPELINE_FILE = "azure-pipelines.yml";
-const PIPELINE_FOLDER = "\\Control Plane";
+export const PIPELINE_FOLDER = "\\Control Plane";
 const EVENTS = ["git.push", "git.pullrequest.created", "git.pullrequest.updated"] as const;
 
 /** 작업 폴더 이름에도 쓰므로 영문·숫자·._- 만 남긴다 */

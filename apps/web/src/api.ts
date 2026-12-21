@@ -856,7 +856,7 @@ export const AGENT_LABEL: Record<AgentState, string> = {
 
 /** DB 파이프라인 원클릭 설치 */
 export interface DbPipelineStatus {
-  host: "github" | "gitlab";
+  host: "github" | "gitlab" | "azure";
   repo: string;
   project: string;
   workflow: "installed" | "outdated" | "missing" | "unknown";
@@ -866,11 +866,16 @@ export interface DbPipelineStatus {
   ciToken: { createdAt: string; expiresAt: string; lastUsedAt: string | null } | null;
   /** GitLab: 파이프라인 일정 */
   schedule?: { cron: string; timezone: string; nextRunAt: string | null; active: boolean } | null;
+  /** Azure DevOps: 등록한 파이프라인 */
+  pipeline?: { id: number; name: string; url: string } | null;
+  /** 지금 쓰는 자체 러너·에이전트 풀 */
+  runner?: string;
   problems: string[];
 }
 export interface DbPipelineResult {
   ok: boolean;
-  steps: { step: "variables" | "dev_db_url" | "ci_token" | "schedule" | "workflow"; ok: boolean; detail: string }[];
+  /** pending: 아직 할 수 없어 다음 설치 때 하는 단계 (Azure DevOps: PR 머지 뒤) */
+  steps: { step: "variables" | "dev_db_url" | "ci_token" | "schedule" | "workflow" | "pipeline"; ok: boolean; pending?: boolean; detail: string }[];
   pull: { number: number; url: string } | null;
   repo: string;
 }

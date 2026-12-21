@@ -39,7 +39,7 @@ export interface MockAzureState {
   commits: Record<string, { files: Record<string, File>; parents: string[]; message: string; tree: string; author?: { name: string; email: string } }>;
   blobs: Record<string, string>;
   policies: { id: number; isEnabled: boolean; isBlocking: boolean; type: { id: string }; settings: Record<string, any> }[];
-  pipelines: { id: number; name: string; folder: string; path: string; repoId: string }[];
+  pipelines: { id: number; name: string; folder: string; path: string; repoId: string; revision: number; variables: Record<string, { value: string | null; isSecret?: boolean }> }[];
   hooks: { id: string; eventType: string; url: string; headers: string; projectId: string; repository: string }[];
   /** 내 PC 주소로 가는 서비스 훅을 막는다 */
   rejectLocalHooks: boolean;
@@ -220,9 +220,40 @@ export async function startMockAzure(port = 0): Promise<{ url: string; org: stri
         if (!admin) return err(res, 403, "TF50309: needs Edit build pipeline permission");
         const b = await body(req);
         if (state.pipelines.some((p) => p.name === b.name && p.folder === b.folder)) return err(res, 409, "pipeline already exists");
-        const p = { id: ++ids, name: b.name, folder: b.folder, path: b.configuration.path, repoId: b.configuration.repository.id };
+        const p = { id: ++ids, name: b.name, folder: b.folder, path: b.configuration.path, repoId: b.configuration.repository.id, revision: 1, variables: {} };
         state.pipelines.push(p);
         return send(res, 200, { id: p.id, name: p.name, folder: p.folder });
+      }
+
+      // 빌드 정의 (파이프라인 변수). 비밀 값은 GET 에 null 로 나오고, PUT 에 null 로 보내면 secretsSource 가 맞을 때만 옛 값을 지킨다
+      const dm = /^\/_apis\/build\/definitions\/(\d+)$/.exec(rest);
+      if (dm) {
+        const p = state.pipelines.find((x) => x.id === Number(dm[1]));
+        if (!p) return err(res, 404, "definition not found");
+        const view = () => ({
+          id: p.id,
+          name: p.name,
+          revision: p.revision,
+          path: p.folder,
+          process: { type: 2, yamlFilename: p.path },
+          repository: { id: p.repoId, type: "TfsGit" },
+          variables: Object.fromEntries(Object.entries(p.variables).map(([k, v]) => [k, v.isSecret ? { value: null, isSecret: true } : { value: v.value }])),
+        });
+        if (M === "GET") return send(res, 200, view());
+        if (M === "PUT") {
+          if (!admin) return err(res, 403, "TF215106: needs Edit build pipeline permission");
+          const b = await body(req);
+          if (b.revision !== p.revision) return err(res, 409, "TF215032: The definition has been modified (revision mismatch)");
+          // 정의의 다른 칸을 빼먹으면 진짜 Azure 는 지워 버린다: process·repository 가 없으면 거부
+          if (!b.process || !b.repository) return err(res, 400, "process and repository are required");
+          const keep = u.searchParams.get("secretsSourceDefinitionId") === String(p.id) && u.searchParams.get("secretsSourceDefinitionRevision") === String(p.revision);
+          const next: typeof p.variables = {};
+          for (const [k, v] of Object.entries((b.variables ?? {}) as Record<string, { value: string | null; isSecret?: boolean }>))
+            next[k] = v.isSecret && v.value === null ? { value: keep ? (p.variables[k]?.value ?? null) : null, isSecret: true } : { value: v.value, isSecret: !!v.isSecret };
+          p.variables = next;
+          p.revision++;
+          return send(res, 200, view());
+        }
       }
 
       // 저장소

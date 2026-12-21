@@ -153,7 +153,7 @@ function LinkForm({
         />
       </label>
       <p className="hint">
-        Azure DevOps → 사용자 설정 → Personal access tokens 에서 범위 <strong>Code (Read &amp; write)</strong> 로 만드세요. 서비스 훅·브랜치 정책·PR 검사 등록은 토큰 주인이{" "}
+        Azure DevOps → 사용자 설정 → Personal access tokens 에서 범위 <strong>Code (Read &amp; write)</strong> 와 <strong>Build (Read &amp; execute)</strong> 로 만드세요 (Build 는 PR 검사·DB 파이프라인 등록에 씁니다). 서비스 훅·브랜치 정책·PR 검사 등록은 토큰 주인이{" "}
         <strong>프로젝트 관리자</strong>여야 합니다 (아니면 1분마다 직접 확인합니다). 토큰은 서버에 암호화해 두고 화면·기록에는 다시 보이지 않습니다.
       </p>
       <div className="row">

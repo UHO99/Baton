@@ -210,7 +210,7 @@ GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure Dev
 
 GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps 중 저장소 하나만 연결합니다.
 
-1. Azure DevOps → 사용자 설정 → **Personal access tokens**: 범위 **Code (Read & write)** 로 만든다. 서비스 훅·브랜치 정책·PR 검사 등록까지 하려면 토큰 주인이 그 프로젝트의 **프로젝트 관리자**여야 한다.
+1. Azure DevOps → 사용자 설정 → **Personal access tokens**: 범위 **Code (Read & write)** 와 **Build (Read & execute)** 로 만든다 (Build 는 PR 검사·DB 파이프라인을 파이프라인으로 등록할 때 쓴다). 서비스 훅·브랜치 정책·PR 검사 등록까지 하려면 토큰 주인이 그 프로젝트의 **프로젝트 관리자**여야 한다.
 2. 팀장: **설정 → Azure DevOps 저장소**에 조직 주소(`https://dev.azure.com/조직` 또는 사내 컬렉션 주소), 저장소(`프로젝트/저장소` 또는 저장소 주소를 그대로), 토큰을 넣고 **Azure DevOps 연결**. 토큰은 `deploy/secrets.ts` 로 봉인해 두고 화면·감사 로그에는 남기지 않는다.
 3. 연결할 때 서비스 훅 3개(git.push, PR 만들어짐·바뀜 → `<API_PUBLIC_URL>/azure/webhook`, `X-CP-Token` 헤더로 확인)를 만든다. 못 만들면(권한 부족, 내 PC 처럼 Azure 가 닿지 않는 주소) 1분마다 Azure DevOps 를 직접 확인한다.
 
@@ -221,7 +221,8 @@ GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure Dev
 | PR → 티켓 | 브랜치 push → 진행 중, PR 열림(draft 가 아니면) → 리뷰, 완료 → 완료(머지 커밋 기록), 버림 → 진행 중. 같은 이벤트 id 는 한 번만 |
 | 작업 폴더 받기 | Azure DevOps 에는 읽기 전용 배포 토큰이 없어서, 데스크톱·`cplane`·VS Code 는 각자 PC 의 Git 로그인(Git Credential Manager)으로 clone 한다. 연결 토큰은 PC 로 내려가지 않는다 |
 | 키트 | PR 로 넣는다. `azure-pipelines.yml`(Microsoft 호스팅 ubuntu 에이전트에서 언어 이미지를 `docker run`), `.azuredevops/pull_request_template.md`. Azure Repos 는 YAML `pr:` 트리거를 쓰지 않아 `trigger: none` 이고, PR 검사는 위 브랜치 정책으로 건다. CODEOWNERS 는 Azure DevOps 에 없어 넣지 않는다 |
-| 아직 안 됨 (다음 단계) | DB 파이프라인 버튼 설치, 티켓에서 main 합치기, 배포 승인, Azure DevOps 로그인 |
+| DB 파이프라인 | 설정 → DB → 설치: `.azuredevops/control-plane-db.yml`(원본: `docs/db-pipeline-azure.yml`)을 PR 로 올린다. 머지한 뒤 **한 번 더 설치**하면 `\Control Plane` 폴더에 "저장소 - Control Plane DB" 파이프라인을 등록하고 그 파이프라인의 변수(`CPLANE_API_URL`·`CPLANE_PROJECT`)와 비밀 변수(`CPLANE_TOKEN`·`DEV_DB_URL`)를 넣는다 (Azure Pipelines 는 파일이 기본 브랜치에 있어야 등록된다). 매일 03:17 한국 시간(`schedules` cron 은 UTC 라 `17 18 * * *`, `always: true`)과 기본 브랜치의 마이그레이션 push 때 돈다. 자체 에이전트는 풀 이름을 넣으면 파일의 `pool:` 을 고치는 PR 이 열린다. 가린 덤프는 실행 아티팩트로 남고 보관 기간은 프로젝트의 실행 보존 정책을 따른다 |
+| 아직 안 됨 (다음 단계) | 티켓에서 main 합치기, 배포 승인, Azure DevOps 로그인 |
 
 주소는 https 만 받는다 (사내 서버가 http 면 `AZURE_ALLOW_HTTP=1`). 테스트는 가짜 Azure DevOps(`apps/api/src/dev/mock-azure.ts`)로 돌아간다.
 

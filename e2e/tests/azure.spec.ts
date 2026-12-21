@@ -83,7 +83,39 @@ test("Azure DevOps 연결 → 브랜치 정책 → 키트 PR 버튼 → 티켓 d
   expect(Object.keys(shop.branches).some((b) => b.startsWith(`draft/${key}-1`))).toBe(true);
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/azure-ticket.png`, fullPage: false });
 
-  // DB 탭: Azure DevOps 는 아직 버튼 설치가 없다고 알려 준다
+  // DB 탭: 파일 PR → (머지) → 한 번 더 설치하면 파이프라인 등록·변수·비밀 변수
   await page.getByRole("button", { name: "DB", exact: true }).click();
-  await expect(page.getByRole("region", { name: "DB 파이프라인 설치" })).toContainText("Azure DevOps 저장소의 DB 파이프라인은 아직");
+  const pipe = page.getByRole("region", { name: "DB 파이프라인 설치" });
+  await expect(pipe).toContainText("한 번 더 설치");
+  const state = pipe.getByRole("list", { name: "설치 상태" });
+  await expect(state).toContainText("파이프라인 파일: 아직 없음");
+  await expect(state).toContainText("파이프라인: 아직 등록 안 됨");
+  await expect(pipe).toContainText("Azure Pipelines 에이전트에서 닿는 주소");
+  await pipe.getByLabel("Control Plane 주소").fill("https://cp.example.test");
+  await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eAzurePw@db.internal:5432/app");
+  await pipe.getByRole("button", { name: "설치", exact: true }).click();
+  const result = pipe.getByRole("list", { name: "설치 결과" });
+  await expect(result).toContainText(/파이프라인 파일: PR #\d+을 열었습니다/);
+  await expect(result).toContainText("파이프라인 등록: PR 을 머지한 뒤");
+  await expect(result.getByRole("link", { name: /^PR #\d+ 열기$/ })).toBeVisible();
+  const pr = shop.pulls.find((x) => x.sourceRefName === "refs/heads/control-plane/db-pipeline")!;
+  await fetch(`${az.url}/_mock/complete`, { method: "POST", body: JSON.stringify({ id: pr.pullRequestId }) });
+
+  await page.reload();
+  await page.getByRole("button", { name: "DB", exact: true }).click();
+  await expect(state).toContainText("파이프라인 파일: 설치됨");
+  await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eAzurePw@db.internal:5432/app");
+  await pipe.getByRole("button", { name: /설치/ }).click();
+  await expect(result).toContainText("파이프라인 등록: \"\\Control Plane\" 폴더에");
+  await expect(result).toContainText("DEV_DB_URL 비밀 변수를 넣었습니다");
+  await expect(state.getByRole("link", { name: "shop - Control Plane DB" })).toBeVisible();
+  await expect(state).toContainText("17 18 * * * (UTC, 한국 03:17)");
+  await expect(state).toContainText("dev DB 주소: 있음");
+  await expect(page.locator("body")).not.toContainText("E2eAzurePw");
+  const pl = az.state.pipelines.find((p) => p.name === "shop - Control Plane DB")!;
+  expect(pl.variables).toMatchObject({ DEV_DB_URL: { isSecret: true }, CPLANE_TOKEN: { isSecret: true }, CPLANE_PROJECT: { value: key } });
+  if (process.env.SHOT_DIR) {
+    await pipe.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/azure-db-pipeline.png`, fullPage: false });
+  }
 });

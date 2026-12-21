@@ -1,7 +1,7 @@
 /**
  * Azure DevOps REST 7.1 클라이언트 (dev.azure.com · 사내 Azure DevOps Server).
  * 팀장이 넣은 개인 액세스 토큰(PAT)으로 부른다 (Basic, 사용자 이름 없이). 토큰은 DB 에 봉인해 두고 쓸 때만 연다.
- * 필요한 범위: Code (Read & write) + 보호를 걸려면 프로젝트 관리자(브랜치 정책) + 서비스 훅을 만들려면 Service Hooks 편집 권한.
+ * 필요한 범위: Code (Read & write) + Build (Read & execute, 파이프라인 등록·변수) + 보호를 걸려면 프로젝트 관리자(브랜치 정책) + 서비스 훅을 만들려면 Service Hooks 편집 권한.
  */
 import { HostError } from "./errors.js";
 
@@ -81,6 +81,14 @@ export interface AzPolicy {
   isBlocking: boolean;
   type: { id: string; displayName?: string };
   settings: Record<string, any>;
+}
+/** 빌드 정의 (나머지 칸은 받은 그대로 다시 보낸다) */
+export interface AzBuildDefinition {
+  id: number;
+  revision: number;
+  name: string;
+  variables?: Record<string, { value: string | null; isSecret?: boolean; allowOverride?: boolean }>;
+  [k: string]: unknown;
 }
 
 const head = (b: string) => (b.startsWith("refs/") ? b : `refs/heads/${b}`);
@@ -318,6 +326,20 @@ export class AzureClient {
       folder: input.folder,
       configuration: { type: "yaml", path: input.path, repository: { id: input.repoId, name: input.repoName, type: "azureReposGit" } },
     });
+  }
+
+  /** 파이프라인(빌드 정의) 전체. 비밀 변수의 값은 null 로 온다 */
+  buildDefinition(project: string, id: number) {
+    return this.req<AzBuildDefinition>("GET", `/${enc(project)}/_apis/build/definitions/${id}`);
+  }
+
+  /**
+   * 파이프라인 변수 바꾸기. 정의 전체를 revision 과 함께 다시 보낸다.
+   * 값이 null 인 비밀 변수는 secretsSource(같은 정의의 지금 판)에서 옛 값을 가져와 그대로 둔다.
+   */
+  updateBuildDefinition(project: string, def: AzBuildDefinition) {
+    const q = new URLSearchParams({ secretsSourceDefinitionId: String(def.id), secretsSourceDefinitionRevision: String(def.revision) });
+    return this.req<AzBuildDefinition>("PUT", `/${enc(project)}/_apis/build/definitions/${def.id}?${q}`, def);
   }
 
   /** 브랜치의 파일 글 (없으면 null) */

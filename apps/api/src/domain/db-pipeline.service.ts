@@ -12,6 +12,12 @@
  *   2) 가림·보호 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
  *   3) 파이프라인 일정 "Control Plane DB" (매일 03:17 한국 시간, CP_DB_PIPELINE=1)
  *   4) .gitlab/control-plane-db.yml 과 .gitlab-ci.yml 의 include 를 새 브랜치에 넣고 MR
+ *
+ * Azure DevOps 저장소면 (PAT 로):
+ *   1) .azuredevops/control-plane-db.yml (일정·마이그레이션 push 트리거·에이전트 풀이 든 파일) 을 새 브랜치에 넣고 PR
+ *   2) 그 파일이 기본 브랜치에 들어오면 "\Control Plane" 폴더에 파이프라인으로 등록
+ *   3) 그 파이프라인의 변수 CPLANE_API_URL · CPLANE_PROJECT · CP_RUNNER, 비밀 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
+ *   Azure Pipelines 는 파일이 기본 브랜치에 있어야 등록할 수 있어서, PR 을 머지한 뒤 설치를 한 번 더 누른다.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -22,8 +28,10 @@ import type { Db } from "../db/client.js";
 import { GITLAB_DB_FILE, GITLAB_DB_INCLUDE, withDbInclude } from "@cp/kit";
 import { apiTokens, azureLinks, gitlabLinks, projects, repoLinks } from "../db/schema.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
+import { AzureError, type AzBuildDefinition } from "../repo/azure-client.js";
 import { GitlabError } from "../repo/gitlab-client.js";
-import { gitlabClientOf, gitlabHost } from "../repo/host.js";
+import { azureClientOf, azureHost, gitlabClientOf, gitlabHost } from "../repo/host.js";
+import { PIPELINE_FOLDER } from "./azure.service.js";
 import { type Actor, require } from "./access.js";
 import { invalid, notFound } from "./errors.js";
 
@@ -42,6 +50,19 @@ export function workflowTemplate(projectKey: string, host: "github" | "gitlab" =
   if (!existsSync(p)) throw notFound("워크플로 예시 파일이 없습니다");
   return readFileSync(p, "utf8").replaceAll("__PROJECT__", projectKey);
 }
+
+/** Azure DevOps: 파이프라인 파일. 에이전트 풀은 변수로 고를 수 없어 파일에 적는다 */
+export const AZURE_DB_FILE = ".azuredevops/control-plane-db.yml";
+export function azureDbTemplate(projectKey: string, branch: string, runner: string): string {
+  const p = process.env.CP_DB_AZURE_PATH ?? fileURLToPath(new URL("../../../../docs/db-pipeline-azure.yml", import.meta.url));
+  if (!existsSync(p)) throw notFound("파이프라인 예시 파일이 없습니다");
+  return readFileSync(p, "utf8")
+    .replaceAll("__PROJECT__", projectKey)
+    .replaceAll("__BRANCH__", branch)
+    .replace("__POOL__", runner ? `  name: ${runner}` : "  vmImage: ubuntu-latest");
+}
+/** 파이프라인 파일에 적힌 자체 에이전트 풀 (Microsoft 호스팅이면 "") */
+const poolOf = (yml: string | null) => (yml ? (/^pool:\r?\n {2}name: (.+)$/m.exec(yml)?.[1]?.trim() ?? "") : null);
 
 export const SCHEDULE_NAME = "Control Plane DB";
 /** 비밀로 넣는 변수 (가림·보호) */
@@ -73,9 +94,10 @@ export const InstallBody = z.object({
   rotateToken: z.boolean().default(false),
 });
 
-type Step = { step: "variables" | "dev_db_url" | "ci_token" | "schedule" | "workflow"; ok: boolean; detail: string };
+/** pending: 아직 할 수 없어 다음 설치 때 하는 단계 (Azure DevOps: PR 머지 뒤) */
+type Step = { step: "variables" | "dev_db_url" | "ci_token" | "schedule" | "workflow" | "pipeline"; ok: boolean; pending?: boolean; detail: string };
 type Status = {
-  host: "github" | "gitlab";
+  host: "github" | "gitlab" | "azure";
   repo: string;
   project: string;
   workflow: "installed" | "outdated" | "missing" | "unknown";
@@ -83,8 +105,12 @@ type Status = {
   variables: Record<string, string> | null;
   secrets: string[] | null;
   ciToken: { createdAt: string; expiresAt: string; lastUsedAt: string | null } | null;
-  /** GitLab: 파이프라인 일정 */
+  /** GitLab: 파이프라인 일정 · Azure DevOps: 파이프라인 파일의 schedules */
   schedule?: { cron: string; timezone: string; nextRunAt: string | null; active: boolean } | null;
+  /** Azure DevOps: 등록한 파이프라인 */
+  pipeline?: { id: number; name: string; url: string } | null;
+  /** 지금 쓰는 자체 러너·에이전트 풀 ("" 면 호스팅) */
+  runner?: string;
   problems: string[];
 };
 
@@ -100,13 +126,14 @@ export class DbPipelineService {
     return gl ?? null;
   }
 
+  private async azureLink(actor: Actor) {
+    const [az] = await this.db.select().from(azureLinks).where(eq(azureLinks.projectId, actor.projectId));
+    return az ?? null;
+  }
+
   private async ctx(actor: Actor) {
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
-    if (!link) {
-      const [az] = await this.db.select({ p: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.projectId, actor.projectId));
-      if (az) throw invalid("Azure DevOps 저장소의 DB 파이프라인은 아직 여기서 넣지 못합니다. 사용 방법의 cplane 명령을 Azure Pipelines 에서 직접 돌리세요");
-      throw invalid("먼저 설정 → 저장소에서 GitHub 또는 GitLab 저장소를 연결하세요");
-    }
+    if (!link) throw invalid("먼저 설정 → 저장소에서 GitHub·GitLab·Azure DevOps 저장소를 연결하세요");
     if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
     const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, actor.projectId));
     return { gh: this.gh, link, key: p!.key, ids: [link.installationId, link.repoId, link.fullName] as const };
@@ -114,6 +141,11 @@ export class DbPipelineService {
 
   /** GitHub 오류를 사람이 할 일로 */
   private why(e: unknown): string {
+    if (e instanceof AzureError) {
+      if (e.status === 401 || e.status === 403)
+        return `Azure DevOps 가 거부했습니다 (${e.message}). 토큰 범위에 Code (Read & write) 와 Build (Read & execute) 가 있고, 토큰 주인이 이 프로젝트의 파이프라인을 만들고 고칠 수 있는지(프로젝트 관리자 등) 확인하세요`;
+      return `Azure DevOps 오류 ${e.status}: ${e.message}`;
+    }
     if (e instanceof GitlabError) {
       if (e.status === 401 || e.status === 403) return `GitLab 이 거부했습니다 (${e.message}). 액세스 토큰의 역할이 Maintainer 이상이고 범위가 api 인지 확인하세요 (CI/CD 변수·파이프라인 일정은 Maintainer 가 필요합니다)`;
       return `GitLab 오류 ${e.status}: ${e.message}`;
@@ -131,6 +163,8 @@ export class DbPipelineService {
     require(actor, "repo.manage");
     const gl = await this.gitlabLink(actor);
     if (gl) return this.statusGitlab(actor, gl);
+    const az = await this.azureLink(actor);
+    if (az) return this.statusAzure(actor, az);
     const { gh, link, key, ids } = await this.ctx(actor);
     const out: Status = { host: "github", repo: link.fullName, project: key, workflow: "unknown", pull: null, variables: null, secrets: null, ciToken: null, problems: [] };
     const want = workflowTemplate(key);
@@ -342,10 +376,172 @@ export class DbPipelineService {
     return { ok: steps.every((s) => s.ok), steps, pull: pull && { number: pull.number, url: pull.url }, repo: link.fullName };
   }
 
+  /** Azure DevOps: 등록한 DB 파이프라인과 그 정의 (없으면 null) */
+  private static async azurePipeline(az: ReturnType<typeof azureClientOf>, link: typeof azureLinks.$inferSelect) {
+    const name = `${link.repoName} - Control Plane DB`;
+    const found = (await az.pipelines(link.adoProjectId)).find((x) => x.name === name);
+    return { name, found: found ?? null, def: found ? await az.buildDefinition(link.adoProjectId, found.id) : null };
+  }
+
+  private static pipelineUrl(link: typeof azureLinks.$inferSelect, id: number) {
+    return `${link.baseUrl}/${encodeURIComponent(link.adoProject)}/_build?definitionId=${id}`;
+  }
+
+  private async statusAzure(actor: Actor, link: typeof azureLinks.$inferSelect): Promise<Status> {
+    const az = azureClientOf(link);
+    const key = await this.projectKey(actor);
+    const out: Status = { host: "azure", repo: link.fullName, project: key, workflow: "unknown", pull: null, variables: null, secrets: null, ciToken: null, schedule: null, pipeline: null, problems: [] };
+    let file: string | null = null;
+    let def: AzBuildDefinition | null = null;
+    try {
+      const pl = await DbPipelineService.azurePipeline(az, link);
+      def = pl.def;
+      if (pl.found) out.pipeline = { id: pl.found.id, name: pl.found.name, url: DbPipelineService.pipelineUrl(link, pl.found.id) };
+      const vars = def?.variables ?? null;
+      if (vars) {
+        out.variables = Object.fromEntries(Object.entries(vars).filter(([k, v]) => !SECRET_KEYS.includes(k) && !v.isSecret && v.value !== null).map(([k, v]) => [k, v.value!]));
+        out.secrets = Object.keys(vars).filter((k) => SECRET_KEYS.includes(k));
+        const plain = SECRET_KEYS.filter((k) => vars[k] && !vars[k]!.isSecret);
+        if (plain.length) out.problems.push(`${plain.join("·")} 가 비밀 변수가 아닙니다. 파이프라인 → Edit → Variables 에서 "Keep this value secret" 을 켜세요`);
+      }
+    } catch (e) {
+      out.problems.push(`파이프라인: ${this.why(e)}`);
+    }
+    try {
+      file = await az.fileAt(link.adoProjectId, link.repoId, AZURE_DB_FILE, link.defaultBranch);
+      out.runner = def?.variables?.CP_RUNNER?.value ?? poolOf(file) ?? "";
+      out.workflow = file === null ? "missing" : file === azureDbTemplate(key, link.defaultBranch, out.runner) ? "installed" : "outdated";
+    } catch (e) {
+      out.problems.push(`파이프라인 파일: ${this.why(e)}`);
+    }
+    try {
+      out.pull = await azureHost(link, az).findPull(PIPELINE_BRANCH, link.defaultBranch);
+    } catch {
+      /* PR 을 못 읽어도 나머지는 보여 준다 */
+    }
+    if (file !== null) out.schedule = { cron: "17 18 * * *", timezone: "UTC, 한국 03:17", nextRunAt: null, active: !!out.pipeline };
+    if (file !== null && !out.pipeline && !out.problems.length) out.problems.push(`${AZURE_DB_FILE} 는 ${link.defaultBranch}에 있지만 파이프라인으로 등록되지 않았습니다. 설치를 한 번 더 누르세요`);
+    out.ciToken = await this.ciTokenInfo(actor, link.fullName);
+    return out;
+  }
+
+  private async installAzure(actor: Actor, link: typeof azureLinks.$inferSelect, input: z.infer<typeof InstallBody>) {
+    const az = azureClientOf(link);
+    const host = azureHost(link, az);
+    const p = link.adoProjectId;
+    const key = await this.projectKey(actor);
+    const steps: Step[] = [];
+    let pull: { number: number; url: string; created: boolean } | null = null;
+
+    // 지금 상태: 기본 브랜치의 파일, 등록한 파이프라인
+    let cur: string | null;
+    let pl: Awaited<ReturnType<typeof DbPipelineService.azurePipeline>>;
+    try {
+      [cur, pl] = await Promise.all([az.fileAt(p, link.repoId, AZURE_DB_FILE, link.defaultBranch), DbPipelineService.azurePipeline(az, link)]);
+    } catch (e) {
+      return { ok: false, steps: [{ step: "workflow" as const, ok: false, detail: this.why(e) }], pull: null, repo: link.fullName };
+    }
+    const runner = input.runner ?? pl.def?.variables?.CP_RUNNER?.value ?? poolOf(cur) ?? "";
+    const want = azureDbTemplate(key, link.defaultBranch, runner);
+
+    // 1) 파이프라인 파일: 새 브랜치에 넣고 PR (풀을 바꿨으면 파일도 바뀐다)
+    try {
+      if (cur === want) steps.push({ step: "workflow", ok: true, detail: `${AZURE_DB_FILE} 가 이미 ${link.defaultBranch}에 있습니다` });
+      else {
+        const base = await host.branchSha(link.defaultBranch);
+        await host.createBranch(PIPELINE_BRANCH, base);
+        const head = await host.branchSha(PIPELINE_BRANCH);
+        if ((await az.fileAt(p, link.repoId, AZURE_DB_FILE, PIPELINE_BRANCH)) !== want)
+          await host.commitChanges({
+            branch: PIPELINE_BRANCH,
+            baseSha: head,
+            base: await host.treeOf(head),
+            message: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+            author: { name: "Control Plane", email: "control-plane@users.noreply.dev.azure.com" },
+            changes: [{ path: AZURE_DB_FILE, contentBase64: Buffer.from(want).toString("base64") }],
+          });
+        pull = await host.openPull({
+          head: PIPELINE_BRANCH,
+          base: link.defaultBranch,
+          title: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+          body: [
+            "Control Plane이 만든 PR입니다. 머지하면 매일 03:17(한국 시간)과 기본 브랜치의 마이그레이션 변경 때:",
+            "1. dev DB 구조(데이터 없음)를 Control Plane에 올리고 (ERD·드리프트 기준)",
+            "2. 개인정보를 가린 덤프를 그 실행의 아티팩트로만 남깁니다.",
+            "",
+            `머지한 뒤 Control Plane 설정 → DB → "설치"를 한 번 더 누르면 "${PIPELINE_FOLDER}" 폴더에 파이프라인을 등록하고 변수(CPLANE_API_URL, CPLANE_PROJECT)와 비밀 변수(CPLANE_TOKEN, DEV_DB_URL)를 넣습니다.`,
+            runner ? `에이전트 풀: ${runner} (자체 에이전트)` : "에이전트: Microsoft 호스팅 ubuntu-latest",
+          ].join("\n"),
+        });
+        steps.push({ step: "workflow", ok: true, detail: `PR #${pull.number}${pull.created ? "을 열었습니다" : "이 이미 열려 있습니다"}. 머지한 뒤 설치를 한 번 더 누르세요` });
+      }
+    } catch (e) {
+      steps.push({ step: "workflow", ok: false, detail: this.why(e) });
+    }
+
+    // 2) 파이프라인 등록 (파일이 기본 브랜치에 있어야 한다)
+    let def = pl.def;
+    if (pl.found) steps.push({ step: "pipeline", ok: true, detail: `"${pl.name}" 파이프라인이 이미 있습니다` });
+    else if (cur === null) {
+      steps.push({ step: "pipeline", ok: true, pending: true, detail: `PR 을 머지한 뒤 설치를 한 번 더 누르면 "${pl.name}" 파이프라인을 등록합니다` });
+    } else {
+      try {
+        const made = await az.createPipeline(p, { name: pl.name, folder: PIPELINE_FOLDER, path: `/${AZURE_DB_FILE}`, repoId: link.repoId, repoName: link.repoName });
+        def = await az.buildDefinition(p, made.id);
+        steps.push({ step: "pipeline", ok: true, detail: `"${PIPELINE_FOLDER}" 폴더에 "${pl.name}" 파이프라인을 등록했습니다` });
+      } catch (e) {
+        steps.push({ step: "pipeline", ok: false, detail: this.why(e) });
+      }
+    }
+
+    // 3) 변수·비밀 변수 (파이프라인이 있어야 넣을 곳이 있다). 받은 dev DB 주소는 저장하지 않는다
+    if (!def) {
+      const wait = "파이프라인을 등록한 뒤 넣습니다";
+      steps.push({ step: "variables", ok: true, pending: true, detail: wait });
+      if (input.devDbUrl) steps.push({ step: "dev_db_url", ok: true, pending: true, detail: `${wait}. 넣지 않았으니 그때 dev DB 주소를 다시 넣어 주세요` });
+      steps.push({ step: "ci_token", ok: true, pending: true, detail: wait });
+    } else {
+      const tokenName = `${CI_TOKEN_NAME} ${link.fullName}`;
+      const old = await this.db
+        .select({ id: apiTokens.id })
+        .from(apiTokens)
+        .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, tokenName), isNull(apiTokens.revokedAt)));
+      const vars = { ...(def.variables ?? {}) };
+      const fresh = input.rotateToken || !vars.CPLANE_TOKEN || !old.length ? await this.auth.createApiToken(actor.userId, tokenName, 180) : null;
+      vars.CPLANE_API_URL = { value: input.apiUrl, allowOverride: false };
+      vars.CPLANE_PROJECT = { value: key, allowOverride: false };
+      if (runner) vars.CP_RUNNER = { value: runner, allowOverride: false };
+      else delete vars.CP_RUNNER;
+      if (input.devDbUrl) vars.DEV_DB_URL = { value: input.devDbUrl, isSecret: true, allowOverride: false };
+      if (fresh) vars.CPLANE_TOKEN = { value: fresh.token, isSecret: true, allowOverride: false };
+      try {
+        await az.updateBuildDefinition(p, { ...def, variables: vars });
+        if (fresh) for (const o of old) await this.auth.revokeApiToken(actor.userId, { id: o.id }).catch(() => undefined);
+        steps.push({ step: "variables", ok: true, detail: `CPLANE_API_URL=${input.apiUrl} · CPLANE_PROJECT=${key}${runner ? ` · CP_RUNNER=${runner}` : ""} (파이프라인 변수)` });
+        if (input.devDbUrl) steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 비밀 변수를 넣었습니다 (Control Plane에는 저장하지 않음)" });
+        steps.push({
+          step: "ci_token",
+          ok: true,
+          detail: fresh ? `CPLANE_TOKEN 비밀 변수를 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일${old.length ? ", 예전 자동 토큰 폐기" : ""})` : "CPLANE_TOKEN 비밀 변수가 이미 있습니다 (바꾸려면 '토큰 새로 만들기')",
+        });
+      } catch (e) {
+        if (fresh) await this.auth.revokeApiToken(actor.userId, { id: fresh.id }).catch(() => undefined);
+        const why = this.why(e);
+        steps.push({ step: "variables", ok: false, detail: why });
+        if (input.devDbUrl) steps.push({ step: "dev_db_url", ok: false, detail: why });
+        steps.push({ step: "ci_token", ok: false, detail: why });
+      }
+      if (!vars.DEV_DB_URL) steps.push({ step: "dev_db_url", ok: false, detail: "DEV_DB_URL 이 없습니다. dev DB 주소를 넣고 다시 설치하세요" });
+    }
+    return { ok: steps.every((s) => s.ok), steps, pull: pull && { number: pull.number, url: pull.url }, repo: link.fullName };
+  }
+
   async install(actor: Actor, input: z.infer<typeof InstallBody>) {
     require(actor, "repo.manage");
     const gitlab = await this.gitlabLink(actor);
     if (gitlab) return this.installGitlab(actor, gitlab, input);
+    const azure = await this.azureLink(actor);
+    if (azure) return this.installAzure(actor, azure, input);
     const { gh, link, key, ids } = await this.ctx(actor);
     const steps: Step[] = [];
     let pull: { number: number; url: string; created: boolean } | null = null;

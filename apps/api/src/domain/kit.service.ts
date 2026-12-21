@@ -57,7 +57,7 @@ export class KitService {
       if (e.host === "GitLab" && (e.status === 401 || e.status === 403))
         return `GitLab 토큰 권한이 모자랍니다 (${e.message}). 범위 api, 역할 Developer 이상인 토큰으로 다시 연결하세요`;
       if (e.host === "Azure DevOps" && (e.status === 401 || e.status === 403))
-        return `Azure DevOps 토큰 권한이 모자랍니다 (${e.message}). 범위 Code (Read & write) 인 토큰으로 다시 연결하세요`;
+        return `Azure DevOps 토큰 권한이 모자랍니다 (${e.message}). 범위 Code (Read & write)·Build (Read & execute) 인 토큰으로 다시 연결하세요`;
       if (e.status === 403 || (e.status === 422 && /not granted/i.test(e.message)))
         return `GitHub App 권한이 모자랍니다 (${e.message}). App 설정에서 Contents·Pull requests·Workflows 를 Read and write 로 켜고 설치 화면에서 수락하세요`;
       return `${e.host} 오류 ${e.status}: ${e.message}`;

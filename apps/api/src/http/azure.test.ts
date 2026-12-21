@@ -386,9 +386,96 @@ describe("clone · 키트 · 끊기", () => {
     expect((await call(LEAD, "GET", `/projects/${P}/kit`)).json.pull).toMatchObject({ number: p.pullRequestId });
   });
 
-  it("DB 파이프라인은 아직 Azure DevOps 를 지원하지 않는다고 알려 준다", async () => {
-    const r = await call(LEAD, "GET", `/projects/${P}/db/pipeline`);
-    expect(r.json.message ?? "").toContain("Azure DevOps");
+  it("DB 파이프라인: 파일 PR → 머지 → 다시 설치하면 파이프라인 등록·변수·비밀 변수. dev DB 주소는 어디에도 남기지 않는다", async () => {
+    const DEV_DB = "postgres://ro:AzSecretPw@db.internal:5432/app";
+    const FILE = ".azuredevops/control-plane-db.yml";
+    const status = async () => (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
+    const install = async (body: Record<string, unknown>) => (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test", ...body })).json;
+    const ciTokens = () => db.select().from(schema.apiTokens).where(eq(schema.apiTokens.userId, LEAD)).then((r) => r.filter((t) => t.name.startsWith("ci-db") && !t.revokedAt));
+    const step = (r: any, s: string) => r.steps.find((x: any) => x.step === s);
+
+    expect(await status()).toMatchObject({ host: "azure", repo: "Shop-App/shop", workflow: "missing", pipeline: null, schedule: null });
+
+    // 1) 처음: 파일만 PR 로. 파이프라인이 아직 없어 변수·토큰은 넣지 않고(토큰도 만들지 않는다), dev DB 주소는 다시 넣으라고
+    const a = await install({ devDbUrl: DEV_DB });
+    expect(step(a, "workflow")).toMatchObject({ ok: true, detail: expect.stringMatching(/^PR #\d+을 열었습니다/) });
+    expect(step(a, "pipeline").detail).toContain("머지한 뒤");
+    expect(step(a, "dev_db_url").detail).toContain("다시 넣어");
+    expect(az.state.pipelines.some((p) => p.name === "shop - Control Plane DB")).toBe(false);
+    expect(await ciTokens()).toHaveLength(0);
+    const pr = shop().pulls.find((x) => x.sourceRefName === "refs/heads/control-plane/db-pipeline")!;
+    const yml = fileAt("control-plane/db-pipeline", FILE)!;
+    expect(yml).toContain('  - cron: "17 18 * * *"');
+    expect(yml).toContain("    always: true");
+    expect(yml).toContain("pool:\n  vmImage: ubuntu-latest\n");
+    expect(yml).toContain("CPLANE_PROJECT : 프로젝트 키 (PRJ)");
+    expect(yml).toMatch(/branches:\n {4}include:\n {6}- main\n/);
+    expect(yml).toContain("          DEV_DB_URL: $(DEV_DB_URL)");
+    expect(yml).not.toContain("__");
+
+    // 2) 머지한 뒤 다시: 파이프라인을 \Control Plane 에 등록하고 변수·비밀 변수를 넣는다
+    await fetch(`${az.url}/_mock/complete`, { method: "POST", body: JSON.stringify({ id: pr.pullRequestId }) });
+    const mid = await status();
+    expect(mid).toMatchObject({ workflow: "installed", pipeline: null });
+    expect(mid.problems.join()).toContain("한 번 더");
+    const b = await install({ devDbUrl: DEV_DB });
+    expect(b.ok).toBe(true);
+    expect(step(b, "pipeline").detail).toContain("등록했습니다");
+    const pl = az.state.pipelines.find((p) => p.name === "shop - Control Plane DB")!;
+    expect(pl).toMatchObject({ folder: "\\Control Plane", path: `/${FILE}` });
+    expect(pl.variables).toMatchObject({
+      CPLANE_API_URL: { value: "https://cp.example.test", isSecret: false },
+      CPLANE_PROJECT: { value: "PRJ" },
+      DEV_DB_URL: { value: DEV_DB, isSecret: true },
+      CPLANE_TOKEN: { isSecret: true },
+    });
+    expect(pl.variables.CP_RUNNER).toBeUndefined();
+    expect(await ciTokens()).toHaveLength(1);
+    const token1 = pl.variables.CPLANE_TOKEN!.value;
+
+    // 3) 주소 없이 다시: 비밀 변수는 그대로 (secretsSource 로 옛 값을 지킨다), 토큰도 그대로
+    const c = await install({});
+    expect(step(c, "ci_token").detail).toContain("이미 있습니다");
+    expect(pl.variables.DEV_DB_URL!.value).toBe(DEV_DB);
+    expect(pl.variables.CPLANE_TOKEN!.value).toBe(token1);
+    const s = await status();
+    expect(s).toMatchObject({
+      workflow: "installed",
+      pipeline: { id: pl.id, name: "shop - Control Plane DB", url: `${az.org}/Shop%20App/_build?definitionId=${pl.id}` },
+      variables: { CPLANE_API_URL: "https://cp.example.test", CPLANE_PROJECT: "PRJ" },
+      schedule: { cron: "17 18 * * *", active: true },
+      runner: "",
+      problems: [],
+    });
+    expect(s.secrets.sort()).toEqual(["CPLANE_TOKEN", "DEV_DB_URL"]);
+
+    // 4) 자체 에이전트 풀로 바꾸면 파일 PR 이 다시 열리고, 토큰을 새로 만들면 예전 것은 폐기
+    const d = await install({ runner: "dev-db", rotateToken: true });
+    expect(step(d, "workflow").detail).toMatch(/^PR #\d+/);
+    expect(fileAt("control-plane/db-pipeline", FILE)).toContain("pool:\n  name: dev-db\n");
+    expect(pl.variables.CP_RUNNER).toMatchObject({ value: "dev-db" });
+    expect(pl.variables.CPLANE_TOKEN!.value).not.toBe(token1);
+    expect(await ciTokens()).toHaveLength(1);
+    expect((await status())).toMatchObject({ workflow: "outdated", runner: "dev-db" });
+
+    // dev DB 주소는 응답·감사 로그·Control Plane DB 어디에도 없다
+    const dump = JSON.stringify([a, b, c, d, s, await db.select().from(schema.auditLogs), await db.select().from(schema.azureLinks)]);
+    expect(dump).not.toContain("AzSecretPw");
+    expect(dump).not.toContain(token1!);
+  });
+
+  it("DB 파이프라인: 기여자 토큰이면 파이프라인 등록에서 무엇이 모자란지 알려 준다", async () => {
+    const [row] = await db.select().from(schema.azureLinks).where(eq(schema.azureLinks.projectId, P));
+    const { seal } = await import("../deploy/secrets.js");
+    const saved = az.state.pipelines.splice(0);
+    await db.update(schema.azureLinks).set({ tokenSealed: seal(AZ_CONTRIB) }).where(eq(schema.azureLinks.projectId, P));
+    try {
+      const r = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test", runner: "" })).json;
+      expect(r.steps.find((x: any) => x.step === "pipeline")).toMatchObject({ ok: false, detail: expect.stringContaining("Build (Read & execute)") });
+    } finally {
+      az.state.pipelines.push(...saved);
+      await db.update(schema.azureLinks).set({ tokenSealed: row!.tokenSealed }).where(eq(schema.azureLinks.projectId, P));
+    }
   });
 
   it("끊으면 서비스 훅을 지우고 연결을 없앤다", async () => {
