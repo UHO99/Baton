@@ -179,7 +179,7 @@ export interface NewDevAccount {
   note: string;
   secret: string;
 }
-export type DeployProvider = "vercel" | "render" | "fake";
+export type DeployProvider = "vercel" | "render" | "netlify" | "github" | "fake";
 export interface DeployTarget {
   id: string;
   projectId: string;
@@ -233,7 +233,7 @@ export interface Deployment {
 }
 export interface TicketDeploys {
   merged: boolean;
-  targets: { id: string; name: string; environment: string; deployedAt: string | null; url: string | null }[];
+  targets: { id: string; name: string; environment: string; provider?: DeployProvider; deployedAt: string | null; url: string | null }[];
 }
 export interface AuditEntry {
   id: string;

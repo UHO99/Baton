@@ -93,6 +93,9 @@ export async function fetchLogs(bases: DeployBases, t: TargetRef, token: string 
         return { at: l.timestamp, level: lv && toLevel(lv) !== "info" ? toLevel(lv) : guessLevel(l.message, "info"), message: l.message, deployment: null, source: build ? "build" : "runtime" };
       });
     }
+    case "netlify":
+    case "github":
+      throw new DeployError(400, "이 플랫폼의 로그는 아직 볼 수 없습니다 (Vercel·Render 만)");
     case "vercel": {
       let id = q.deployment;
       if (!id) {

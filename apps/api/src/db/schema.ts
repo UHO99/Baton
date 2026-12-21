@@ -214,7 +214,7 @@ export const deployTargets = pgTable(
     projectId: uuid("project_id").notNull().references(() => projects.id),
     name: text("name").notNull(),
     environment: text("environment", { enum: ["dev", "prod"] }).notNull(),
-    provider: text("provider", { enum: ["vercel", "render", "fake"] }).notNull(),
+    provider: text("provider", { enum: ["vercel", "render", "netlify", "github", "fake"] }).notNull(),
     /** Vercel 프로젝트 ID·Render 서비스 ID·가짜 서버의 대상 이름 */
     externalId: text("external_id").notNull(),
     /** Vercel 팀 ID (선택) */

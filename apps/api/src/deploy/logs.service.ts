@@ -14,6 +14,9 @@ import { open } from "./secrets.js";
 import { type DeployBases, DeployError } from "./adapters.js";
 import { fetchLogs, type LogLine, maskLog } from "./logs.js";
 
+/** 로그를 읽어 올 수 있는 플랫폼 */
+export const LOG_PROVIDERS = ["vercel", "render", "fake"] as const;
+
 export const LogsQuery = z.object({
   since: z.iso.datetime({ offset: true }).optional(),
   until: z.iso.datetime({ offset: true }).optional(),
@@ -54,7 +57,8 @@ export class LogsService {
   async targets(actor: Actor) {
     const rows = await this.db.select().from(deployTargets).where(eq(deployTargets.projectId, actor.projectId));
     return rows
-      .filter((t) => canViewLogs(actor.role, t.environment))
+      // 로그를 읽을 수 있는 플랫폼만 (Netlify·GitHub Actions 는 배포 기록만)
+      .filter((t) => canViewLogs(actor.role, t.environment) && (LOG_PROVIDERS as readonly string[]).includes(t.provider))
       .map((t) => ({ id: t.id, name: t.name, environment: t.environment, provider: t.provider }));
   }
 

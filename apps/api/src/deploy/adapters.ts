@@ -2,6 +2,9 @@
  * 배포 플랫폼 어댑터: 플랫폼마다 다른 배포 목록을 한 모양(RemoteDeploy)으로 바꾼다.
  * - Vercel: GET /v6/deployments?projectId=…   (토큰: Vercel 계정 토큰)
  * - Render: GET /v1/services/{id}/deploys      (토큰: Render API 키)
+ * - Netlify: GET /api/v1/sites/{id}/deploys    (토큰: Netlify 개인 접근 토큰)
+ * - GitHub Actions: 연결한 저장소의 배포 워크플로 실행 (토큰 없이 GitHub App 으로. deploy.service 가 직접 읽는다)
+ *   Fly.io·AWS·GCP·쿠버네티스처럼 워크플로로 배포하는 곳은 모두 이것으로 본다
  * - fake:   GET {FAKE_DEPLOY_URL}/deployments?target=…  (실제 플랫폼 없이 성공·실패·지연을 재현하는 가짜 서버)
  * 기본 주소는 환경변수로 바꿀 수 있다 (테스트·사내 프록시).
  */
@@ -16,10 +19,16 @@ export interface RemoteDeploy {
   startedAt: Date;
 }
 
+export const PROVIDERS = ["vercel", "render", "netlify", "github", "fake"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+/** 토큰 없이 쓰는 플랫폼 */
+export const TOKENLESS: Provider[] = ["github", "fake"];
+
 export interface TargetRef {
-  provider: "vercel" | "render" | "fake";
+  provider: Provider;
   externalId: string;
   teamId: string | null;
+  environment?: string;
 }
 
 export class DeployError extends Error {
@@ -35,12 +44,15 @@ export interface DeployBases {
   vercel: string;
   render: string;
   fake: string;
+  netlify?: string;
 }
+const netlifyBase = (b: DeployBases) => b.netlify ?? "https://api.netlify.com";
 
 export function readDeployBases(env: NodeJS.ProcessEnv = process.env): DeployBases {
   return {
     vercel: env.VERCEL_API_BASE ?? "https://api.vercel.com",
     render: env.RENDER_API_BASE ?? "https://api.render.com",
+    netlify: env.NETLIFY_API_BASE ?? "https://api.netlify.com",
     fake: env.FAKE_DEPLOY_URL ?? "http://localhost:4397",
   };
 }
@@ -67,6 +79,31 @@ const RENDER: Record<string, DeployStatus> = {
   canceled: "canceled",
 };
 
+const NETLIFY: Record<string, DeployStatus> = {
+  new: "queued",
+  pending_review: "queued",
+  accepted: "queued",
+  enqueued: "queued",
+  retrying: "queued",
+  building: "building",
+  uploading: "building",
+  uploaded: "building",
+  preparing: "building",
+  prepared: "building",
+  processing: "building",
+  processed: "building",
+  ready: "ready",
+  error: "error",
+  rejected: "canceled",
+};
+
+/** GitHub Actions 실행 → 배포 상태 */
+export function runStatus(status: string, conclusion: string | null): DeployStatus {
+  if (status !== "completed") return status === "in_progress" ? "building" : "queued";
+  if (conclusion === "success") return "ready";
+  if (conclusion === "cancelled" || conclusion === "skipped") return "canceled";
+  return "error";
+}
 
 /** Vercel 팀 지정: team_… 이면 teamId, 아니면 팀 주소 이름(slug, vercel.com/<slug>/…)으로 본다 */
 export function setVercelTeam(u: URL, team: string | null) {
@@ -94,7 +131,10 @@ export async function platformMessage(res: Response): Promise<string> {
 /** 401·403일 때 무엇을 확인할지 */
 export function authHint(url: string, status: number, detail: string): string {
   const vercel = /vercel/i.test(url) || url.includes("/v6/deployments") || url.includes("/v3/deployments");
-  const tips = vercel
+  const netlify = /netlify/i.test(url) || url.includes("/api/v1/sites");
+  const tips = netlify
+    ? "Netlify: User settings → Applications → Personal access tokens 에서 만든 토큰인지, 그 사이트가 토큰 주인의 팀에 있는지 확인하세요."
+    : vercel
     ? "Vercel: 팀(Team) 프로젝트라면 \"팀 ID\" 칸에 team_… 또는 팀 주소 이름(vercel.com/<이름>/…)을 넣어야 하고, 토큰을 만들 때 Scope를 그 팀으로 골라야 합니다. 토큰이 만료되지 않았는지도 확인하세요."
     : "Render: Account Settings → API Keys의 키인지, 그 서비스가 이 키 주인의 워크스페이스에 있는지 확인하세요.";
   return `배포 플랫폼이 토큰을 거부했습니다 (${status}${detail ? `: ${detail}` : ""}). ${tips}`;
@@ -146,6 +186,34 @@ export async function listDeployments(bases: DeployBases, t: TargetRef, token: s
         startedAt: new Date(d.createdAt),
       }));
     }
+    case "netlify": {
+      const u = new URL(`/api/v1/sites/${encodeURIComponent(t.externalId)}/deploys`, netlifyBase(bases));
+      u.searchParams.set("per_page", "20");
+      // prod 는 실제 사이트에 나간 배포만 (미리 보기·브랜치 배포 제외)
+      if (t.environment === "prod") u.searchParams.set("production", "true");
+      if (t.teamId) u.searchParams.set("branch", t.teamId);
+      const j = (await getJson(u.toString(), token)) as {
+        id: string;
+        state?: string;
+        commit_ref?: string | null;
+        branch?: string | null;
+        deploy_ssl_url?: string | null;
+        ssl_url?: string | null;
+        created_at: string;
+        error_message?: string | null;
+        skipped?: boolean | null;
+      }[];
+      return j.map((d) => ({
+        externalId: d.id,
+        status: d.skipped || (d.state === "error" && /cancel/i.test(d.error_message ?? "")) ? "canceled" : (NETLIFY[d.state ?? ""] ?? "queued"),
+        commitSha: d.commit_ref ?? null,
+        branch: d.branch ?? null,
+        url: d.deploy_ssl_url ?? d.ssl_url ?? null,
+        startedAt: new Date(d.created_at),
+      }));
+    }
+    case "github":
+      throw new DeployError(400, "GitHub Actions 배포는 연결한 저장소에서 읽습니다");
     case "fake": {
       const u = new URL("/deployments", bases.fake);
       u.searchParams.set("target", t.externalId);
@@ -186,8 +254,17 @@ export interface DiscoverResult {
 }
 
 /** 토큰으로 볼 수 있는 Render 서비스 / Vercel 프로젝트 목록 */
-export async function discover(bases: DeployBases, provider: "vercel" | "render" | "fake", token: string | null, team: string | null): Promise<DiscoverResult> {
+export async function discover(bases: DeployBases, provider: Provider, token: string | null, team: string | null): Promise<DiscoverResult> {
   switch (provider) {
+    case "netlify": {
+      const u = new URL("/api/v1/sites", netlifyBase(bases));
+      u.searchParams.set("per_page", "100");
+      u.searchParams.set("filter", "all");
+      const j = (await getJson(u.toString(), token)) as { id: string; name: string; ssl_url?: string; url?: string }[];
+      return { items: j.map((s) => ({ id: s.id, name: s.name, detail: s.ssl_url ?? s.url ?? null })) };
+    }
+    case "github":
+      throw new DeployError(400, "GitHub Actions 워크플로 목록은 연결한 저장소에서 읽습니다");
     case "render": {
       const u = new URL("/v1/services", bases.render);
       u.searchParams.set("limit", "100");

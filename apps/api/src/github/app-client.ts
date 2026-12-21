@@ -485,6 +485,24 @@ export class GithubAppClient {
   }
 
   /** base...head 비교: head에만 있는 커밋 수, base에만 있는 커밋 수, 갈라진 뒤 head에서 바뀐 파일 */
+  // ───── 배포 대상 "GitHub Actions": 배포 워크플로의 실행을 배포로 본다 (App 권한 actions: read) ─────
+
+  async workflows(installationId: number, repoId: number, fullName: string) {
+    const token = await this.scoped(installationId, repoId, { actions: "read" });
+    const r = await this.req<{ workflows: { id: number; name: string; path: string; state: string }[] }>("GET", `/repos/${fullName}/actions/workflows?per_page=100`, token);
+    return r.workflows;
+  }
+
+  async workflowRuns(installationId: number, repoId: number, fullName: string, workflow: string, branch: string | null) {
+    const token = await this.scoped(installationId, repoId, { actions: "read" });
+    const q = new URLSearchParams({ per_page: "20", exclude_pull_requests: "true" });
+    if (branch) q.set("branch", branch);
+    const r = await this.req<{
+      workflow_runs: { id: number; status: string; conclusion: string | null; head_sha: string; head_branch: string | null; html_url: string; created_at: string; run_started_at?: string }[];
+    }>("GET", `/repos/${fullName}/actions/workflows/${encodeURIComponent(workflow)}/runs?${q}`, token);
+    return r.workflow_runs;
+  }
+
   async compare(installationId: number, repoId: number, fullName: string, base: string, head: string) {
     const token = await this.repoToken(installationId, repoId, false);
     const r = await this.req<{ ahead_by: number; behind_by: number; files?: { filename: string; previous_filename?: string }[] }>(

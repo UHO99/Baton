@@ -11,7 +11,7 @@ import { deployTargets, deployments, repoLinks, ticketDeployments, ticketEvents,
 import { type Actor, require } from "../domain/access.js";
 import { assertId, conflict, invalid, notFound } from "../domain/errors.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
-import { type DeployBases, DeployError, discover, listDeployments } from "./adapters.js";
+import { type DeployBases, DeployError, discover, listDeployments, PROVIDERS, type RemoteDeploy, runStatus, TOKENLESS } from "./adapters.js";
 import { open, seal } from "./secrets.js";
 import type { VercelIntegrationService } from "./vercel-integration.js";
 
@@ -20,7 +20,7 @@ export const TargetBody = z.object({
   connectionId: z.string().uuid().optional(),
   name: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{0,29}$/, "이름은 영문 소문자·숫자·- (예: web, api)"),
   environment: z.enum(["dev", "prod"]),
-  provider: z.enum(["vercel", "render", "fake"]),
+  provider: z.enum(PROVIDERS),
   externalId: z.string().trim().min(1).max(200),
   teamId: z.string().trim().max(100).optional(),
   token: z
@@ -36,7 +36,7 @@ export const TargetPatch = TargetBody.omit({ provider: true }).partial();
 
 /** 목록 불러오기: 새 토큰, 또는 고치는 중인 대상(targetId)의 저장된 토큰 */
 export const DiscoverBody = z.object({
-  provider: z.enum(["vercel", "render", "fake"]),
+  provider: z.enum(PROVIDERS),
   token: TargetBody.shape.token,
   teamId: z.string().trim().max(100).optional(),
   targetId: z.string().uuid().optional(),
@@ -96,7 +96,8 @@ export class DeployService {
   async addTarget(actor: Actor, input: z.infer<typeof TargetBody>) {
     require(actor, "repo.manage");
     const c = await this.conn(actor, input.provider, input.connectionId);
-    if (input.provider !== "fake" && !input.token && !c) throw invalid("Vercel·Render는 API 토큰이 필요합니다 (Vercel은 'Vercel 연결'을 골라도 됩니다)");
+    if (!TOKENLESS.includes(input.provider) && !input.token && !c) throw invalid("Vercel·Render·Netlify는 API 토큰이 필요합니다 (Vercel은 'Vercel 연결'을 골라도 됩니다)");
+    if (input.provider === "github") await this.repo(actor.projectId);
     const [dup] = await this.db
       .select({ id: deployTargets.id })
       .from(deployTargets)
@@ -170,9 +171,9 @@ export class DeployService {
       if (t.provider !== input.provider) throw invalid("플랫폼이 다른 배포 대상의 토큰은 쓸 수 없습니다");
       token = t.tokenSealed ? open(t.tokenSealed) : null;
     }
-    if (input.provider !== "fake" && !token) throw invalid("API 토큰을 넣어 주세요");
+    if (!TOKENLESS.includes(input.provider) && !token) throw invalid("API 토큰을 넣어 주세요");
     try {
-      const r = await discover(this.bases, input.provider, token, (c ? c.teamId : input.teamId) || null);
+      const r = input.provider === "github" ? await this.workflowList(actor.projectId) : await discover(this.bases, input.provider, token, (c ? c.teamId : input.teamId) || null);
       const used = new Set((await this.targets(actor)).map((t) => `${t.provider}:${t.externalId}`));
       return { ...r, items: r.items.map((i) => ({ ...i, suggestedName: suggestName(i.name), linked: used.has(`${input.provider}:${i.id}`) })) };
     } catch (e) {
@@ -188,6 +189,53 @@ export class DeployService {
     await this.db.delete(deployments).where(eq(deployments.targetId, t.id));
     await this.db.delete(deployTargets).where(eq(deployTargets.id, t.id));
     return { removed: true };
+  }
+
+  /** GitHub Actions 배포: 연결한 저장소 */
+  private async repo(projectId: string) {
+    const [r] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, projectId));
+    if (!r || !this.gh) throw invalid("GitHub Actions 배포는 먼저 설정 → GitHub 저장소를 연결해야 합니다");
+    return { r, gh: this.gh };
+  }
+
+  private githubWhy(e: unknown, workflow?: string): never {
+    if (e instanceof GithubError) {
+      if (e.status === 403) throw new DeployError(403, "GitHub App 에 Actions 읽기 권한이 없습니다. App 설정 → Permissions 에서 Actions 를 Read 로 켜고 설치 화면에서 수락하세요");
+      if (e.status === 404) throw new DeployError(404, workflow ? `워크플로 파일을 찾을 수 없습니다: ${workflow} (.github/workflows 아래 파일 이름)` : "저장소를 찾을 수 없습니다");
+      throw new DeployError(502, `GitHub 오류 ${e.status}: ${e.message}`);
+    }
+    throw e;
+  }
+
+  /** 고르기용: 저장소의 워크플로 (파일 이름이 ID) */
+  private async workflowList(projectId: string) {
+    const { r, gh } = await this.repo(projectId);
+    const list = await gh.workflows(r.installationId, r.repoId, r.fullName).catch((e) => this.githubWhy(e));
+    const file = (p: string) => p.split("/").pop()!;
+    // 이름에 deploy·release 가 든 것을 앞에
+    const score = (w: { name: string; path: string }) => (/deploy|release|배포|publish|cd\b/i.test(`${w.name} ${w.path}`) ? 0 : 1);
+    return {
+      items: list
+        .filter((w) => w.path.startsWith(".github/workflows/"))
+        .sort((a, b) => score(a) - score(b) || a.path.localeCompare(b.path))
+        .map((w) => ({ id: file(w.path), name: w.name, detail: w.path })),
+    };
+  }
+
+  /** 배포 워크플로의 최근 실행 → 배포 (teamId 칸은 브랜치 거르기) */
+  private async githubRuns(t: typeof deployTargets.$inferSelect): Promise<RemoteDeploy[]> {
+    const [r] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, t.projectId));
+    const gh = this.gh;
+    if (!r || !gh) throw new DeployError(400, "GitHub 저장소 연결이 없어 워크플로 실행을 읽을 수 없습니다 (설정 → GitHub 저장소)");
+    const runs = await gh.workflowRuns(r.installationId, r.repoId, r.fullName, t.externalId, t.teamId).catch((e) => this.githubWhy(e, t.externalId));
+    return runs.map((x) => ({
+      externalId: String(x.id),
+      status: runStatus(x.status, x.conclusion),
+      commitSha: x.head_sha,
+      branch: x.head_branch,
+      url: x.html_url,
+      startedAt: new Date(x.run_started_at ?? x.created_at),
+    }));
   }
 
   private async target(actor: Actor, id: string) {
@@ -217,7 +265,7 @@ export class DeployService {
       if (!t) return { fetched: 0, linked: 0, error: "없음" };
       let remote;
       try {
-        remote = await listDeployments(this.bases, t, t.tokenSealed ? open(t.tokenSealed) : null);
+        remote = t.provider === "github" ? await this.githubRuns(t) : await listDeployments(this.bases, t, t.tokenSealed ? open(t.tokenSealed) : null);
       } catch (e) {
         const msg = e instanceof DeployError ? e.message : `배포 목록을 읽지 못했습니다: ${(e as Error).message}`;
         await this.db.update(deployTargets).set({ lastSyncAt: new Date(), lastError: msg }).where(eq(deployTargets.id, t.id));
@@ -339,7 +387,7 @@ export class DeployService {
       merged: !!t.mergeSha,
       targets: targets.map((x) => {
         const hit = out.find((o) => o.targetId === x.id);
-        return { id: x.id, name: x.name, environment: x.environment, deployedAt: hit?.deployedAt ?? null, url: hit?.url ?? null };
+        return { id: x.id, name: x.name, environment: x.environment, provider: x.provider, deployedAt: hit?.deployedAt ?? null, url: hit?.url ?? null };
       }),
     };
   }

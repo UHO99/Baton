@@ -105,7 +105,7 @@ beforeAll(async () => {
     GITHUB_API_BASE: gh.url,
   };
   app = await NestFactory.create<NestFastifyApplication>(
-    buildAppModule(db, readAuthConfig({ CORS_ORIGINS: "http://web.test" }), readGithubAppConfig(env), { vercel: fake.url, render: fake.url, fake: fake.url }),
+    buildAppModule(db, readAuthConfig({ CORS_ORIGINS: "http://web.test" }), readGithubAppConfig(env), { vercel: fake.url, render: fake.url, fake: fake.url, netlify: fake.url }),
     new FastifyAdapter({ bodyLimit: BODY_LIMIT }),
     { logger: false },
   );
@@ -311,6 +311,61 @@ describe("Release Group: 배포에 들어간 티켓 묶기", () => {
     expect(s.linked).toBeGreaterThanOrEqual(3); // 앞의 티켓들이 dev에도 한꺼번에
     const board = (await call(LEAD, "GET", `/projects/${P}/deploy/board`)).json;
     expect(Object.values(board).some((xs: any) => xs.length === 2)).toBe(true);
+  });
+
+  it("Netlify: 토큰으로 사이트를 고르고, prod 는 실제 사이트 배포(main)만 묶는다. 틀린 토큰은 Netlify 안내", async () => {
+    expect((await call(LEAD, "POST", `/projects/${P}/deploy/discover`, { provider: "netlify" })).status).toBe(400);
+    const found = (await call(LEAD, "POST", `/projects/${P}/deploy/discover`, { provider: "netlify", token: TOKEN })).json;
+    expect(found.items).toEqual([
+      expect.objectContaining({ id: "site-mock-web", name: "shop-web", suggestedName: "shop-web", linked: false }),
+      expect.objectContaining({ id: "site-mock-docs", name: "shop-docs" }),
+    ]);
+    expect((await call(LEAD, "POST", `/projects/${P}/deploy/targets`, { name: "site", environment: "prod", provider: "netlify", externalId: "site-mock-web" })).status).toBe(400);
+    const site = (await call(LEAD, "POST", `/projects/${P}/deploy/targets`, { name: "site", environment: "prod", provider: "netlify", externalId: "site-mock-web", token: TOKEN })).json;
+    expect(site).toMatchObject({ provider: "netlify", hasToken: true, lastError: null });
+    expect(JSON.stringify(site)).not.toContain(TOKEN);
+    const t = await mergedTicket("Netlify 배포", "n.md");
+    await fake.deploy({ target: "site-mock-web", commitSha: t.sha, branch: "feature/preview" });
+    expect((await call(LEAD, "POST", `/projects/${P}/deploy/targets/${site.id}/sync`)).json).toMatchObject({ fetched: 0, linked: 0 });
+    await fake.deploy({ target: "site-mock-web", commitSha: t.sha, result: "canceled" });
+    await fake.deploy({ target: "site-mock-web", commitSha: t.sha });
+    // 앞 시험에서 머지된 티켓들도 이 새 대상에는 처음 나간 것이라 함께 묶인다
+    const ns = (await call(LEAD, "POST", `/projects/${P}/deploy/targets/${site.id}/sync`)).json;
+    expect(ns).toMatchObject({ fetched: 2, error: null });
+    expect(ns.linked).toBeGreaterThanOrEqual(1);
+    const mine = (await call(DEV, "GET", `/projects/${P}/deploy/deployments`)).json.filter((d: any) => d.target.id === site.id);
+    expect(mine.map((d: any) => d.status).sort()).toEqual(["canceled", "ready"]);
+    expect(mine.find((d: any) => d.status === "ready")).toMatchObject({ url: expect.stringContaining(".netlify.app"), tickets: expect.arrayContaining([expect.objectContaining({ key: t.key })]) });
+    const bad = (await call(LEAD, "POST", `/projects/${P}/deploy/targets`, { name: "site", environment: "dev", provider: "netlify", externalId: "site-mock-web", token: "wrong" })).json;
+    expect(bad.lastError).toContain("Netlify: User settings");
+    // 로그 화면 선택지에는 나오지 않는다 (배포 기록만)
+    expect((await call(LEAD, "GET", `/projects/${P}/logs/targets`)).json.some((x: any) => x.provider === "netlify")).toBe(false);
+  });
+
+  it("GitHub Actions: 토큰 없이 저장소의 배포 워크플로를 고르고, 성공한 실행에 티켓이 묶인다 (Fly.io·AWS 등 워크플로 배포)", async () => {
+    const run = (body: object) => fetch(`${gh.url}/_mock/workflow-run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fullName: REPO, ...body }) });
+    const t = await mergedTicket("Actions 배포", "gha.md");
+    await run({ workflow: "ci.yml", sha: t.sha, conclusion: "success" });
+    await run({ workflow: "deploy.yml", sha: t.sha, conclusion: "failure" });
+    const found = (await call(LEAD, "POST", `/projects/${P}/deploy/discover`, { provider: "github" })).json;
+    expect(found.items.map((i: any) => i.id)).toEqual(["deploy.yml", "ci.yml"]);
+    const infra = (await call(LEAD, "POST", `/projects/${P}/deploy/targets`, { name: "infra", environment: "prod", provider: "github", externalId: "deploy.yml" })).json;
+    expect(infra).toMatchObject({ provider: "github", hasToken: false, lastError: null });
+    expect((await call(LEAD, "POST", `/projects/${P}/deploy/targets/${infra.id}/sync`)).json).toMatchObject({ fetched: 1, linked: 0 });
+    await run({ workflow: "deploy.yml", sha: t.sha });
+    expect((await call(LEAD, "POST", `/projects/${P}/deploy/targets/${infra.id}/sync`)).json.linked).toBe(0);
+    await run({ workflow: "deploy.yml", sha: t.sha, conclusion: "success" });
+    const gs = (await call(LEAD, "POST", `/projects/${P}/deploy/targets/${infra.id}/sync`)).json;
+    expect(gs).toMatchObject({ fetched: 3, error: null });
+    expect(gs.linked).toBeGreaterThanOrEqual(1);
+    const done = (await call(DEV, "GET", `/projects/${P}/deploy/deployments`)).json.filter((d: any) => d.target.id === infra.id);
+    expect(done.map((d: any) => d.status)).toEqual(expect.arrayContaining(["ready", "building", "error"]));
+    expect(done.find((d: any) => d.status === "ready")).toMatchObject({ url: expect.stringContaining("/actions/runs/"), branch: "main", tickets: expect.arrayContaining([expect.objectContaining({ key: t.key })]) });
+    // 브랜치 거르기(팀 ID 칸), 없는 워크플로는 알아듣게
+    const rel = (await call(LEAD, "POST", `/projects/${P}/deploy/targets`, { name: "infra", environment: "dev", provider: "github", externalId: "deploy.yml", teamId: "release" })).json;
+    expect((await call(LEAD, "POST", `/projects/${P}/deploy/targets/${rel.id}/sync`)).json.fetched).toBe(0);
+    const nope = (await call(LEAD, "PATCH", `/projects/${P}/deploy/targets/${rel.id}`, { externalId: "nope.yml" })).json;
+    expect(nope.lastError).toContain("워크플로 파일을 찾을 수 없습니다: nope.yml");
   });
 
   it("남의 프로젝트 대상은 건드릴 수 없고, 지우면 묶음도 함께 지운다", async () => {

@@ -79,6 +79,8 @@ interface MockState {
   secrets: Record<string, Record<string, string>>;
   variables: Record<string, Record<string, string>>;
   pulls: { repo: string; number: number; head: string; base: string; title: string; body?: string; state: "open" | "closed"; merged?: boolean; draft?: boolean; createdAt?: string }[];
+  /** Actions 워크플로 실행 (배포 대상 "GitHub Actions"): 저장소 → 실행들 (최신이 뒤) */
+  workflowRuns: Record<string, { id: number; workflow: string; status: string; conclusion: string | null; head_sha: string; head_branch: string; created_at: string }[]>;
 }
 
 export async function startMockGithub(
@@ -102,6 +104,7 @@ export async function startMockGithub(
     secrets: {},
     variables: {},
     pulls: [],
+    workflowRuns: {},
   };
   /** 저장소 비밀 봉인용 키쌍 (진짜 sealed box) */
   const sodium = (await import("libsodium-wrappers")).default;
@@ -305,6 +308,44 @@ export async function startMockGithub(
       const p = { repo: fullName, number: 100 + state.pulls.length, head: String(body.head), base: String(body.base), title: String(body.title), body: String(body.body ?? ""), state: "open" as const };
       state.pulls.push(p);
       return send(res, 201, view(p));
+    }
+    // 테스트 전용: 워크플로 실행을 하나 만든다 (conclusion 이 없으면 아직 도는 중)
+    if (req.method === "POST" && u.pathname === "/_mock/workflow-run") {
+      const b = await readBody(req);
+      const runs = (state.workflowRuns[b.fullName] ??= []);
+      const run = {
+        id: 5000 + Object.values(state.workflowRuns).flat().length,
+        workflow: String(b.workflow),
+        status: b.conclusion ? "completed" : String(b.status ?? "in_progress"),
+        conclusion: b.conclusion ?? null,
+        head_sha: String(b.sha),
+        head_branch: String(b.branch ?? "main"),
+        created_at: new Date(Date.now() + runs.length).toISOString(),
+      };
+      runs.push(run);
+      return send(res, 201, run);
+    }
+    const wf = /^\/repos\/([^/]+\/[^/]+)\/actions\/workflows(?:\/([^/]+)\/runs)?$/.exec(u.pathname);
+    if (wf && req.method === "GET") {
+      const fullName = wf[1]!;
+      const r = tokenFor(auth, fullName, ["actions", "read"]);
+      if (r.error) return send(res, r.error, { message: "Resource not accessible by integration" });
+      const runs = state.workflowRuns[fullName] ?? [];
+      // 기본 브랜치의 .github/workflows 파일과 실행이 있는 워크플로
+      const main = state.refs[fullName]?.main;
+      const files = main && state.commits[main] ? Object.keys(state.trees[state.commits[main]!.tree] ?? {}).filter((p) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p)) : [];
+      const paths = [...new Set([...files, ...runs.map((x) => `.github/workflows/${x.workflow}`)])].sort();
+      if (!wf[2]) {
+        return send(res, 200, { total_count: paths.length, workflows: paths.map((p, i) => ({ id: 700 + i, name: p.split("/").pop()!.replace(/\.ya?ml$/, ""), path: p, state: "active" })) });
+      }
+      const file = decodeURIComponent(wf[2]);
+      const branch = u.searchParams.get("branch");
+      if (!paths.includes(`.github/workflows/${file}`)) return send(res, 404, { message: "Not Found" });
+      const list = runs.filter((x) => x.workflow === file && (!branch || x.head_branch === branch)).slice().reverse().slice(0, Number(u.searchParams.get("per_page") ?? 30));
+      return send(res, 200, {
+        total_count: list.length,
+        workflow_runs: list.map((x) => ({ ...x, html_url: `https://github.com/${fullName}/actions/runs/${x.id}`, run_started_at: x.created_at, path: `.github/workflows/${x.workflow}` })),
+      });
     }
     const secretKey = /^\/repos\/([^/]+\/[^/]+)\/actions\/secrets(\/public-key|\/([^/]+))?$/.exec(u.pathname);
     if (secretKey) {

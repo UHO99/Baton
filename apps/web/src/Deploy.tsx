@@ -11,10 +11,21 @@ const STATUS: Record<Deployment["status"], string> = {
   error: "실패",
   canceled: "취소",
 };
-const PROVIDER: Record<DeployProvider, string> = { vercel: "Vercel", render: "Render", fake: "가짜 서버" };
+const PROVIDER: Record<DeployProvider, string> = { vercel: "Vercel", render: "Render", netlify: "Netlify", github: "GitHub Actions", fake: "가짜 서버" };
+/** 토큰 없이 쓰는 플랫폼 (GitHub Actions 는 연결한 저장소의 GitHub App 으로 읽는다) */
+const TOKENLESS: DeployProvider[] = ["github", "fake"];
+/** 고르는 것의 이름 */
+const ITEM: Record<DeployProvider, string> = { vercel: "프로젝트", render: "서비스", netlify: "사이트", github: "워크플로", fake: "서비스" };
+const TOKEN_HINT: Partial<Record<DeployProvider, string>> = {
+  vercel: "Account Settings → Tokens",
+  render: "Account Settings → API Keys",
+  netlify: "User settings → Applications → Personal access tokens",
+};
 const ID_HINT: Record<DeployProvider, string> = {
   vercel: "Vercel 프로젝트 ID (prj_…): 프로젝트 Settings → General",
   render: "Render 서비스 ID (srv-…): 서비스 주소의 마지막 부분",
+  netlify: "Netlify 사이트 ID: Site configuration → Site details → Site ID",
+  github: "워크플로 파일 이름 (예: deploy.yml): .github/workflows 아래",
   fake: "가짜 배포 서버의 대상 이름 (예: web-dev)",
 };
 
@@ -33,7 +44,7 @@ export function Deploys({ project, me, onOpenTicket }: { project: Project; me: M
       <section className="card" aria-label="배포">
         <h3>배포</h3>
         {targets.data?.length === 0 && (
-          <p className="hint">배포 대상이 없습니다. {me.role === "lead" ? "설정 → 배포 대상에서 Vercel·Render 프로젝트를 연결하세요." : "팀장에게 배포 대상 연결을 요청하세요."}</p>
+          <p className="hint">배포 대상이 없습니다. {me.role === "lead" ? "설정 → 배포 대상에서 Vercel·Render·Netlify 프로젝트나 GitHub Actions 배포 워크플로를 연결하세요." : "팀장에게 배포 대상 연결을 요청하세요."}</p>
         )}
         <p className="hint">1분마다 플랫폼을 확인합니다. PR 머지 커밋이 들어간 첫 성공 배포에 티켓이 묶입니다.</p>
         <div className="filter-bar">
@@ -166,8 +177,9 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
         name: form.name,
         environment: form.environment,
         externalId: form.externalId,
-        teamId: form.provider === "vercel" && !useConn ? form.teamId || "" : undefined,
-        token: form.provider === "fake" || useConn || !form.token ? undefined : form.token,
+        // Vercel 은 팀, Netlify·GitHub Actions 는 배포 브랜치 거르기
+        teamId: (form.provider === "vercel" && !useConn) || form.provider === "github" || form.provider === "netlify" ? form.teamId || "" : undefined,
+        token: TOKENLESS.includes(form.provider) || useConn || !form.token ? undefined : form.token,
         connectionId: useConn ? form.connectionId : undefined,
       };
       return editing ? api.updateDeployTarget(project.id, editing.id, body) : api.addDeployTarget(project.id, { ...body, provider: form.provider, teamId: body.teamId || undefined });
@@ -208,7 +220,7 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
     if (k === "provider" || k === "token" || k === "connectionId") setFound(null);
     if (k === "provider" && v === "vercel" && conns[0]) setForm((f) => ({ ...f, provider: "vercel", connectionId: conns[0]!.id }));
   };
-  const canList = form.provider === "fake" || useConn || !!form.token || (!!editing && editing.hasToken && editing.provider === form.provider);
+  const canList = TOKENLESS.includes(form.provider) || useConn || !!form.token || (!!editing && editing.hasToken && editing.provider === form.provider);
 
   return (
     <section className="card" aria-label="배포 대상">
@@ -232,6 +244,7 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
               </td>
               <td>
                 {PROVIDER[t.provider]} · <code>{t.externalId}</code>
+                {(t.provider === "github" || t.provider === "netlify") && t.teamId ? ` · 브랜치 ${t.teamId}` : ""}
                 {t.hasToken ? " · 토큰 저장됨" : ""}
               </td>
               <td>{t.lastError ? <span className="error">{t.lastError}</span> : `마지막 확인 ${when(t.lastSyncAt)}`}</td>
@@ -277,6 +290,8 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
             <select aria-label="배포 플랫폼" value={form.provider} disabled={!!editing} onChange={(e) => set("provider", e.target.value)}>
               <option value="render">Render</option>
               <option value="vercel">Vercel</option>
+              <option value="netlify">Netlify</option>
+              <option value="github">GitHub Actions (Fly.io·AWS·GCP 등 워크플로 배포)</option>
               <option value="fake">가짜 서버 (시험용)</option>
             </select>
           </label>
@@ -293,15 +308,15 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
               </select>
             </label>
           )}
-          {form.provider !== "fake" && !useConn && (
+          {!TOKENLESS.includes(form.provider) && !useConn && (
             <label>
-              2. {form.provider === "vercel" ? "토큰" : "API 키"}{" "}
+              2. {form.provider === "render" ? "API 키" : "토큰"}{" "}
               <input
                 aria-label="플랫폼 API 토큰"
                 type="password"
                 autoComplete="off"
                 placeholder={
-                  editing?.hasToken ? "비워 두면 저장된 토큰 그대로" : form.provider === "vercel" ? "Account Settings → Tokens" : "Account Settings → API Keys"
+                  editing?.hasToken ? "비워 두면 저장된 토큰 그대로" : (TOKEN_HINT[form.provider] ?? "")
                 }
                 value={form.token ?? ""}
                 onChange={(e) => set("token", e.target.value)}
@@ -310,9 +325,14 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
             </label>
           )}
           <button type="button" disabled={!canList || discover.isPending} onClick={() => discover.mutate(undefined)}>
-            {discover.isPending ? "불러오는 중…" : form.provider === "vercel" ? "프로젝트 불러오기" : "서비스 불러오기"}
+            {discover.isPending ? "불러오는 중…" : `${ITEM[form.provider]} 불러오기`}
           </button>
         </div>
+        {form.provider === "github" && (
+          <p className="hint">
+            Fly.io·AWS·GCP·쿠버네티스처럼 GitHub Actions 워크플로로 배포한다면 이것을 고르세요. 토큰 없이 연결한 저장소에서 배포 워크플로의 실행을 읽고, 성공한 실행의 커밋으로 티켓을 묶습니다.
+          </p>
+        )}
         {found && (
           <div className="row">
             {!!found.teams?.length && !useConn && (
@@ -336,7 +356,7 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
               </label>
             )}
             <label>
-              3. {form.provider === "vercel" ? "프로젝트" : "서비스"}{" "}
+              3. {ITEM[form.provider]}{" "}
               <select aria-label="플랫폼 프로젝트 선택" value={found.items.some((i) => i.id === form.externalId) ? form.externalId : ""} onChange={(e) => pick(e.target.value)}>
                 <option value="">고르세요 ({found.items.length}개)</option>
                 {found.items.map((i) => (
@@ -367,6 +387,9 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
             <option value="dev">dev</option>
             <option value="prod">prod</option>
           </select>
+          {(form.provider === "github" || form.provider === "netlify") && (
+            <input aria-label="배포 브랜치" placeholder="브랜치만 (선택, 예: main)" value={form.teamId ?? ""} onChange={(e) => set("teamId", e.target.value)} size={14} />
+          )}
           <button disabled={save.isPending || !form.externalId || !form.name}>{editing ? "저장" : "연결"}</button>
           {editing ? (
             <button type="button" onClick={reset}>

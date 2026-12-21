@@ -4,6 +4,7 @@
  *   GET /deployments?target=…           (provider "fake")
  *   GET /v6/deployments?projectId=…     (Vercel 모양)
  *   GET /v1/services/{id}/deploys       (Render 모양)
+ *   GET /api/v1/sites/{id}/deploys      (Netlify 모양)
  * 배포 만들기: POST /_mock/deploy {target, commitSha, branch?, result?: "ready"|"error"|"canceled", buildMs?}
  *   → buildMs 동안 building이었다가 result가 된다 (기본: 바로 ready). 성공·실패·지연을 재현한다.
  * 로그: 배포를 만들면 빌드 로그와 런타임 로그(개인정보가 섞인 줄 포함)가 생긴다. POST /_mock/log {target, level, message}로 더 넣는다.
@@ -168,6 +169,35 @@ export async function startMockDeploy(port = 0, opts: { token?: string; vercelRe
           meta: { githubCommitSha: d.commitSha, githubCommitRef: d.branch ?? "main" },
         })),
       });
+    }
+    // Netlify 모양: 사이트 목록과 사이트의 배포 (production=true 면 main 의 배포만)
+    if (req.method === "GET" && u.pathname === "/api/v1/sites") {
+      if (!authed) return send(401, { code: 401, message: "Access Denied" });
+      return send(200, [
+        { id: "site-mock-web", name: "shop-web", ssl_url: "https://shop-web.netlify.app" },
+        { id: "site-mock-docs", name: "shop-docs", ssl_url: "https://shop-docs.netlify.app" },
+      ]);
+    }
+    const nf = /^\/api\/v1\/sites\/([^/]+)\/deploys$/.exec(u.pathname);
+    if (req.method === "GET" && nf) {
+      if (!authed) return send(401, { code: 401, message: "Access Denied" });
+      const prod = u.searchParams.get("production") === "true";
+      const map = { building: "building", ready: "ready", error: "error", canceled: "error" } as const;
+      return send(
+        200,
+        of(decodeURIComponent(nf[1]!))
+          .filter((d) => !prod || !d.branch || d.branch === "main")
+          .map((d) => ({
+            id: d.id,
+            state: map[status(d)],
+            error_message: status(d) === "canceled" ? "Canceled build" : status(d) === "error" ? "Build script returned non-zero exit code: 2" : null,
+            commit_ref: d.commitSha,
+            branch: d.branch ?? "main",
+            context: !d.branch || d.branch === "main" ? "production" : "branch-deploy",
+            deploy_ssl_url: `https://${d.id}--${d.target}.netlify.app`,
+            created_at: new Date(d.startedAt).toISOString(),
+          })),
+      );
     }
     // Vercel Integration: 설치 화면 → Redirect URL로 code·teamId·configurationId (with_next=1 이면 next도)
     const install = /^\/integrations\/([^/]+)\/new$/.exec(u.pathname);

@@ -460,7 +460,8 @@ function TicketPanelBody({
                 {d.deployedAt ? (
                   <>
                     ✓ {new Date(d.deployedAt).toLocaleString("ko-KR")}
-                    {canViewLogs(me.role, d.environment as "dev" | "prod") && (
+                    {/* 로그는 Vercel·Render 만 읽는다 (Netlify·GitHub Actions 는 배포 기록만) */}
+                    {canViewLogs(me.role, d.environment as "dev" | "prod") && d.provider !== "github" && d.provider !== "netlify" && (
                       <>
                         {" "}
                         <button className="link" onClick={() => openLogs(d.id, d.deployedAt!)}>

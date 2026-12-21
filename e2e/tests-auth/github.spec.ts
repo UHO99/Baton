@@ -391,6 +391,38 @@ test("팀장: 배포 대상을 연결하면, PR 머지 커밋이 든 성공 배�
   await expect(page.locator("article", { hasText: "결제 시안 GitHub 연동" })).toContainText("web dev");
 });
 
+test("팀장: GitHub Actions 배포 워크플로를 토큰 없이 연결하면, 성공한 실행에 티켓이 묶인다", async () => {
+  const GH = "http://localhost:4998";
+  const MAIN = "a".repeat(40);
+  const run = (body: object) => fetch(`${GH}/_mock/workflow-run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fullName: "demo-org/shop", ...body }) });
+  await run({ workflow: "deploy-fly.yml", sha: MAIN, conclusion: "failure" });
+  await loginAs("demo-lead");
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  const box = page.getByRole("region", { name: "배포 대상" });
+  const form = box.getByRole("form", { name: "배포 대상 추가" });
+  await form.getByLabel("배포 플랫폼").selectOption("github");
+  await expect(form.getByLabel("플랫폼 API 토큰")).toHaveCount(0);
+  await expect(form).toContainText("Fly.io·AWS·GCP·쿠버네티스처럼");
+  await form.getByRole("button", { name: "워크플로 불러오기" }).click();
+  await form.getByLabel("플랫폼 프로젝트 선택").selectOption("deploy-fly.yml");
+  await expect(form.getByLabel("Deployable 이름")).toHaveValue("deploy-fly");
+  await form.getByLabel("Deployable 이름").fill("fly");
+  // dev 로 (prod 에 나간 것으로 치면 뒤의 승인 시험에서 "새로 나갈 티켓"이 없어진다)
+  await form.getByLabel("배포 환경").selectOption("dev");
+  await form.getByLabel("배포 브랜치").fill("main");
+  await form.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/deploy-github.png` : "test-results/deploy-github.png" });
+  await form.getByRole("button", { name: "연결" }).click();
+  await expect(box.getByRole("status")).toContainText("fly (dev) 연결됨");
+  const row = box.locator("tr", { hasText: "GitHub Actions" });
+  await expect(row).toContainText("deploy-fly.yml · 브랜치 main");
+  await run({ workflow: "deploy-fly.yml", sha: MAIN, conclusion: "success" });
+  await row.getByRole("button", { name: "지금 확인" }).click();
+  await expect(box.getByRole("status")).toContainText("배포 2개를 읽었고, 티켓 1개를 새로 묶었습니다");
+  await page.getByRole("button", { name: "배포", exact: true }).click();
+  const table = page.getByRole("table", { name: "배포 목록" });
+  await expect(table.locator("tr", { hasText: "fly" }).filter({ hasText: "성공" })).toContainText(key);
+});
+
 test("개발: 티켓의 '이후 로그'로 로그 탭을 열면 개인정보가 가려져 있고, 오류 줄을 티켓에 붙인다", async () => {
   await loginAs("demo-dev");
   await page.getByText("결제 시안 GitHub 연동").first().click();
