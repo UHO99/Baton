@@ -1,5 +1,5 @@
 /**
- * cplane kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab] [--dry-run] [--json]
+ * cplane kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab|azure] [--dry-run] [--json]
  * 공통 Claude Code 키트(규칙·스킬·에이전트·훅, push 전 검사, CI, PR 틀)를 프로젝트 폴더에 넣는다.
  * 이미 있는 settings.json·CLAUDE.md·.gitattributes 는 합치고, kit.json·다른 ci.yml·CODEOWNERS 는 건드리지 않는다.
  */
@@ -8,17 +8,20 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, 
 import { dirname, join, resolve } from "node:path";
 import { changes, detect, type Host, type KitModule, MODULES, plan, usesHooksPath } from "@cp/kit";
 
-export const KIT_HELP = `  kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab] [--dry-run]
+export const KIT_HELP = `  kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab|azure] [--dry-run]
                                     공통 키트(규칙·스킬·에이전트·훅·push 전 검사·CI·PR 틀)를 프로젝트에 넣기
-                                    (GitLab 저장소면 .gitlab-ci.yml·MR 틀. 원격 주소로 짐작하고, 다르면 --host)`;
+                                    (GitLab 저장소면 .gitlab-ci.yml·MR 틀, Azure DevOps 면 azure-pipelines.yml·PR 틀. 원격 주소로 짐작하고, 다르면 --host github|gitlab|azure)`;
 
-/** 저장소가 GitHub 인지 GitLab 인지: --host, 그다음 .gitlab-ci.yml, 그다음 origin 주소 */
+/** 저장소가 GitHub·GitLab·Azure DevOps 중 어디인지: --host, 그다음 .gitlab-ci.yml·azure-pipelines.yml, 그다음 origin 주소 */
 export function guessHost(root: string, flag: string | true | undefined): Host | null {
-  if (flag === "github" || flag === "gitlab") return flag;
+  if (flag === "github" || flag === "gitlab" || flag === "azure") return flag;
   if (flag !== undefined) return null;
   if (existsSync(join(root, ".gitlab-ci.yml"))) return "gitlab";
+  if (existsSync(join(root, "azure-pipelines.yml")) || existsSync(join(root, ".azuredevops"))) return "azure";
   if (existsSync(join(root, ".github"))) return "github";
   const url = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8" }).stdout?.trim() ?? "";
+  // dev.azure.com · *.visualstudio.com · 사내 Azure DevOps Server 의 …/_git/저장소
+  if (/dev\.azure\.com|visualstudio\.com|\/_git\//i.test(url)) return "azure";
   return /gitlab/i.test(url) ? "gitlab" : "github";
 }
 
@@ -48,7 +51,7 @@ export function kitCommand(dir: string, flags: Record<string, string | true>, ou
   };
   const host = guessHost(root, flags.host);
   if (!host) {
-    err("--host 는 github 또는 gitlab 입니다");
+    err("--host 는 github · gitlab · azure 중 하나입니다");
     return 1;
   }
   const opts = detect(read, list, host);
@@ -67,7 +70,7 @@ export function kitCommand(dir: string, flags: Record<string, string | true>, ou
     out(JSON.stringify({ dir: root, host, options: opts, files: files.map(({ path, action, note }) => ({ path, action, note })) }, null, 2));
     if (flags["dry-run"]) return 0;
   } else {
-    out(`키트 넣기: ${root} (${host === "gitlab" ? "GitLab" : "GitHub"})`);
+    out(`키트 넣기: ${root} (${{ github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps" }[host]})`);
     out(`  짐작: ${opts.stack === "node" || !opts.stack ? opts.packageManager : opts.stack}${opts.hookManager ? ` · 훅 도구 ${opts.hookManager}` : ""} · 타입 검사 ${opts.checkCommand || "(없음)"} · 린트 ${opts.lintCommand || "(없음)"} · 시험 ${opts.testCommand || "(없음)"}${opts.dbGuard ? " · DB 쓰기 막기 켬" : ""}`);
     for (const p of opts.parts ?? []) out(`  폴더 ${p.dir}/: ${p.stack ?? "node"} · 타입 검사 ${p.checkCommand || "(없음)"} · 린트 ${p.lintCommand || "(없음)"} · 시험 ${p.testCommand || "(없음)"}`);
     for (const f of files) if (f.action !== "same") out(`  ${ACTION[f.action].padEnd(3)} ${f.path}${f.note ? `  - ${f.note}` : ""}`);

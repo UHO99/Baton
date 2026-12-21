@@ -16,8 +16,8 @@ export interface LinkRef {
 export class TicketSync {
   constructor(
     private readonly db: Db,
-    /** 기록에 남길 출처 (GitLab 이면 화면이 "GitLab"·"MR !번호"로 보인다) */
-    private readonly via?: "gitlab",
+    /** 기록에 남길 출처 (GitLab 이면 화면이 "GitLab"·"MR !번호", Azure DevOps 면 "Azure DevOps"·"PR #번호"로 보인다) */
+    private readonly via?: "gitlab" | "azure",
   ) {}
 
   /**

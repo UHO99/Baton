@@ -159,10 +159,11 @@ class Extension {
 
   /** 티켓의 저장소 이름 (작업 폴더 위치 계산) */
   private async repo(c: CpClient, t: TicketRow) {
-    const gh = await c.github(t.projectId);
-    if (!gh.link) throw new Error("프로젝트에 연결된 GitHub 저장소가 없습니다");
+    // GitHub, 없으면 GitLab, 그다음 Azure DevOps
+    const { link } = await c.repo(t.projectId);
+    if (!link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
     if (!t.branch) throw new Error(`${t.key}에는 아직 draft 브랜치가 없습니다 (웹 화면에서 만드세요)`);
-    return { fullName: gh.link.fullName, branch: t.branch };
+    return { fullName: link.fullName, branch: t.branch };
   }
 
   async sync(t: TicketRow, quiet = false) {
@@ -171,7 +172,10 @@ class Extension {
     const { branch } = await this.repo(c, t);
     const tok = await c.readToken(t.projectId);
     const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `${t.key} 동기화 중…` }, () =>
-      syncWorkspace({ root: this.root, fullName: tok.fullName, cloneUrl: tok.cloneUrl, branch, token: tok.token }),
+      syncWorkspace({ root: this.root, fullName: tok.fullName, cloneUrl: tok.cloneUrl, branch, token: tok.token ?? undefined, username: tok.username }).catch((e: Error) => {
+        // 토큰 없이 받는 저장소(Azure DevOps)는 로그인 안내를 붙인다
+        throw !tok.token && tok.note ? new Error(`${e.message} ${tok.note}`) : e;
+      }),
     );
     if (!quiet) {
       const label = { clone: "처음 받았습니다", updated: "새 커밋을 받았습니다", unchanged: "이미 최신입니다" }[r.action];
@@ -268,10 +272,10 @@ export function activate(ctx: vscode.ExtensionContext) {
     onTicket(async (t) => {
       const c = await ext.client();
       if (!c) return;
-      const gh = await c.github(t.projectId);
-      if (!gh.link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
+      const { link } = await c.repo(t.projectId);
+      if (!link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
       if (!t.branch) throw new Error(`${t.key}에는 아직 draft 브랜치가 없습니다`);
-      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(ticketDir(ext.root, gh.link.fullName, t.branch)), { forceNewWindow: true });
+      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(ticketDir(ext.root, link.fullName, t.branch)), { forceNewWindow: true });
     }),
   );
   reg(

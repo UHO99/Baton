@@ -36,6 +36,8 @@ import { type GithubAppConfig, readGithubAppConfig } from "../github/config.js";
 import { GithubController } from "./github.controller.js";
 import { GitlabService } from "../domain/gitlab.service.js";
 import { GitlabController } from "./gitlab.controller.js";
+import { AzureService } from "../domain/azure.service.js";
+import { AzureController } from "./azure.controller.js";
 import { RealtimeController } from "./realtime.controller.js";
 import { installAudit } from "./audit.js";
 import { AuditController } from "./audit.controller.js";
@@ -390,6 +392,7 @@ export function buildAppModule(
       MembersController,
       GithubController,
       GitlabController,
+      AzureController,
       RealtimeController,
       AuditController,
       DeployController,
@@ -410,6 +413,7 @@ export function buildAppModule(
       { provide: GithubAppClient, useValue: githubApp ? new GithubAppClient(githubApp) : null },
       { provide: GithubService, useFactory: (c: GithubAppClient | null) => new GithubService(db, c), inject: [GithubAppClient] },
       { provide: GitlabService, useFactory: () => new GitlabService(db, cfg.apiPublicUrl) },
+      { provide: AzureService, useFactory: () => new AzureService(db, cfg.apiPublicUrl) },
       {
         provide: SubmissionsService,
         useFactory: (c: GithubAppClient | null) => new SubmissionsService(db, c),

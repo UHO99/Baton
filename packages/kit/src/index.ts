@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "7";
+export const KIT_VERSION = "8";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -28,10 +28,17 @@ export const MODULES = {
 } as const;
 export type KitModule = keyof typeof MODULES;
 /** 저장소가 있는 곳 (CI·PR 틀 파일이 달라진다) */
-export type Host = "github" | "gitlab";
-/** 화면에 보이는 묶음 이름 (GitLab 이면 GitLab CI·MR 틀) */
+export type Host = "github" | "gitlab" | "azure";
+/** 화면에 보이는 묶음 이름 (GitLab 이면 GitLab CI·MR 틀, Azure DevOps 면 Azure Pipelines·PR 틀) */
 export function modulesFor(host: Host = "github"): Record<KitModule, { label: string; detail: string }> {
   if (host === "github") return MODULES;
+  if (host === "azure") {
+    return {
+      ...MODULES,
+      ci: { label: "Azure Pipelines", detail: "azure-pipelines.yml: PR 마다 타입·린트·시험을 따로 (기본 브랜치 보호를 걸면 PR 검사로 등록)" },
+      pr: { label: "PR 틀", detail: "PR 기본 설명 틀(.azuredevops/pull_request_template.md)" },
+    };
+  }
   return {
     ...MODULES,
     ci: { label: "GitLab CI", detail: ".gitlab-ci.yml: MR 마다 타입·린트·시험을 따로" },
@@ -47,6 +54,11 @@ export const withDbInclude = (text: string) => `${text.replace(/\s*$/, "")}\n\n$
 /** GitLab: 키트가 넣지 않은 .gitlab-ci.yml 이 있는지 */
 const otherGitlabCi = (read: Read) => {
   const cur = read(".gitlab-ci.yml");
+  return cur !== null && !cur.includes(KIT_MARK);
+};
+/** Azure DevOps: 키트가 넣지 않은 azure-pipelines.yml 이 있는지 */
+const otherAzurePipelines = (read: Read) => {
+  const cur = read("azure-pipelines.yml");
   return cur !== null && !cur.includes(KIT_MARK);
 };
 
@@ -173,6 +185,8 @@ export function detect(read: Read, list: List = noList, host: Host = "github"): 
   const root = detectOne(read, list);
   // GitLab 이면 다른 CI 는 .gitlab-ci.yml 로 본다
   if (host === "gitlab") root.modules = otherGitlabCi(read) ? ["claude", "githooks", "pr"] : ["claude", "githooks", "ci", "pr"];
+  // Azure DevOps 면 azure-pipelines.yml 로 본다
+  if (host === "azure") root.modules = otherAzurePipelines(read) ? ["claude", "githooks", "pr"] : ["claude", "githooks", "ci", "pr"];
   const rootMarked = hasMarker(read, list);
   const workspaces = read("pnpm-workspace.yaml") !== null || /"workspaces"\s*:/.test(read("package.json") ?? "");
   const parts: KitPart[] = [];
@@ -829,6 +843,78 @@ export function gitlabCi(o: KitOptions, opts: { dbPipeline?: boolean } = {}): st
   return opts.dbPipeline ? withDbInclude(text) : text;
 }
 
+/**
+ * azure-pipelines.yml: PR 마다 타입 검사·린트·시험을 따로.
+ * Azure Repos 는 YAML 의 pr 트리거를 쓰지 않아, Control Plane 이 기본 브랜치 보호를 걸 때 이 파일을 빌드 유효성 검사로 등록한다.
+ * 작업은 Microsoft 호스팅 ubuntu 에이전트에서 GitLab 판과 같은 언어 이미지를 docker 로 돌린다 (컨테이너 작업의 glibc·ENTRYPOINT 제약을 피함).
+ */
+export function azurePipelines(o: KitOptions): string {
+  const sq = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
+  const s = (v: string) => JSON.stringify(v);
+  const job = (p: Omit<KitPart, "dir">, dir: string, id: string, name: string, cmd: string, env: Record<string, string> = {}) => {
+    if (!cmd) return [];
+    const g = gitlabSetup(p, cmd);
+    const label = `${dir ? `${dir} ` : ""}${name}`;
+    const lines = ["set -e", ...(dir ? [`cd ${sq(dir)}`] : []), ...g.setup, cmd];
+    const mac = !g.image;
+    const run = mac
+      ? lines.map((l) => `          ${l}`)
+      : [
+          `          docker run --rm --entrypoint sh -v "$(Build.SourcesDirectory):/src" -w /src \\`,
+          ...Object.entries(env).map(([k, v]) => `            -e ${k}=${sq(v)} \\`),
+          `            ${g.image} -c ${sq(lines.join("; "))}`,
+        ];
+    return [
+      "",
+      `  - job: ${`${dir ? `${dir.replace(/[^A-Za-z0-9_]/g, "_")}_` : ""}${id}`}`,
+      `    displayName: ${s(label)}`,
+      "    pool:",
+      `      vmImage: ${mac ? "macOS-latest" : "ubuntu-latest"}`,
+      `    timeoutInMinutes: ${mac || p.android ? 40 : 20}`,
+      "    steps:",
+      "      - checkout: self",
+      "      - script: |",
+      ...run,
+      `        displayName: ${s(label)}`,
+      ...(mac && Object.keys(env).length ? ["        env:", ...Object.entries(env).map(([k, v]) => `          ${k}: ${s(v)}`)] : []),
+    ];
+  };
+  const three = (p: Omit<KitPart, "dir">, dir = "") => [
+    ...job(p, dir, "typecheck", "타입 검사", p.checkCommand, (p.stack ?? "node") === "node" ? { NODE_OPTIONS: "--max-old-space-size=4096" } : {}),
+    ...job(p, dir, "lint", "린트", p.lintCommand),
+    ...job(p, dir, "test", "시험", p.testCommand, { TZ: o.timezone }),
+  ];
+  const docker = o.dockerfiles?.length
+    ? [
+        "",
+        "  - job: dockerfile_lint",
+        `    displayName: ${s("Dockerfile 린트")}`,
+        "    pool:",
+        "      vmImage: ubuntu-latest",
+        "    timeoutInMinutes: 10",
+        "    steps:",
+        "      - checkout: self",
+        "      - script: |",
+        ...o.dockerfiles.map((f) => `          docker run --rm -i hadolint/hadolint:latest-debian hadolint --failure-threshold error - < ${sq(f)}`),
+        `        displayName: ${s("Dockerfile 린트 (오류만 실패)")}`,
+      ]
+    : [];
+  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker];
+  return [
+    `# ${KIT_MARK}가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).`,
+    "# 명령은 .claude/kit.json 과 같게 두세요.",
+    "# Azure Repos 는 YAML 로 PR 트리거를 걸 수 없습니다. Control Plane 설정에서 기본 브랜치 보호를 걸면 이 파일을 PR 검사(빌드 유효성 검사)로 등록합니다.",
+    "# 작업은 Microsoft 호스팅 에이전트에서 언어 이미지를 docker 로 돌립니다. 자체 에이전트를 쓰면 그 에이전트에 docker 가 있어야 합니다.",
+    "trigger: none",
+    "",
+    "jobs:",
+    ...(jobs.length
+      ? jobs
+      : ["", "  - job: noop", "    pool:", "      vmImage: ubuntu-latest", "    steps:", `      - script: echo ${sq(".claude/kit.json 에 검사 명령을 적고 이 파일을 다시 만드세요")}`]),
+    "",
+  ].join("\n");
+}
+
 const CLAUDE_IMPORT = "@.claude/KIT.md";
 const ATTR = ["# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf"];
 
@@ -911,7 +997,11 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
       });
     }
   }
-  if (has("ci") && host === "gitlab") {
+  if (has("ci") && host === "azure") {
+    const p = "azure-pipelines.yml";
+    if (otherAzurePipelines(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 azure-pipelines.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일에 같은 일을 더하세요" });
+    else put(p, azurePipelines(o));
+  } else if (has("ci") && host === "gitlab") {
     const p = ".gitlab-ci.yml";
     if (otherGitlabCi(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 .gitlab-ci.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일에 같은 일을 더하세요" });
     else put(p, gitlabCi(o, { dbPipeline: read(GITLAB_DB_FILE) !== null }));
@@ -922,7 +1012,10 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
     if (cur !== null && !cur.includes("Control Plane 키트")) out.push({ path: p, text: cur, action: "skip", note: "이미 다른 ci.yml 이 있어 건드리지 않습니다" });
     else put(p, ciWorkflow(o), others.length ? { note: `다른 워크플로(${others.join(", ")})가 이미 있어 같은 검사가 두 번 돌 수 있습니다. 겹치면 하나를 끄세요` } : {});
   }
-  if (has("pr") && host === "gitlab") {
+  if (has("pr") && host === "azure") {
+    // Azure Repos 는 CODEOWNERS 를 쓰지 않는다 (자동 검토자는 브랜치 정책에서)
+    own(".azuredevops/pull_request_template.md", FILES[".github/pull_request_template.md"]!);
+  } else if (has("pr") && host === "gitlab") {
     own(".gitlab/merge_request_templates/Default.md", FILES[".github/pull_request_template.md"]!);
     // GitLab 은 CODEOWNERS 를 루트·docs/·.gitlab/ 순서로 찾고 처음 것만 쓴다
     if (["CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"].every((f) => read(f) === null)) put(".gitlab/CODEOWNERS", FILES[".github/CODEOWNERS"]!.replace("/.github/", "/.gitlab/"));

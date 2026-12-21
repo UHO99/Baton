@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { auditLogs, devAccounts, gitlabLinks, repoLinks, tickets } from "../db/schema.js";
+import { auditLogs, azureLinks, devAccounts, gitlabLinks, repoLinks, tickets } from "../db/schema.js";
 
 interface Rule {
   action: string;
@@ -44,6 +44,10 @@ const RULES: Record<string, Rule> = {
   "DELETE /projects/:projectId/gitlab": { action: "gitlab.unlink" },
   "POST /projects/:projectId/gitlab/protect": { action: "gitlab.protect", body: ["approvals", "bypass"] },
   "POST /gitlab/webhook": { action: "gitlab.webhook" },
+  "POST /projects/:projectId/azure/link": { action: "azure.link", body: ["baseUrl", "repo"] },
+  "DELETE /projects/:projectId/azure": { action: "azure.unlink" },
+  "POST /projects/:projectId/azure/protect": { action: "azure.protect", body: ["approvals", "bypass"] },
+  "POST /azure/webhook": { action: "azure.webhook" },
   "POST /projects/:projectId/deploy/targets": { action: "deploy.target_add", body: ["name", "environment", "provider", "externalId"] },
   "DELETE /projects/:projectId/deploy/targets/:id": { action: "deploy.target_remove" },
   "PUT /projects/:projectId/vercel/integration": { action: "vercel.integration_save", body: ["slug", "clientId"] },
@@ -179,6 +183,19 @@ export function installAudit(fastify: FastifyInstance, db: Db) {
         if (Number.isSafeInteger(pid)) {
           const ls = await db.select({ projectId: gitlabLinks.projectId }).from(gitlabLinks).where(eq(gitlabLinks.glProjectId, pid));
           // 같은 번호가 다른 GitLab 에도 있으면 어느 프로젝트인지 적지 않는다
+          projectId = ls.length === 1 ? ls[0]!.projectId : null;
+        }
+      }
+      if (rule.action === "azure.webhook") {
+        const b = (req.body ?? {}) as Record<string, any>;
+        const res = (b.resource ?? {}) as Record<string, any>;
+        detail.event = String(b.eventType ?? "");
+        if (typeof res.status === "string") detail.webhookAction = res.status;
+        if (res.repository?.name) detail.repo = String(res.repository.name);
+        if (typeof res.pullRequestId === "number") detail.pr = res.pullRequestId;
+        if (typeof res.refUpdates?.[0]?.name === "string") detail.ref = res.refUpdates[0].name;
+        if (typeof res.repository?.id === "string") {
+          const ls = await db.select({ projectId: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.repoId, res.repository.id));
           projectId = ls.length === 1 ? ls[0]!.projectId : null;
         }
       }

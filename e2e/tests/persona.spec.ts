@@ -93,7 +93,7 @@ test("개발자: 백로그에서 가져오고, 하위 티켓을 만들어 기획
   // 저장소가 연결되지 않은 프로젝트에서는 브랜치 버튼 대신 안내가 보인다
   await page.getByRole("button", { name: "결제 화면 개편" }).click();
   const p2 = page.getByRole("complementary", { name: "티켓 상세" });
-  await expect(p2).toContainText("저장소(GitHub·GitLab)가 연결되지 않았습니다");
+  await expect(p2).toContainText("저장소(GitHub·GitLab·Azure DevOps)가 연결되지 않았습니다");
   await expect(p2.getByRole("button", { name: "draft 브랜치 만들기" })).toHaveCount(0);
   await p2.getByRole("button", { name: "닫기" }).click();
 

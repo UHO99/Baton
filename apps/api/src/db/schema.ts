@@ -382,6 +382,41 @@ export const gitlabLinks = pgTable(
   (t) => [uniqueIndex("gitlab_links_project").on(t.baseUrl, t.glProjectId)],
 );
 
+/**
+ * 프로젝트에 연결한 Azure DevOps 저장소 (dev.azure.com 또는 사내 Azure DevOps Server). 한 프로젝트는 저장소 하나만 연결한다.
+ * 개인 액세스 토큰(PAT)·서비스 훅 비밀은 봉투 암호화(deploy/secrets.ts)로만 둔다.
+ */
+export const azureLinks = pgTable(
+  "azure_links",
+  {
+    projectId: uuid("project_id").primaryKey().references(() => projects.id),
+    orgId: uuid("org_id").notNull().references(() => organizations.id),
+    /** 조직(컬렉션) 주소. 예: https://dev.azure.com/contoso, https://tfs.example.co.kr/tfs/DefaultCollection */
+    baseUrl: text("base_url").notNull(),
+    tokenSealed: text("token_sealed").notNull(),
+    /** Azure DevOps 프로젝트 ID·이름 */
+    adoProjectId: text("ado_project_id").notNull(),
+    adoProject: text("ado_project").notNull(),
+    /** 저장소 ID(GUID)·이름 */
+    repoId: text("repo_id").notNull(),
+    repoName: text("repo_name").notNull(),
+    /** 작업 폴더 이름에도 쓰는 프로젝트/저장소 (영문·숫자·._- 만, 나머지는 -) */
+    fullName: text("full_name").notNull(),
+    webUrl: text("web_url").notNull(),
+    cloneUrl: text("clone_url").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    /** 만든 서비스 훅 구독 ID 들 */
+    hookIds: jsonb("hook_ids").$type<string[]>().notNull().default([]),
+    hookSecretSealed: text("hook_secret_sealed"),
+    /** 우리가 만든 브랜치 정책 ID 들 (보호를 걸었으면 비어 있지 않다) */
+    policyIds: jsonb("policy_ids").$type<number[]>().notNull().default([]),
+    lastWebhookAt: timestamp("last_webhook_at", { withTimezone: true }),
+    linkedBy: uuid("linked_by").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("azure_links_repo").on(t.baseUrl, t.repoId)],
+);
+
 /** 팀장이 시작한 App 설치 요청. 설치 후 돌아올 때 어느 프로젝트·사용자의 요청인지 확인한다. */
 export const githubInstallStates = pgTable("github_install_states", {
   stateHash: text("state_hash").primaryKey(),

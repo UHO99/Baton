@@ -56,6 +56,8 @@ export class KitService {
     if (e instanceof HostError) {
       if (e.host === "GitLab" && (e.status === 401 || e.status === 403))
         return `GitLab 토큰 권한이 모자랍니다 (${e.message}). 범위 api, 역할 Developer 이상인 토큰으로 다시 연결하세요`;
+      if (e.host === "Azure DevOps" && (e.status === 401 || e.status === 403))
+        return `Azure DevOps 토큰 권한이 모자랍니다 (${e.message}). 범위 Code (Read & write) 인 토큰으로 다시 연결하세요`;
       if (e.status === 403 || (e.status === 422 && /not granted/i.test(e.message)))
         return `GitHub App 권한이 모자랍니다 (${e.message}). App 설정에서 Contents·Pull requests·Workflows 를 Read and write 로 켜고 설치 화면에서 수락하세요`;
       return `${e.host} 오류 ${e.status}: ${e.message}`;
@@ -68,7 +70,7 @@ export class KitService {
     const host = await hostFor(this.db, this.gh, actor.projectId).catch(() => {
       throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
     });
-    if (!host) throw invalid("먼저 설정 → 저장소에서 GitHub 또는 GitLab 저장소를 연결하세요");
+    if (!host) throw invalid("먼저 설정 → 저장소에서 GitHub·GitLab·Azure DevOps 저장소를 연결하세요");
     return { gh: host, link: host };
   }
 
@@ -77,8 +79,14 @@ export class KitService {
     const { gh, link } = await this.ctx(actor);
     const head = await gh.branchSha(link.defaultBranch);
     const all = { ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] };
-    // 두 곳(GitHub·GitLab)의 키트 파일과, GitLab 이 CODEOWNERS 를 찾는 곳
-    const want = new Set([...PROBE, ...plan(all, () => null).map((f) => f.path), ...plan(all, () => null, undefined, "gitlab").map((f) => f.path), "CODEOWNERS", "docs/CODEOWNERS", GITLAB_DB_FILE]);
+    // 세 곳(GitHub·GitLab·Azure DevOps)의 키트 파일과, GitLab 이 CODEOWNERS 를 찾는 곳
+    const want = new Set([
+      ...PROBE,
+      ...(["github", "gitlab", "azure"] as const).flatMap((h) => plan(all, () => null, undefined, h).map((f) => f.path)),
+      "CODEOWNERS",
+      "docs/CODEOWNERS",
+      GITLAB_DB_FILE,
+    ]);
     const first = await gh.treeOf(head, { paths: want, dirs: LIST_DIRS });
     const files = new Map(first.files);
     const dirs = new Set(first.dirs);
@@ -171,6 +179,9 @@ export class KitService {
               ? ["", `git 훅은 ${options.hookManager} 가 맡고 있어 hooksPath 는 바꾸지 않습니다. ${options.hookManager} 의 pre-push 에서 키트 검사를 부릅니다`]
               : []),
           "",
+          ...(link.kind === "azure" && input.modules.includes("ci")
+            ? ["Azure Repos 는 YAML 로 PR 트리거를 걸 수 없습니다. 머지한 뒤 Control Plane 설정 → Azure DevOps 저장소에서 **기본 브랜치 보호**를 (다시) 적용하면 `azure-pipelines.yml` 을 PR 검사로 등록합니다.", ""]
+            : []),
           "훅은 Node 로 돌아 Windows·macOS·Linux 에서 같게 동작합니다. 머지 전에 내용을 확인하세요.",
         ].join("\n"),
       });

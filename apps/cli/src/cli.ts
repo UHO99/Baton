@@ -256,7 +256,11 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         const tg = await target(c);
         const t = await c.readToken(tg.project.id);
         const syncIt = () =>
-          syncWorkspace({ root: workspaceRoot(io.env), fullName: t.fullName, cloneUrl: t.cloneUrl, branch: tg.branch, token: t.token, username: t.username });
+          syncWorkspace({ root: workspaceRoot(io.env), fullName: t.fullName, cloneUrl: t.cloneUrl, branch: tg.branch, token: t.token ?? undefined, username: t.username }).catch((e: Error) => {
+            // 토큰 없이 받는 저장소(Azure DevOps)는 로그인 안내를 붙인다
+            if (!t.token && t.note && !(e instanceof SyncBlocked)) throw new Error(`${e.message}\n${t.note}`);
+            throw e;
+          });
         if (cmd === "sync") {
           const r = await syncIt();
           const label = { clone: "처음 받음", updated: "새 커밋을 받음", unchanged: "이미 최신" }[r.action];

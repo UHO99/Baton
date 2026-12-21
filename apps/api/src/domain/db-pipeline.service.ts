@@ -20,7 +20,7 @@ import { z } from "zod";
 import type { AuthService } from "../auth/auth.service.js";
 import type { Db } from "../db/client.js";
 import { GITLAB_DB_FILE, GITLAB_DB_INCLUDE, withDbInclude } from "@cp/kit";
-import { apiTokens, gitlabLinks, projects, repoLinks } from "../db/schema.js";
+import { apiTokens, azureLinks, gitlabLinks, projects, repoLinks } from "../db/schema.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
 import { GitlabError } from "../repo/gitlab-client.js";
 import { gitlabClientOf, gitlabHost } from "../repo/host.js";
@@ -102,7 +102,11 @@ export class DbPipelineService {
 
   private async ctx(actor: Actor) {
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
-    if (!link) throw invalid("먼저 설정 → 저장소에서 GitHub 또는 GitLab 저장소를 연결하세요");
+    if (!link) {
+      const [az] = await this.db.select({ p: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.projectId, actor.projectId));
+      if (az) throw invalid("Azure DevOps 저장소의 DB 파이프라인은 아직 여기서 넣지 못합니다. 사용 방법의 cplane 명령을 Azure Pipelines 에서 직접 돌리세요");
+      throw invalid("먼저 설정 → 저장소에서 GitHub 또는 GitLab 저장소를 연결하세요");
+    }
     if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
     const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, actor.projectId));
     return { gh: this.gh, link, key: p!.key, ids: [link.installationId, link.repoId, link.fullName] as const };

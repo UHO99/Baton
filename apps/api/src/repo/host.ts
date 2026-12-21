@@ -1,15 +1,16 @@
 /**
- * 저장소 호스트 하나(GitHub 또는 GitLab)에 묶인 연결.
+ * 저장소 호스트 하나(GitHub·GitLab·Azure DevOps)에 묶인 연결.
  * 티켓 브랜치·제출 커밋·비교·키트 MR·배포 연결처럼 두 곳에서 같게 도는 흐름은 이것만 부른다.
  * GitHub 에만 있는 것(Actions 비밀·배포 승인·설치)은 지금처럼 GithubAppClient 를 직접 쓴다.
  */
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { gitlabLinks, repoLinks } from "../db/schema.js";
+import { azureLinks, gitlabLinks, repoLinks } from "../db/schema.js";
 import { open } from "../deploy/secrets.js";
 import type { GithubAppClient } from "../github/app-client.js";
 import { DomainError } from "../domain/errors.js";
 import type { HostError } from "./errors.js";
+import { AzureClient } from "./azure-client.js";
 import { GitlabClient } from "./gitlab-client.js";
 
 export interface Tree {
@@ -24,8 +25,8 @@ export interface Tree {
 }
 
 export interface RepoHost {
-  kind: "github" | "gitlab";
-  label: "GitHub" | "GitLab";
+  kind: "github" | "gitlab" | "azure";
+  label: "GitHub" | "GitLab" | "Azure DevOps";
   /** 변경 요청을 부르는 이름 */
   pr: "PR" | "MR";
   projectId: string;
@@ -99,7 +100,36 @@ export function gitlabHost(link: typeof gitlabLinks.$inferSelect, gl = gitlabCli
   };
 }
 
-/** 이 프로젝트에 연결된 저장소. GitHub 연결이 먼저, 없으면 GitLab. 아무것도 없으면 null */
+export function azureClientOf(link: typeof azureLinks.$inferSelect) {
+  return new AzureClient(link.baseUrl, open(link.tokenSealed));
+}
+
+export function azureHost(link: typeof azureLinks.$inferSelect, az = azureClientOf(link)): RepoHost {
+  const ids = [link.adoProjectId, link.repoId] as const;
+  return {
+    kind: "azure",
+    label: "Azure DevOps",
+    pr: "PR",
+    projectId: link.projectId,
+    orgId: link.orgId,
+    fullName: link.fullName,
+    defaultBranch: link.defaultBranch,
+    branchUrl: (name) => `${link.webUrl}?version=GB${encodeURIComponent(name)}`,
+    branchSha: (b) => az.branchSha(...ids, b),
+    createBranch: (n, sha) => az.createBranch(...ids, n, sha),
+    treeOf: (sha) => az.treeOf(...ids, sha),
+    blob: (sha) => az.blob(...ids, sha),
+    commitChanges: ({ base, ...i }) => az.commitChanges(...ids, { ...i, existing: base.modes }),
+    compare: (a, b) => az.compare(...ids, a, b),
+    openPull: (i) => az.openPull(...ids, link.webUrl, i),
+    findPull: async (h, b) => {
+      const [p] = await az.pulls(...ids, { source: h, target: b });
+      return p ? { number: p.pullRequestId, url: az.pullUrl(link.webUrl, p.pullRequestId) } : null;
+    },
+  };
+}
+
+/** 이 프로젝트에 연결된 저장소. GitHub 연결이 먼저, 없으면 GitLab, 그다음 Azure DevOps. 아무것도 없으면 null */
 export async function hostFor(db: Db, gh: GithubAppClient | null, projectId: string): Promise<RepoHost | null> {
   const [link] = await db.select().from(repoLinks).where(eq(repoLinks.projectId, projectId));
   if (link) {
@@ -108,6 +138,8 @@ export async function hostFor(db: Db, gh: GithubAppClient | null, projectId: str
   }
   const [gl] = await db.select().from(gitlabLinks).where(eq(gitlabLinks.projectId, projectId));
   if (gl) return gitlabHost(gl);
+  const [az] = await db.select().from(azureLinks).where(eq(azureLinks.projectId, projectId));
+  if (az) return azureHost(az);
   return null;
 }
 

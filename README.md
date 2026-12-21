@@ -188,7 +188,7 @@ GitHub은 내 PC의 localhost로 직접 보낼 수 없어서 smee.io 채널을 �
 
 ## GitLab 저장소 (gitlab.com · 사내 GitLab)
 
-GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab 중 저장소 하나만 연결합니다.
+GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps 중 저장소 하나만 연결합니다.
 
 1. GitLab 프로젝트(또는 그룹) → 설정 → **액세스 토큰**: 역할 **Maintainer**, 범위 **api** 로 만든다.
 2. 팀장: **설정 → GitLab 저장소**에 GitLab 주소(`https://gitlab.com` 또는 사내 주소), 프로젝트 경로(`group/repo`, 하위 그룹도 됨), 토큰을 넣고 **GitLab 연결**.
@@ -205,6 +205,25 @@ GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab 중 저장
 | 아직 안 됨 (다음 단계) | 티켓에서 main 합치기(MR 화면의 Rebase 를 쓴다), GitLab CI DB 파이프라인, 배포 승인, GitLab 로그인 |
 
 주소는 https 만 받는다 (사내 GitLab 이 http 면 `GITLAB_ALLOW_HTTP=1`). 테스트는 가짜 GitLab(`apps/api/src/dev/mock-gitlab.ts`)으로 돌아간다.
+
+## Azure DevOps 저장소 (dev.azure.com · Azure DevOps Server)
+
+GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure DevOps 중 저장소 하나만 연결합니다.
+
+1. Azure DevOps → 사용자 설정 → **Personal access tokens**: 범위 **Code (Read & write)** 로 만든다. 서비스 훅·브랜치 정책·PR 검사 등록까지 하려면 토큰 주인이 그 프로젝트의 **프로젝트 관리자**여야 한다.
+2. 팀장: **설정 → Azure DevOps 저장소**에 조직 주소(`https://dev.azure.com/조직` 또는 사내 컬렉션 주소), 저장소(`프로젝트/저장소` 또는 저장소 주소를 그대로), 토큰을 넣고 **Azure DevOps 연결**. 토큰은 `deploy/secrets.ts` 로 봉인해 두고 화면·감사 로그에는 남기지 않는다.
+3. 연결할 때 서비스 훅 3개(git.push, PR 만들어짐·바뀜 → `<API_PUBLIC_URL>/azure/webhook`, `X-CP-Token` 헤더로 확인)를 만든다. 못 만들면(권한 부족, 내 PC 처럼 Azure 가 닿지 않는 주소) 1분마다 Azure DevOps 를 직접 확인한다.
+
+| 기능 | 내용 |
+|---|---|
+| 기본 브랜치 보호 | 기본 브랜치에 필수 브랜치 정책. 승인 1~2명이면 최소 승인자 정책(작성자 투표 제외), 0명이면 병합 방식 정책으로 PR 만 거치게. 키트의 `azure-pipelines.yml` 이 기본 브랜치에 있으면 파이프라인을 `\Control Plane` 폴더에 등록하고 빌드 유효성 검사(PR 검사)로 건다. 예외는 저장소 보안의 'Bypass policies when pushing' 권한으로 직접 |
+| draft 브랜치·제출 | GitHub 과 같다. 제출 수락은 push API 한 번 (브랜치가 그 사이 움직였으면 거부). 심볼릭 링크는 못 올리고, 실행 권한은 Azure DevOps 가 따로 두지 않는다 |
+| PR → 티켓 | 브랜치 push → 진행 중, PR 열림(draft 가 아니면) → 리뷰, 완료 → 완료(머지 커밋 기록), 버림 → 진행 중. 같은 이벤트 id 는 한 번만 |
+| 작업 폴더 받기 | Azure DevOps 에는 읽기 전용 배포 토큰이 없어서, 데스크톱·`cplane`·VS Code 는 각자 PC 의 Git 로그인(Git Credential Manager)으로 clone 한다. 연결 토큰은 PC 로 내려가지 않는다 |
+| 키트 | PR 로 넣는다. `azure-pipelines.yml`(Microsoft 호스팅 ubuntu 에이전트에서 언어 이미지를 `docker run`), `.azuredevops/pull_request_template.md`. Azure Repos 는 YAML `pr:` 트리거를 쓰지 않아 `trigger: none` 이고, PR 검사는 위 브랜치 정책으로 건다. CODEOWNERS 는 Azure DevOps 에 없어 넣지 않는다 |
+| 아직 안 됨 (다음 단계) | DB 파이프라인 버튼 설치, 티켓에서 main 합치기, 배포 승인, Azure DevOps 로그인 |
+
+주소는 https 만 받는다 (사내 서버가 http 면 `AZURE_ALLOW_HTTP=1`). 테스트는 가짜 Azure DevOps(`apps/api/src/dev/mock-azure.ts`)로 돌아간다.
 
 ## 실시간 갱신과 알림
 

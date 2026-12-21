@@ -16,6 +16,7 @@ export function GitlabRepo({ project, me }: { project: Project; me: Member }) {
   const qc = useQueryClient();
   const status = useQuery({ queryKey: ["gitlab", project.id, me.userId], queryFn: () => api.gitlab(project.id) });
   const github = useQuery({ queryKey: ["github", project.id, me.userId], queryFn: () => api.github(project.id) });
+  const azure = useQuery({ queryKey: ["azure", project.id, me.userId], queryFn: () => api.azure(project.id) });
   const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState<Msg>();
   const lead = can(me.role as Role, "repo.manage");
@@ -33,13 +34,13 @@ export function GitlabRepo({ project, me }: { project: Project; me: Member }) {
   });
   if (!status.data) return null;
   const link = status.data.link;
-  const githubLinked = github.data?.configured === true && !!github.data.link;
+  const other = github.data?.configured === true && github.data.link ? "GitHub" : azure.data?.link ? "Azure DevOps" : null;
 
   return (
     <section className="card" aria-label="GitLab 저장소">
       <h3>GitLab 저장소</h3>
-      {githubLinked && !link ? (
-        <p className="hint">이 프로젝트에는 GitHub 저장소가 연결되어 있습니다. 한 프로젝트에는 저장소 하나만 연결합니다.</p>
+      {other && !link ? (
+        <p className="hint">이 프로젝트에는 {other} 저장소가 연결되어 있습니다. 한 프로젝트에는 저장소 하나만 연결합니다.</p>
       ) : link && !editing ? (
         <>
           <p>

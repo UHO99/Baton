@@ -56,4 +56,19 @@ describe("cplane kit", () => {
     expect(await main(["kit", d, "--host", "github", "--dry-run"], c.io)).toBe(0);
     expect(c.out.join("\n")).toContain(".github/workflows/ci.yml");
   });
+
+  it("Azure DevOps 저장소(origin 이 dev.azure.com)에는 azure-pipelines.yml·PR 틀을 넣는다", async () => {
+    const d = mkdtempSync(join(tmpdir(), "cpkit-az-"));
+    execFileSync("git", ["init", "-q"], { cwd: d });
+    execFileSync("git", ["remote", "add", "origin", "https://contoso@dev.azure.com/contoso/Shop%20App/_git/shop"], { cwd: d });
+    writeFileSync(join(d, "go.mod"), "module shop\n");
+    const a = io();
+    expect(await main(["kit", d], a.io)).toBe(0);
+    expect(a.out.join("\n")).toContain("(Azure DevOps)");
+    const yml = readFileSync(join(d, "azure-pipelines.yml"), "utf8");
+    expect(yml).toContain("trigger: none");
+    expect(yml).toContain("golang:latest");
+    expect(existsSync(join(d, ".azuredevops", "pull_request_template.md"))).toBe(true);
+    expect(existsSync(join(d, ".github"))).toBe(false);
+  });
 });

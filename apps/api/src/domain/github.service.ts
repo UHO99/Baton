@@ -13,6 +13,7 @@ import { ApprovalsService } from "./approvals.service.js";
 import {
   githubInstallations,
   githubInstallStates,
+  azureLinks,
   gitlabLinks,
   projects,
   repoLinks,
@@ -64,7 +65,9 @@ export function wrap(e: unknown): never {
       throw forbidden(
         e.host === "GitLab"
           ? `GitLab이 거부했습니다: ${e.message}. 토큰 범위(api)와 역할(Maintainer)을 확인하세요`
-          : `GitHub이 거부했습니다: ${e.message}. App 권한(Contents·Administration)을 확인하세요`,
+          : e.host === "Azure DevOps"
+            ? `Azure DevOps가 거부했습니다: ${e.message}. 토큰 범위(Code 읽기·쓰기)와 권한(프로젝트 관리자)을 확인하세요`
+            : `GitHub이 거부했습니다: ${e.message}. App 권한(Contents·Administration)을 확인하세요`,
       );
     }
     if (e.status === 404) throw notFound(`${e.host}에서 찾을 수 없습니다: ${e.message}`);
@@ -282,6 +285,8 @@ export class GithubService {
     if (!inst) throw forbidden("이 조직에 연결된 설치가 아닙니다");
     const [gl] = await this.db.select({ p: gitlabLinks.projectId }).from(gitlabLinks).where(eq(gitlabLinks.projectId, actor.projectId));
     if (gl) throw conflict("이 프로젝트에는 이미 GitLab 저장소가 연결되어 있습니다. 설정에서 GitLab 연결을 끊은 뒤 바꾸세요");
+    const [az] = await this.db.select({ p: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.projectId, actor.projectId));
+    if (az) throw conflict("이 프로젝트에는 이미 Azure DevOps 저장소가 연결되어 있습니다. 설정에서 Azure DevOps 연결을 끊은 뒤 바꾸세요");
     // 설치가 실제로 접근할 수 있는 저장소인지 GitHub 목록으로 확인한다. (요청 값을 그대로 믿지 않는다)
     let repo;
     try {
@@ -321,7 +326,7 @@ export class GithubService {
     return link;
   }
 
-  /** 연결된 저장소 (GitHub 또는 GitLab) */
+  /** 연결된 저장소 (GitHub·GitLab·Azure DevOps) */
   private async hostOf(actor: Actor): Promise<RepoHost> {
     const host = await hostFor(this.db, this.gh, actor.projectId);
     if (!host) throw notFound("이 프로젝트에 연결된 저장소가 없습니다. 팀장이 설정에서 연결하세요");
@@ -577,7 +582,11 @@ export class GithubService {
     const { t, branch, link: host } = await this.ticketWithBranch(actor, ticketId);
     if (actor.role === "planner" && t.assigneeId !== actor.userId) throw forbidden("자기 티켓만 main을 합칠 수 있습니다");
     if (host.kind !== "github") {
-      throw invalid(`GitLab 에서는 아직 여기서 ${host.defaultBranch}를 합칠 수 없습니다. MR 화면의 Rebase 버튼이나 git 으로 합치세요`);
+      throw invalid(
+        host.kind === "gitlab"
+          ? `GitLab 에서는 아직 여기서 ${host.defaultBranch}를 합칠 수 없습니다. MR 화면의 Rebase 버튼이나 git 으로 합치세요`
+          : `Azure DevOps 에서는 아직 여기서 ${host.defaultBranch}를 합칠 수 없습니다. git 으로 합치거나 PR 을 연 뒤 Azure DevOps 에서 처리하세요`,
+      );
     }
     const link = await this.linkOf(actor);
     if (t.status === "done" || t.status === "cancelled") throw conflict("완료·취소된 티켓입니다");

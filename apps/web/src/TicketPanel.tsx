@@ -149,11 +149,12 @@ function TicketPanelBody({
   // 저장소가 연결된 프로젝트에서만 브랜치를 만들 수 있다. (설정 화면과 같은 캐시를 쓴다)
   const github = useQuery({ queryKey: ["github", project.id, me.userId], queryFn: () => api.github(project.id) });
   const gitlab = useQuery({ queryKey: ["gitlab", project.id, me.userId], queryFn: () => api.gitlab(project.id) });
-  // GitHub 이나 GitLab 중 연결된 저장소
+  const azure = useQuery({ queryKey: ["azure", project.id, me.userId], queryFn: () => api.azure(project.id) });
+  // GitHub·GitLab·Azure DevOps 중 연결된 저장소
   const githubRepo = github.data?.configured ? github.data.link?.fullName : undefined;
-  const linkedRepo = githubRepo ?? gitlab.data?.link?.fullName;
-  /** 저장소 칸 이름 (GitLab 저장소면 GitLab) */
-  const hostLabel = !githubRepo && gitlab.data?.link ? "GitLab" : "GitHub";
+  const linkedRepo = githubRepo ?? gitlab.data?.link?.fullName ?? azure.data?.link?.fullName;
+  /** 저장소 칸 이름 (GitLab·Azure DevOps 저장소면 그 이름) */
+  const hostLabel = !githubRepo && gitlab.data?.link ? "GitLab" : !githubRepo && azure.data?.link ? "Azure DevOps" : "GitHub";
   const repoLinked = !!linkedRepo;
   const branch = useMutation({
     mutationFn: () => api.createBranch(project.id, ticketId),
@@ -366,7 +367,7 @@ function TicketPanelBody({
       ) : repoLinked ? (
         <p className="hint">아직 브랜치가 없습니다.</p>
       ) : (
-        <p className="hint">프로젝트에 저장소(GitHub·GitLab)가 연결되지 않았습니다. 팀장이 설정에서 연결하면 브랜치를 만들 수 있습니다.</p>
+        <p className="hint">프로젝트에 저장소(GitHub·GitLab·Azure DevOps)가 연결되지 않았습니다. 팀장이 설정에서 연결하면 브랜치를 만들 수 있습니다.</p>
       )}
       {repoLinked &&
         !t.branch &&
@@ -519,7 +520,7 @@ function BranchHealth(props: {
       )}
       {s.overlap.length > 0 && (
         <p className="error" role="alert">
-          충돌 주의: {s.defaultBranch}와 이 티켓이 같은 파일을 고쳤습니다: {fileList(s.overlap)}. 자동으로 합칠 수 없으면 개발자가 GitHub·GitLab 에서 직접 정리해야 합니다.
+          충돌 주의: {s.defaultBranch}와 이 티켓이 같은 파일을 고쳤습니다: {fileList(s.overlap)}. 자동으로 합칠 수 없으면 개발자가 GitHub·GitLab·Azure DevOps 에서 직접 정리해야 합니다.
         </p>
       )}
       {s.others.length > 0 && (

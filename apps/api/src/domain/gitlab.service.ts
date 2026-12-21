@@ -9,7 +9,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { gitlabLinks, repoLinks, tickets, webhookDeliveries } from "../db/schema.js";
+import { azureLinks, gitlabLinks, repoLinks, tickets, webhookDeliveries } from "../db/schema.js";
 import { open, seal } from "../deploy/secrets.js";
 import { HostError } from "../repo/errors.js";
 import { GitlabClient, GitlabError, normalizeBaseUrl } from "../repo/gitlab-client.js";
@@ -87,6 +87,8 @@ export class GitlabService {
     require(actor, "repo.manage");
     const [gh] = await this.db.select({ p: repoLinks.projectId }).from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
     if (gh) throw conflict("이 프로젝트에는 이미 GitHub 저장소가 연결되어 있습니다. 한 프로젝트에는 저장소 하나만 연결합니다");
+    const [az] = await this.db.select({ p: azureLinks.projectId }).from(azureLinks).where(eq(azureLinks.projectId, actor.projectId));
+    if (az) throw conflict("이 프로젝트에는 이미 Azure DevOps 저장소가 연결되어 있습니다. 한 프로젝트에는 저장소 하나만 연결합니다");
     let baseUrl: string;
     try {
       baseUrl = normalizeBaseUrl(input.baseUrl);

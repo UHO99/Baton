@@ -90,6 +90,19 @@ export interface GitlabLink {
   webhook: boolean;
   lastWebhookAt: string | null;
 }
+/** 연결한 Azure DevOps 저장소 (토큰은 서버에만 봉인되어 있고 여기에는 오지 않는다) */
+export interface AzureLink {
+  baseUrl: string;
+  project: string;
+  repo: string;
+  /** 작업 폴더 이름에도 쓰는 프로젝트/저장소 (공백 등은 -) */
+  fullName: string;
+  webUrl: string;
+  defaultBranch: string;
+  protected: boolean;
+  webhook: boolean;
+  lastWebhookAt: string | null;
+}
 /** draft 브랜치와 기본 브랜치 비교 (main 따라잡기·충돌 경고) */
 export interface BranchStatus {
   branch: string;
@@ -504,7 +517,7 @@ export interface KitOptions {
   parts?: { dir: string; stack?: string; checkCommand: string; lintCommand: string; testCommand: string }[];
 }
 export interface KitStatus {
-  host: "github" | "gitlab";
+  host: "github" | "gitlab" | "azure";
   repo: string;
   branch: string;
   installed: string | null;
@@ -609,6 +622,13 @@ export function client(userId: string) {
     gitlabLink: (projectId: string, body: { baseUrl: string; project: string; token: string }) =>
       call<{ link: GitlabLink; note: string | null }>("POST", `/projects/${projectId}/gitlab/link`, body),
     gitlabUnlink: (projectId: string) => call<{ ok: true }>("DELETE", `/projects/${projectId}/gitlab`),
+    azure: (projectId: string) => call<{ link: AzureLink | null }>("GET", `/projects/${projectId}/azure`),
+    azureLink: (projectId: string, body: { baseUrl: string; repo: string; token: string }) =>
+      call<{ link: AzureLink; note: string | null }>("POST", `/projects/${projectId}/azure/link`, body),
+    azureUnlink: (projectId: string) => call<{ ok: true }>("DELETE", `/projects/${projectId}/azure`),
+    azureProtection: (projectId: string) => call<{ settings: (Protection & { checks: boolean }) | null }>("GET", `/projects/${projectId}/azure/protect`),
+    azureProtect: (projectId: string, settings: Protection) =>
+      call<{ protected: boolean; created: boolean; note: string | null }>("POST", `/projects/${projectId}/azure/protect`, settings),
     gitlabProtection: (projectId: string) => call<{ settings: Protection | null }>("GET", `/projects/${projectId}/gitlab/protect`),
     gitlabProtect: (projectId: string, settings: Protection) =>
       call<{ protected: boolean; created: boolean; note: string | null }>("POST", `/projects/${projectId}/gitlab/protect`, settings),
