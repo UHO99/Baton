@@ -37,7 +37,7 @@ const RULES: Record<string, Rule> = {
   "POST /projects/:projectId/github/link": { action: "github.link", body: ["installationId", "repoId"] },
   "POST /projects/:projectId/github/protect": { action: "github.protect", body: ["approvals", "bypass"] },
   "POST /projects/:projectId/github/read-token": { action: "github.read_token" },
-  "POST /projects/:projectId/tickets/:ticketId/branch": { action: "github.branch_create" },
+  "POST /projects/:projectId/tickets/:ticketId/branch": { action: "github.branch_create", body: ["existing"] },
   "POST /projects/:projectId/tickets/:ticketId/catch-up": { action: "github.catch_up" },
   "POST /github/webhook": { action: "github.webhook" },
   "POST /projects/:projectId/deploy/targets": { action: "deploy.target_add", body: ["name", "environment", "provider", "externalId"] },

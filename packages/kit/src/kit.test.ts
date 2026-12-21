@@ -1,11 +1,12 @@
 /** 키트: 옵션 짐작, 파일 계획(합치기·건너뛰기), 그리고 훅이 실제로 막는지 (stdin JSON 으로 실행) */
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { changes, ciWorkflow, detect, installedVersion, mergeSettings, plan } from "./index.js";
+import { changes, ciWorkflow, detect, installedVersion, mergeSettings, plan, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 const HOOKS = join(__dirname, "..", "files", ".claude", "hooks");
@@ -26,7 +27,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("1");
+    expect(installedVersion(reader(repo))).toBe("2");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -41,9 +42,67 @@ describe("짐작과 계획", () => {
     expect(s.hooks.PreToolUse[0].hooks.length).toBe(7);
     expect(mergeSettings(mergeSettings(settings))).toBe(mergeSettings(settings));
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
-    expect(files.find((f) => f.path === ".claude/kit.json")!.action).toBe("skip");
+    const cfg = files.find((f) => f.path === ".claude/kit.json")!;
+    expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "2", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
+  });
+
+  it("이미 쓰던 저장소: 직접 고친 키트 파일과 원래 있던 같은 이름의 파일은 덮어쓰지 않고, 고치지 않은 예전 판은 새 판으로", () => {
+    const o = detect(reader({ "package.json": "{}" }));
+    const repo = Object.fromEntries(plan(o, reader({})).map((f) => [f.path, f.text]));
+    const old = "# 예전 키트 판\n";
+    // 키트가 넣은 예전 판 (설치 기록 해시가 맞음) · 사람이 고친 것 · 원래 있던 같은 이름 파일
+    const cfg = JSON.parse(repo[".claude/kit.json"]!);
+    cfg.installed[".claude/agents/designer.md"] = createHash("sha256").update(old).digest("hex").slice(0, 16);
+    delete cfg.installed[".claude/agents/architect.md"];
+    const mine = { ...repo, ".claude/kit.json": JSON.stringify(cfg), ".claude/agents/designer.md": old, ".claude/agents/qa-reviewer.md": "# 우리 팀이 고친 판\n", ".claude/agents/architect.md": "# 원래 있던 우리 architect\n" };
+    const by = Object.fromEntries(plan(o, reader(mine)).map((f) => [f.path, f]));
+    expect(by[".claude/agents/designer.md"]!.action).toBe("update");
+    expect(by[".claude/agents/qa-reviewer.md"]).toMatchObject({ action: "skip", note: expect.stringContaining("직접 고친") });
+    expect(by[".claude/agents/architect.md"]).toMatchObject({ action: "skip", note: expect.stringContaining("원래 있던") });
+  });
+
+  it("husky·lefthook 이 훅을 맡고 있으면 hooksPath 대신 그쪽 pre-push 에서 부른다", () => {
+    const husky = detect(reader({ "package.json": JSON.stringify({ devDependencies: { husky: "^9" } }) }), (d) => (d === ".husky" ? ["pre-commit", "pre-push"] : []));
+    expect(husky.hookManager).toBe("husky");
+    expect(usesHooksPath(husky)).toBe(false);
+    const f = plan(husky, reader({ ".husky/pre-push": "npm test\n" })).find((x) => x.path === ".husky/pre-push")!;
+    expect(f).toMatchObject({ action: "merge", text: 'npm test\nnode .githooks/pre-push.mjs "$@"\n' });
+    const lh = detect(reader({ "package.json": "{}", "lefthook.yml": "pre-push:\n" }));
+    expect(lh.hookManager).toBe("lefthook");
+    expect(plan(lh, reader({ "lefthook.yml": "pre-push:\n" })).find((x) => x.path === "lefthook.yml")).toMatchObject({ action: "skip", note: expect.stringContaining("pre-push") });
+    expect(usesHooksPath(detect(reader({ "package.json": "{}" })))).toBe(true);
+  });
+
+  it("다른 CI 워크플로가 있으면 CI 묶음은 기본으로 빼고, 골라 넣으면 겹친다고 알린다", () => {
+    const list = (d: string) => (d === ".github/workflows" ? ["test.yml", "release.yaml"] : []);
+    const o = detect(reader({ "package.json": "{}" }), list);
+    expect(o.modules).not.toContain("ci");
+    const f = plan({ ...o, modules: ["ci"], testCommand: "npm test" }, reader({}), list).find((x) => x.path === ".github/workflows/ci.yml")!;
+    expect(f.note).toContain("test.yml, release.yaml");
+  });
+
+  it("Node 가 아닌 저장소와 모노레포의 검사 명령을 짐작한다", () => {
+    expect(detect(reader({ "pyproject.toml": "[tool.ruff]\n[project.optional-dependencies]\ndev=['pytest','mypy']\n", "uv.lock": "" }))).toMatchObject({
+      stack: "python",
+      checkCommand: "uv run mypy .",
+      lintCommand: "uv run ruff check .",
+      testCommand: "uv run pytest",
+      installCommand: expect.stringContaining("uv sync"),
+    });
+    expect(detect(reader({ "go.mod": "module x\n" }))).toMatchObject({ stack: "go", checkCommand: "go vet ./...", testCommand: "go test ./..." });
+    expect(detect(reader({ "Cargo.toml": "[package]\n" }))).toMatchObject({ stack: "rust", testCommand: "cargo test" });
+    expect(detect(reader({ "package.json": "{}", "pnpm-lock.yaml": "", "pnpm-workspace.yaml": "packages: ['apps/*']\n" }))).toMatchObject({
+      checkCommand: "pnpm -r --if-present run typecheck",
+      testCommand: "pnpm -r --if-present run test",
+    });
+    const py = ciWorkflow(detect(reader({ "requirements.txt": "pytest\n" })));
+    expect(py).toContain("actions/setup-python@v5");
+    expect(py).toContain("pip install -r requirements.txt");
+    expect(py).not.toContain("setup-node");
+    expect(ciWorkflow(detect(reader({ "go.mod": "" })))).toContain("go-version-file: go.mod");
   });
 
   it("CI: 명령이 있는 일만 만들고, pnpm 버전·시간대를 넣는다", () => {

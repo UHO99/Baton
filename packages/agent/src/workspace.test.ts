@@ -55,11 +55,16 @@ describe("경로·이름 검사", () => {
     expect(repoStore("/w", "demo-org/shop")).toBe(resolve("/w", ".repos", "demo-org__shop.git"));
     expect(() => ticketDir("/w", "demo-org/shop", "draft/../x")).toThrow();
   });
-  it("draft 브랜치 이름만 받는다 (옵션처럼 보이는 이름 차단)", () => {
+  it("티켓 브랜치 이름만 받는다: draft 와 티켓에 연결한 기존 브랜치 (옵션처럼 보이는 이름·기본 브랜치 차단)", () => {
     expect(() => assertBranchName("--upload-pack=x")).toThrow();
     expect(() => assertBranchName("main")).toThrow();
     expect(() => assertBranchName("draft/../main")).toThrow();
+    expect(() => assertBranchName("feature//x")).toThrow();
+    expect(() => assertBranchName("feature/.hidden")).toThrow();
+    expect(() => assertBranchName("draft/a/b")).toThrow();
     expect(() => assertBranchName(BRANCH)).not.toThrow();
+    expect(() => assertBranchName("feature/login-PRJ-3")).not.toThrow();
+    expect(ticketSlug("feature/login-PRJ-3")).toBe("feature_login-PRJ-3");
   });
 });
 
@@ -368,5 +373,18 @@ describe("제출 내용은 git 이 저장소에 넣는 모양 그대로 (줄바�
     await expect(collectChanges(input())).rejects.toThrow(/Git LFS.*image\.bin/);
     rmSync(join(dir, "image.bin"));
     expect((await collectChanges(input())).changes.map((x) => x.path).sort()).toEqual(["README.md", "run.sh"]);
+  });
+});
+
+describe("티켓에 연결한 기존 브랜치 (feature/…)", () => {
+  it("draft 가 아닌 브랜치도 티켓 폴더로 받아 와서 변경을 모은다", async () => {
+    const B = "feature/login-flow";
+    g(author, "push", "origin", `HEAD:refs/heads/${B}`);
+    const r = await syncWorkspace({ root, fullName: "demo-org/shop", branch: B, cloneUrl: remote });
+    expect(r.action).toBe("clone");
+    expect(r.dir).toBe(ticketDir(root, "demo-org/shop", B));
+    expect(r.dir.endsWith("demo-org__shop__feature_login-flow")).toBe(true);
+    writeFileSync(join(r.dir, "login.md"), "# 로그인\n");
+    expect((await collectChanges({ root, fullName: "demo-org/shop", branch: B })).changes.map((c) => c.path)).toEqual(["login.md"]);
   });
 });

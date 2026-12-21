@@ -4,7 +4,7 @@
  * control-plane/claude-kit 브랜치에 커밋 하나로 올리고 PR 을 연다. 머지는 사람이 한다.
  * 권한: 보기·넣기 모두 repo.manage (팀장).
  */
-import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan } from "@cp/kit";
+import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan, usesHooksPath } from "@cp/kit";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
@@ -26,7 +26,15 @@ export const InstallKit = z.object({
 });
 
 /** 계획에 필요한 파일만 읽는다 */
-const PROBE = ["package.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", ".nvmrc", "drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js"];
+const PROBE = [
+  "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lockb", "bun.lock", ".nvmrc",
+  "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "requirements-dev.txt", "uv.lock", ".python-version",
+  "go.mod", ".golangci.yml", ".golangci.yaml", ".golangci.toml", "Cargo.toml",
+  "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".husky/pre-push",
+  "drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js",
+];
+/** 파일 이름 목록이 필요한 폴더 (다른 CI 워크플로, husky, Python 시험 폴더) */
+const LIST_DIRS = [".github/workflows", ".husky", "tests"];
 
 export class KitService {
   constructor(
@@ -55,24 +63,25 @@ export class KitService {
   private async reader(actor: Actor) {
     const { gh, link, ids } = await this.ctx(actor);
     const head = await gh.branchSha(...ids, link.defaultBranch);
-    const { files } = await gh.treeOf(...ids, head);
     const want = new Set([...PROBE, ...plan({ ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] }, () => null).map((f) => f.path)]);
+    const { files } = await gh.treeOf(...ids, head, { paths: want, dirs: LIST_DIRS });
+    const list = (dir: string) => [...files.keys()].filter((p) => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes("/")).map((p) => p.slice(dir.length + 1));
     const text = new Map<string, string>();
     await Promise.all(
       [...want].filter((p) => files.has(p)).map(async (p) => {
         text.set(p, (await gh.blob(...ids, files.get(p)!)).toString("utf8"));
       }),
     );
-    return { read: (p: string) => text.get(p) ?? null, link, gh, ids, head };
+    return { read: (p: string) => text.get(p) ?? null, list, link, gh, ids, head };
   }
 
   /** 지금 상태와, 넣으면 바뀔 파일 미리 보기 */
   async status(actor: Actor) {
-    const { read, link, gh, ids } = await this.reader(actor).catch((e) => {
+    const { read, list, link, gh, ids } = await this.reader(actor).catch((e) => {
       throw e instanceof GithubError ? invalid(this.why(e)) : e;
     });
-    const options = detect(read);
-    const files = plan(options, read);
+    const options = detect(read, list);
+    const files = plan(options, read, list);
     const pull = await gh.findPull(...ids, KIT_BRANCH, link.defaultBranch).catch(() => null);
     return {
       repo: link.fullName,
@@ -90,9 +99,9 @@ export class KitService {
     const r = await this.reader(actor).catch((e) => {
       throw e instanceof GithubError ? invalid(this.why(e)) : e;
     });
-    const { read, link, gh, ids, head } = r;
-    const options = { ...detect(read), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as ReturnType<typeof detect>;
-    const todo = changes(plan(options, read));
+    const { read, list, link, gh, ids, head } = r;
+    const options = { ...detect(read, list), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as ReturnType<typeof detect>;
+    const todo = changes(plan(options, read, list));
     if (!todo.length) return { ok: true, pull: null, files: [], message: `${link.defaultBranch} 에 이미 최신 키트가 있습니다` };
     try {
       await gh.createBranch(...ids, KIT_BRANCH, head);
@@ -120,7 +129,11 @@ export class KitService {
           ...todo.map((f) => `| \`${f.path}\` | ${{ create: "새로", update: "고침", merge: "합침" }[f.action as "create"]}${f.note ? ` - ${f.note}` : ""} |`),
           "",
           `검사 명령: 타입 \`${options.checkCommand || "없음"}\` · 린트 \`${options.lintCommand || "없음"}\` · 시험 \`${options.testCommand || "없음"}\` (\`.claude/kit.json\` 에서 고칠 수 있습니다)`,
-          ...(input.modules.includes("githooks") ? ["", "push 전 검사를 켜려면 각자 한 번: `git config core.hooksPath .githooks` (또는 `cplane kit`)"] : []),
+          ...(usesHooksPath(options)
+            ? ["", "push 전 검사를 켜려면 각자 한 번: `git config core.hooksPath .githooks` (또는 `cplane kit`)"]
+            : input.modules.includes("githooks") && options.hookManager
+              ? ["", `git 훅은 ${options.hookManager} 가 맡고 있어 hooksPath 는 바꾸지 않습니다. ${options.hookManager} 의 pre-push 에서 키트 검사를 부릅니다`]
+              : []),
           "",
           "훅은 Node 로 돌아 Windows·macOS·Linux 에서 같게 동작합니다. 머지 전에 내용을 확인하세요.",
         ].join("\n"),

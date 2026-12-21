@@ -16,6 +16,7 @@ export const EVENT_LABEL: Record<string, string> = {
   claimed: "가져감",
   status_changed: "상태 변경",
   branch_created: "브랜치 생성",
+  branch_linked: "기존 브랜치 연결",
   main_merged: "main 변경 합침",
   deployed: "배포됨",
   pushed: "첫 푸시",
@@ -152,6 +153,15 @@ function TicketPanelBody({
   const branch = useMutation({
     mutationFn: () => api.createBranch(project.id, ticketId),
     onSuccess: refresh,
+    onError,
+  });
+  const [existingBranch, setExistingBranch] = useState("");
+  const linkBranch = useMutation({
+    mutationFn: () => api.linkBranch(project.id, ticketId, existingBranch.trim()),
+    onSuccess: () => {
+      setExistingBranch("");
+      refresh();
+    },
     onError,
   });
 
@@ -363,6 +373,24 @@ function TicketPanelBody({
             {branch.isPending ? "브랜치 만드는 중…" : "draft 브랜치 만들기"}
           </button>
         )}
+      {repoLinked && !t.branch && t.status !== "done" && t.status !== "cancelled" && me.role !== "planner" && (
+        <form
+          className="row link-branch"
+          aria-label="기존 브랜치 연결"
+          onSubmit={(e) => {
+            e.preventDefault();
+            linkBranch.mutate();
+          }}
+        >
+          <input
+            aria-label="연결할 브랜치"
+            placeholder="기존 브랜치 연결 (예: feature/login)"
+            value={existingBranch}
+            onChange={(e) => setExistingBranch(e.target.value)}
+          />
+          <button disabled={!existingBranch.trim() || linkBranch.isPending}>연결</button>
+        </form>
+      )}
 
       {t.branch && repoLinked && branchStatus.data && (
         <BranchHealth

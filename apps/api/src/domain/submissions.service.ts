@@ -13,7 +13,8 @@ import { type GithubAppClient, GithubError } from "../github/app-client.js";
 import { type Actor, require } from "./access.js";
 import { assertId, conflict, DomainError, forbidden, invalid, notFound } from "./errors.js";
 
-export const LIMITS = { files: 200, fileBytes: 1 << 20, totalBytes: 5 << 20, message: 500, path: 300 };
+/** 제출 한도. lockfile(pnpm-lock.yaml 등)이 수 MB 라 파일 하나 5MB, 한 번에 20MB·500개까지 (요청 본문 한도 BODY_LIMIT 와 맞춘다) */
+export const LIMITS = { files: 500, fileBytes: 5 << 20, totalBytes: 20 << 20, message: 500, path: 300 };
 
 export interface SubmitInput {
   baseSha: string;
@@ -98,18 +99,18 @@ export class SubmissionsService {
       const content = Buffer.from(c.contentBase64, "base64");
       if (content.subarray(0, LFS_POINTER.length).equals(LFS_POINTER))
         errors.push({ path: c.path, message: "Git LFS 파일은 제출로 올릴 수 없습니다. 개발자가 git push 로 올려야 합니다" });
-      if (content.length > LIMITS.fileBytes) errors.push({ path: c.path, message: "파일 하나는 1MB까지 제출할 수 있습니다" });
+      if (content.length > LIMITS.fileBytes) errors.push({ path: c.path, message: `파일 하나는 ${LIMITS.fileBytes >> 20}MB까지 제출할 수 있습니다. 더 큰 파일은 개발자가 git push 로 올려야 합니다` });
       total += content.length;
       return { ...c, content };
     });
-    if (total > LIMITS.totalBytes) errors.push({ path: "(전체)", message: "한 번에 5MB까지 제출할 수 있습니다" });
+    if (total > LIMITS.totalBytes) errors.push({ path: "(전체)", message: `한 번에 ${LIMITS.totalBytes >> 20}MB까지 제출할 수 있습니다. 나눠서 제출하세요` });
     if (errors.length) throw invalid("제출할 수 없는 파일이 있습니다", errors);
 
     // GitHub의 원본과 비교해 diff를 만든다.
     const gh = this.client();
     let base: Awaited<ReturnType<GithubAppClient["treeOf"]>>;
     try {
-      base = await gh.treeOf(link.installationId, link.repoId, link.fullName, input.baseSha);
+      base = await gh.treeOf(link.installationId, link.repoId, link.fullName, input.baseSha, { paths: decoded.map((c) => c.path) });
     } catch (e) {
       this.gh404(e, "제출 기준 커밋");
     }
@@ -266,8 +267,8 @@ export class SubmissionsService {
     if (!claimed) throw conflict("이미 검토한 제출입니다");
     try {
       const gh = this.client();
-      const base = await gh.treeOf(link.installationId, link.repoId, link.fullName, s.baseSha);
       const fileRows = await this.db.select().from(submissionFiles).where(eq(submissionFiles.submissionId, s.id)).orderBy(asc(submissionFiles.path));
+      const base = await gh.treeOf(link.installationId, link.repoId, link.fullName, s.baseSha, { paths: fileRows.map((f) => f.path) });
       const [author] = await this.db.select().from(users).where(eq(users.id, s.authorId));
       const email = author!.githubId
         ? `${author!.githubId}+${author!.githubLogin}@users.noreply.github.com`

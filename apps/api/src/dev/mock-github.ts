@@ -64,6 +64,8 @@ interface MockState {
   trees: Record<string, Record<string, string>>;
   /** 트리별 파일 모드 (없으면 100644) */
   treeModes: Record<string, Record<string, string>>;
+  /** 큰 저장소 흉내: recursive 목록을 잘라서(truncated) 준다 */
+  truncateTrees: boolean;
   blobs: Record<string, string>;
   /** 환경(Environments)과 그 환경의 사용자 지정 배포 보호 규칙(앱) */
   environments: Record<string, Record<string, { id: number; rules: { id: number; appId: number }[] }>>;
@@ -92,6 +94,7 @@ export async function startMockGithub(
     commits: {},
     trees: {},
     treeModes: {},
+    truncateTrees: false,
     blobs: {},
     environments: {},
     callbacks: [],
@@ -193,6 +196,8 @@ export async function startMockGithub(
     return { t, inst };
   };
   const lookedUp = new Map<number, string>();
+  /** 한 단계 목록에서 내준 폴더 번호 → (트리, 경로 앞부분) */
+  const subtrees = new Map<string, { tree: string; prefix: string }>();
   const server = createServer(async (req, res) => {
     const u = new URL(req.url ?? "/", "http://x");
     const auth = req.headers.authorization;
@@ -226,6 +231,13 @@ export async function startMockGithub(
       const token = `ghs_${inst.id}_${randomBytes(6).toString("hex")}`;
       state.tokens.push({ token, installationId: inst.id, repositoryIds: body.repository_ids, permissions: body.permissions });
       return send(res, 201, { token, expires_at: new Date(Date.now() + 3600_000).toISOString(), permissions: body.permissions });
+    }
+    const byId = /^\/repositories\/(\d+)$/.exec(u.pathname);
+    if (req.method === "GET" && byId) {
+      const t = state.tokens.find((x) => `Bearer ${x.token}` === auth);
+      if (!t) return send(res, 401, { message: "Bad credentials" });
+      const repo = MOCK_INSTALLATIONS.find((i) => i.id === t.installationId)?.repos.find((r) => r.id === Number(byId[1]));
+      return repo ? send(res, 200, repo) : send(res, 404, { message: "Not Found" });
     }
     if (req.method === "GET" && u.pathname === "/installation/repositories") {
       const r = tokenFor(auth, null);
@@ -333,9 +345,29 @@ export async function startMockGithub(
           const c = state.commits[id];
           return send(res, 200, { sha: id, tree: { sha: c.tree }, parents: c.parents.map((p) => ({ sha: p })), message: c.message });
         }
-        if (kind === "trees" && id && state.trees[id]) {
-          const tree = Object.entries(state.trees[id]).map(([path, s]) => ({ path, mode: state.treeModes[id]?.[path] ?? "100644", type: "blob", sha: s }));
-          return send(res, 200, { sha: id, tree, truncated: false });
+        if (kind === "trees" && id && (state.trees[id] || subtrees.has(id))) {
+          const at = subtrees.get(id) ?? { tree: id, prefix: "" };
+          const flat = state.trees[at.tree]!;
+          const modeOf = (path: string) => state.treeModes[at.tree]?.[path] ?? "100644";
+          if (u.searchParams.get("recursive") === "1" && !at.prefix) {
+            const tree = Object.entries(flat).map(([path, s]) => ({ path, mode: modeOf(path), type: "blob", sha: s }));
+            return send(res, 200, { sha: id, tree: state.truncateTrees ? tree.slice(0, 1) : tree, truncated: state.truncateTrees });
+          }
+          // 한 단계만: 바로 아래 파일과 폴더(폴더는 가짜 트리 번호)
+          const seen = new Map<string, { path: string; mode: string; type: string; sha: string }>();
+          for (const [path, s] of Object.entries(flat)) {
+            if (!path.startsWith(at.prefix)) continue;
+            const rest = path.slice(at.prefix.length);
+            const cut = rest.indexOf("/");
+            if (cut < 0) seen.set(rest, { path: rest, mode: modeOf(path), type: "blob", sha: s });
+            else {
+              const name = rest.slice(0, cut);
+              const sub = createHash("sha1").update(`${at.tree}:${at.prefix}${name}/`).digest("hex");
+              subtrees.set(sub, { tree: at.tree, prefix: `${at.prefix}${name}/` });
+              seen.set(name, { path: name, mode: "040000", type: "tree", sha: sub });
+            }
+          }
+          return send(res, 200, { sha: id, tree: [...seen.values()], truncated: false });
         }
         if (kind === "blobs" && id && state.blobs[id] !== undefined) {
           return send(res, 200, { sha: id, content: state.blobs[id], encoding: "base64" });

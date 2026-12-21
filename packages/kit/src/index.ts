@@ -2,14 +2,21 @@
  * Control Plane 공통 키트: 어느 프로젝트에나 도움이 되는 Claude Code 스킬·에이전트·훅과 CI·PR 틀.
  * (플래너 키트에서 프로젝트 고유 부분을 걷어 내고 일반화했다)
  *
- *   detect(읽기)        → 저장소를 보고 패키지 관리자·검사 명령을 짐작
- *   plan(옵션, 읽기)     → 넣을 파일 목록. 이미 있는 파일은 합치거나(settings.json·CLAUDE.md·.gitattributes) 건너뛴다(CODEOWNERS)
+ *   detect(읽기, 목록)    → 저장소를 보고 언어·패키지 관리자·검사 명령·훅 도구를 짐작
+ *   plan(옵션, 읽기, 목록) → 넣을 파일 목록. 이미 있는 파일은 합치거나(settings.json·CLAUDE.md·.gitattributes·kit.json) 건너뛴다
+ *
+ * 이미 쓰던 저장소에 넣을 때
+ * - 키트가 넣었던 파일은 kit.json 의 installed(경로 → 내용 해시)에 적어 둔다. 그 뒤 사람이 고친 파일, 원래 있던 같은 이름의 파일은 덮어쓰지 않는다
+ * - husky·lefthook 이 git 훅을 맡고 있으면 core.hooksPath 를 바꾸지 않고 그쪽 pre-push 에서 키트 검사를 부른다
+ * - 다른 CI 워크플로가 있으면 CI 묶음은 기본으로 빼 둔다 (같은 검사가 두 번 돌지 않게)
+ * - Node 가 아닌 저장소(Python·Go·Rust)는 그 언어의 검사 명령과 CI 를 짐작한다. 모노레포는 하위 패키지를 모두 도는 명령을 쓴다
  *
  * 쓰는 곳: API(GitHub App 으로 PR 열기), CLI(cplane kit, 로컬 폴더에 바로 쓰기)
  */
+import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "1";
+export const KIT_VERSION = "2";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -20,12 +27,21 @@ export const MODULES = {
 export type KitModule = keyof typeof MODULES;
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
+export type Stack = "node" | "python" | "go" | "rust";
+/** git 훅을 이미 맡고 있는 도구 (있으면 core.hooksPath 를 바꾸지 않는다) */
+export type HookManager = "husky" | "lefthook" | "simple-git-hooks";
 export interface KitOptions {
   modules: KitModule[];
+  /** 저장소의 주 언어 (CI 준비 단계가 달라진다) */
+  stack?: Stack;
   packageManager: PackageManager;
   /** package.json 에 packageManager 칸이 있으면 CI 에서 pnpm 버전을 따로 적지 않는다 */
   pinnedPackageManager?: boolean;
   nodeVersion: string;
+  /** Python: 버전과 의존성 설치 명령 */
+  pythonVersion?: string;
+  installCommand?: string;
+  hookManager?: HookManager | null;
   checkCommand: string;
   lintCommand: string;
   testCommand: string;
@@ -37,6 +53,9 @@ export interface KitOptions {
 }
 
 export type Read = (path: string) => string | null;
+/** 폴더 바로 아래 파일 이름들 (없으면 빈 배열) */
+export type List = (dir: string) => string[];
+const noList: List = () => [];
 
 export interface PlannedFile {
   path: string;
@@ -49,35 +68,92 @@ export interface PlannedFile {
 
 const run = (pm: PackageManager, script: string) => (pm === "npm" ? `npm run ${script}` : pm === "yarn" ? `yarn ${script}` : `${pm} run ${script}`);
 
+/** 이 저장소의 다른 CI 워크플로 (키트의 ci.yml 말고) */
+export function otherWorkflows(read: Read, list: List): string[] {
+  const ours = (read(".github/workflows/ci.yml") ?? "").includes("Control Plane 키트");
+  return list(".github/workflows").filter((n) => /\.ya?ml$/.test(n) && !(n === "ci.yml" && ours));
+}
+
 /** 저장소를 보고 옵션을 짐작한다 */
-export function detect(read: Read): KitOptions {
-  let pkg: { scripts?: Record<string, string>; engines?: { node?: string }; packageManager?: string } = {};
+export function detect(read: Read, list: List = noList): KitOptions {
+  const pkgRaw = read("package.json");
+  let pkg: { scripts?: Record<string, string>; engines?: { node?: string }; packageManager?: string; workspaces?: unknown } = {};
   try {
-    pkg = JSON.parse(read("package.json") ?? "{}");
+    pkg = JSON.parse(pkgRaw ?? "{}");
   } catch {
     /* package.json 이 깨졌으면 빈 것으로 */
   }
   const pm: PackageManager = read("pnpm-lock.yaml") !== null ? "pnpm" : read("yarn.lock") !== null ? "yarn" : read("bun.lockb") !== null || read("bun.lock") !== null ? "bun" : "npm";
-  const s = pkg.scripts ?? {};
-  const pick = (...names: string[]) => names.find((n) => s[n]);
-  const check = pick("typecheck", "check", "type-check", "tsc");
-  const lint = pick("lint");
-  const test = pick("test:unit", "test");
+  const py = read("pyproject.toml") ?? read("setup.py") ?? read("requirements.txt");
+  const stack: Stack = pkgRaw !== null ? "node" : py !== null ? "python" : read("go.mod") !== null ? "go" : read("Cargo.toml") !== null ? "rust" : "node";
+  const hookManager: HookManager | null =
+    list(".husky").length || /"husky"\s*:/.test(pkgRaw ?? "")
+      ? "husky"
+      : ["lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml"].some((f) => read(f) !== null)
+        ? "lefthook"
+        : /"simple-git-hooks"\s*:/.test(pkgRaw ?? "")
+          ? "simple-git-hooks"
+          : null;
   const nvm = read(".nvmrc")?.trim().replace(/^v/, "");
   const engines = pkg.engines?.node?.match(/\d+/)?.[0];
-  return {
-    modules: ["claude", "githooks", "ci", "pr"],
+  const base = {
+    modules: (otherWorkflows(read, list).length ? ["claude", "githooks", "pr"] : ["claude", "githooks", "ci", "pr"]) as KitModule[],
+    stack,
     packageManager: pm,
     pinnedPackageManager: !!pkg.packageManager,
     nodeVersion: nvm && /^\d/.test(nvm) ? nvm : (engines ?? "22"),
-    checkCommand: check ? run(pm, check) : "",
-    lintCommand: lint ? run(pm, lint) : "",
-    testCommand: test && !/no test specified/.test(s[test]!) ? run(pm, test) : "",
+    hookManager,
     protectedBranches: ["main", "master"],
     dbGuard: ["drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js"].some((f) => read(f) !== null),
     timezone: "Asia/Seoul",
   };
+  if (stack === "python") {
+    const text = [read("pyproject.toml"), read("requirements.txt"), read("requirements-dev.txt"), read("setup.cfg")].join("\n");
+    const uv = read("uv.lock") !== null;
+    const px = uv ? "uv run " : "";
+    return {
+      ...base,
+      pythonVersion: read(".python-version")?.trim() || "3.12",
+      installCommand: uv
+        ? "pip install uv && uv sync --all-extras --dev"
+        : read("requirements-dev.txt") !== null
+          ? "pip install -r requirements-dev.txt"
+          : read("requirements.txt") !== null
+            ? "pip install -r requirements.txt"
+            : 'pip install -e ".[dev]" || pip install -e .',
+      checkCommand: /\bmypy\b/.test(text) ? `${px}mypy .` : "",
+      lintCommand: /\bruff\b/.test(text) ? `${px}ruff check .` : "",
+      testCommand: /\bpytest\b/.test(text) || list("tests").length ? `${px}pytest` : "",
+    };
+  }
+  if (stack === "go") {
+    const golangci = [".golangci.yml", ".golangci.yaml", ".golangci.toml"].some((f) => read(f) !== null);
+    return { ...base, checkCommand: "go vet ./...", lintCommand: golangci ? "golangci-lint run" : "", testCommand: "go test ./..." };
+  }
+  if (stack === "rust") {
+    return { ...base, checkCommand: "cargo check --all-targets", lintCommand: "cargo clippy --all-targets -- -D warnings", testCommand: "cargo test" };
+  }
+  const s = pkg.scripts ?? {};
+  const pick = (...names: string[]) => names.find((n) => s[n]);
+  // 모노레포: 루트에 스크립트가 없으면 하위 패키지를 모두 돈다 (없는 패키지는 건너뜀)
+  const workspaces = read("pnpm-workspace.yaml") !== null || !!pkg.workspaces;
+  const all = (name: string) =>
+    !workspaces ? "" : pm === "pnpm" ? `pnpm -r --if-present run ${name}` : pm === "npm" ? `npm run ${name} --workspaces --if-present` : pm === "bun" ? `bun run --filter '*' ${name}` : "";
+  const check = pick("typecheck", "check", "type-check", "tsc");
+  const lint = pick("lint");
+  const test = pick("test:unit", "test");
+  return {
+    ...base,
+    checkCommand: check ? run(pm, check) : all("typecheck"),
+    lintCommand: lint ? run(pm, lint) : all("lint"),
+    testCommand: test ? (/no test specified/.test(s[test]!) ? "" : run(pm, test)) : all("test"),
+  };
 }
+
+/** push 전 검사를 core.hooksPath=.githooks 로 켜는지 (다른 훅 도구가 있으면 그쪽에서 부른다) */
+export const usesHooksPath = (o: KitOptions) => o.modules.includes("githooks") && !o.hookManager;
+
+const digest = (text: string) => createHash("sha256").update(text.replace(/\r\n/g, "\n")).digest("hex").slice(0, 16);
 
 const HOOK = (f: string) => ({ type: "command", command: `node "$CLAUDE_PROJECT_DIR/.claude/hooks/${f}"`, timeout: 60 });
 
@@ -138,7 +214,7 @@ export function mergeSettings(existing: string | null): string {
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
-export function kitConfig(o: KitOptions): string {
+export function kitConfig(o: KitOptions, installed: Record<string, string> = {}): string {
   return `${JSON.stringify(
     {
       $comment: "Control Plane 키트 설정. 훅과 .githooks/pre-push 가 읽습니다. 고쳐도 됩니다 (다시 넣어도 이 파일은 그대로 둡니다)",
@@ -151,6 +227,7 @@ export function kitConfig(o: KitOptions): string {
       mergeGate: true,
       blockPrToProtected: false,
       sensitiveWords: [],
+      installed,
     },
     null,
     2,
@@ -159,7 +236,19 @@ export function kitConfig(o: KitOptions): string {
 
 export function ciWorkflow(o: KitOptions): string {
   const install = { pnpm: "pnpm install --frozen-lockfile", npm: "npm ci", yarn: "yarn install --frozen-lockfile", bun: "bun install --frozen-lockfile" }[o.packageManager];
-  const setup = [
+  const stack = o.stack ?? "node";
+  const other: Record<Exclude<Stack, "node">, string[]> = {
+    python: [
+      "      - uses: actions/checkout@v4",
+      "      - uses: actions/setup-python@v5",
+      "        with:",
+      `          python-version: ${JSON.stringify(o.pythonVersion ?? "3.12")}`,
+      `      - run: ${o.installCommand ?? "pip install -e ."}`,
+    ],
+    go: ["      - uses: actions/checkout@v4", "      - uses: actions/setup-go@v5", "        with:", "          go-version-file: go.mod"],
+    rust: ["      - uses: actions/checkout@v4", "      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable"],
+  };
+  const setup = stack !== "node" ? other[stack] : [
     "      - uses: actions/checkout@v4",
     ...(o.packageManager === "pnpm" ? ["      - uses: pnpm/action-setup@v4", ...(o.pinnedPackageManager ? [] : ["        with:", "          version: 10"])] : []),
     ...(o.packageManager === "bun" ? ["      - uses: oven-sh/setup-bun@v2"] : []),
@@ -198,27 +287,52 @@ const CLAUDE_IMPORT = "@.claude/KIT.md";
 const ATTR = ["# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf"];
 
 /** 넣을 파일 목록 */
-export function plan(o: KitOptions, read: Read): PlannedFile[] {
+export function plan(o: KitOptions, read: Read, list: List = noList): PlannedFile[] {
   const out: PlannedFile[] = [];
   const put = (path: string, text: string, extra: Partial<PlannedFile> = {}) => {
     const cur = read(path);
     out.push({ path, text, action: cur === null ? "create" : cur.replace(/\r\n/g, "\n") === text ? "same" : "update", ...extra });
   };
+  // 키트가 넣었던 파일의 해시 (kit.json installed). 이것과 다르면 사람이 고친 것이라 덮어쓰지 않는다
+  const cfgRaw = read(".claude/kit.json");
+  let cfg: Record<string, unknown> | null = null;
+  try {
+    cfg = cfgRaw === null ? null : (JSON.parse(cfgRaw) as Record<string, unknown>);
+  } catch {
+    cfg = null;
+  }
+  const installed: Record<string, string> = { ...((cfg?.installed as Record<string, string> | undefined) ?? {}) };
+  const managed: string[] = [];
+  const own = (path: string, text: string, extra: Partial<PlannedFile> = {}) => {
+    const cur = read(path);
+    managed.push(path);
+    if (cur === null || cur.replace(/\r\n/g, "\n") === text || installed[path] === digest(cur)) return put(path, text, extra);
+    out.push({
+      path,
+      text: cur,
+      action: "skip",
+      note: installed[path] ? "키트가 넣은 뒤 직접 고친 파일이라 그대로 둡니다 (키트 판으로 바꾸려면 지우고 다시 넣으세요)" : "원래 있던 같은 이름의 파일이라 그대로 둡니다",
+    });
+  };
   const has = (m: KitModule) => o.modules.includes(m);
   const files = Object.entries(FILES);
+  const stack = o.stack ?? "node";
 
   if (has("claude")) {
     for (const [p, t] of files.filter(([p]) => p.startsWith(".claude/"))) {
       if (p === ".claude/branch-allowlist.txt" && read(p) !== null) continue;
-      put(p, t);
+      own(p, t);
     }
-    const cfg = read(".claude/kit.json");
-    if (cfg === null) put(".claude/kit.json", kitConfig(o));
-    else out.push({ path: ".claude/kit.json", text: cfg, action: "skip", note: "이미 있어 그대로 둡니다" });
     const st = read(".claude/settings.json");
+    const nodeNote = stack === "node" ? undefined : "훅은 Node 로 돕니다. Claude Code 를 쓰는 PC 에 Node 가 있어야 합니다";
     try {
       const merged = mergeSettings(st);
-      out.push({ path: ".claude/settings.json", text: merged, action: st === null ? "create" : merged === st.replace(/\r\n/g, "\n") ? "same" : "merge", note: st === null ? undefined : "기존 설정에 키트의 훅·금지 규칙만 더합니다" });
+      out.push({
+        path: ".claude/settings.json",
+        text: merged,
+        action: st === null ? "create" : merged === st.replace(/\r\n/g, "\n") ? "same" : "merge",
+        note: [st === null ? undefined : "기존 설정에 키트의 훅·금지 규칙만 더합니다", nodeNote].filter(Boolean).join(". ") || undefined,
+      });
     } catch {
       out.push({ path: ".claude/settings.json", text: st ?? "", action: "skip", note: "JSON 이 아니라 합치지 못했습니다. 직접 훅을 더하세요" });
     }
@@ -234,18 +348,49 @@ export function plan(o: KitOptions, read: Read): PlannedFile[] {
     else if (missing.length) out.push({ path: ".gitattributes", text: `${ga.replace(/\s*$/, "")}\n\n${missing.join("\n")}\n`, action: "merge", note: "훅 줄바꿈(LF) 규칙을 더합니다" });
   }
   if (has("githooks")) {
-    for (const [p, t] of files.filter(([p]) => p.startsWith(".githooks/"))) put(p, t, { executable: p === ".githooks/pre-push" });
-    if (!has("claude") && read(".claude/kit.json") === null) put(".claude/kit.json", kitConfig(o));
+    for (const [p, t] of files.filter(([p]) => p.startsWith(".githooks/"))) own(p, t, { executable: p === ".githooks/pre-push" });
+    const call = 'node .githooks/pre-push.mjs "$@"';
+    if (o.hookManager === "husky") {
+      const cur = read(".husky/pre-push");
+      const note = "husky 가 git 훅을 맡고 있어 hooksPath 는 그대로 두고, husky 의 pre-push 에서 키트 검사를 부릅니다";
+      if (cur === null) put(".husky/pre-push", `${call}\n`, { executable: true, note });
+      else if (!cur.includes(".githooks/pre-push.mjs")) out.push({ path: ".husky/pre-push", text: `${cur.replace(/\s*$/, "")}\n${call}\n`, action: "merge", executable: true, note });
+    } else if (o.hookManager) {
+      const where = o.hookManager === "lefthook" ? "lefthook.yml" : "package.json";
+      out.push({
+        path: where,
+        text: read(where) ?? "",
+        action: "skip",
+        note: `${o.hookManager} 가 git 훅을 맡고 있어 hooksPath 를 바꾸지 않습니다. ${o.hookManager} 의 pre-push 에 \`${call}\` 를 더하세요`,
+      });
+    }
   }
   if (has("ci")) {
     const p = ".github/workflows/ci.yml";
     const cur = read(p);
+    const others = otherWorkflows(read, list).filter((n) => n !== "ci.yml");
     if (cur !== null && !cur.includes("Control Plane 키트")) out.push({ path: p, text: cur, action: "skip", note: "이미 다른 ci.yml 이 있어 건드리지 않습니다" });
-    else put(p, ciWorkflow(o));
+    else put(p, ciWorkflow(o), others.length ? { note: `다른 워크플로(${others.join(", ")})가 이미 있어 같은 검사가 두 번 돌 수 있습니다. 겹치면 하나를 끄세요` } : {});
   }
   if (has("pr")) {
-    put(".github/pull_request_template.md", FILES[".github/pull_request_template.md"]!);
+    own(".github/pull_request_template.md", FILES[".github/pull_request_template.md"]!);
     if (read(".github/CODEOWNERS") === null) put(".github/CODEOWNERS", FILES[".github/CODEOWNERS"]!);
+  }
+  // kit.json: 처음이면 만들고, 있으면 사람이 고친 값은 두고 버전·설치 기록만 고친다
+  for (const f of out) if (managed.includes(f.path) && f.action !== "skip") installed[f.path] = digest(f.text);
+  if (has("claude") || has("githooks")) {
+    if (cfgRaw === null) put(".claude/kit.json", kitConfig(o, installed));
+    else if (!cfg) out.push({ path: ".claude/kit.json", text: cfgRaw, action: "skip", note: "JSON 이 아니라 고치지 못했습니다" });
+    else {
+      const { installed: _old, ...rest } = cfg;
+      const text = `${JSON.stringify({ ...rest, version: KIT_VERSION, installed }, null, 2)}\n`;
+      out.push({
+        path: ".claude/kit.json",
+        text,
+        action: text === cfgRaw.replace(/\r\n/g, "\n") ? "same" : "merge",
+        note: "검사 명령 등 고친 값은 그대로 두고 키트 버전·설치 기록만 고칩니다",
+      });
+    }
   }
   return out;
 }

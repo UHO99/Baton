@@ -6,7 +6,7 @@ import { type AppNotification, client, type Member, type Project, readStream } f
 import { STATUS_LABEL } from "./TicketPanel";
 
 /** 이 변경 뒤에는 GitHub과 다시 비교해야 한다 (main 따라잡기 표시) */
-const BRANCH_TYPES = new Set(["branch_created", "main_merged", "submission_accepted", "pushed", "pr_merged"]);
+const BRANCH_TYPES = new Set(["branch_created", "branch_linked", "main_merged", "submission_accepted", "pushed", "pr_merged"]);
 
 /** 알림 한 줄 문장 */
 export function notificationText(n: AppNotification): string {

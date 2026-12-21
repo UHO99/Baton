@@ -100,6 +100,13 @@ test("팀장: 티켓을 기획자에게 맡기고, 담당자가 정해지면 dra
   await expect(panel.getByRole("button", { name: "draft 브랜치 만들기" })).toHaveCount(0); // 담당자 없음
   await panel.getByLabel("담당자 지정").selectOption({ label: "기획자" });
   await expect(panel.getByRole("button", { name: "draft 브랜치 만들기" })).toBeVisible();
+  // 다른 도구로 시작한 작업: 팀장·개발자는 기존 브랜치를 연결할 수도 있다 (없는 브랜치는 알려 준다)
+  const linkForm = panel.getByRole("form", { name: "기존 브랜치 연결" });
+  await linkForm.getByLabel("연결할 브랜치").fill("feature/none");
+  await linkForm.getByRole("button", { name: "연결" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "feature/none" })).toContainText("feature/none 브랜치가 없습니다");
+  await linkForm.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/link-branch.png` : "test-results/link-branch.png" });
+  await linkForm.getByLabel("연결할 브랜치").fill("");
   await page.getByRole("button", { name: "로그아웃" }).click();
 });
 

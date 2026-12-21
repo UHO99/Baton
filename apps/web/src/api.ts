@@ -680,6 +680,9 @@ export function client(userId: string) {
       call<{ result: "merged"; sha: string } | { result: "upToDate" }>("POST", `/projects/${projectId}/tickets/${ticketId}/catch-up`),
     createBranch: (projectId: string, ticketId: string) =>
       call<{ branch: string; created: boolean; url: string }>("POST", `/projects/${projectId}/tickets/${ticketId}/branch`),
+    /** 이미 있는 브랜치(feature/login 등)를 티켓에 연결 */
+    linkBranch: (projectId: string, ticketId: string, existing: string) =>
+      call<{ branch: string; linked: boolean; url: string }>("POST", `/projects/${projectId}/tickets/${ticketId}/branch`, { existing }),
     submissions: (projectId: string, ticketId: string) =>
       call<Submission[]>("GET", `/projects/${projectId}/tickets/${ticketId}/submissions`),
     reviewSubmission: (projectId: string, id: string, decision: "accept" | "reject", note?: string) =>

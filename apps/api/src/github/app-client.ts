@@ -165,6 +165,12 @@ export class GithubAppClient {
       : this.req<{ id: number }>("PUT", `/repos/${fullName}/rulesets/${id}`, token, body);
   }
 
+  /** 저장소 번호로 지금 이름·기본 브랜치 (이름이 바뀌어도 번호는 그대로) */
+  async repoById(installationId: number, repoId: number) {
+    const { token } = await this.installationToken(installationId, { repositoryIds: [repoId], permissions: { metadata: "read" } });
+    return this.req<{ id: number; full_name: string; default_branch: string }>("GET", `/repositories/${repoId}`, token);
+  }
+
   /** GitHub 아이디 → 번호 (보호 규칙 예외에 사람을 넣을 때) */
   async userByLogin(installationId: number, login: string) {
     const { token } = await this.installationToken(installationId, { permissions: { metadata: "read" } });
@@ -194,23 +200,63 @@ export class GithubAppClient {
     return token;
   }
 
-  /** 커밋의 파일 목록 (경로 → blob sha) */
+  /**
+   * 커밋의 파일 목록 (경로 → blob sha, 경로 → 모드).
+   * 큰 저장소는 GitHub 이 한 번에 주는 목록을 잘라서(truncated) 준다. 그때는 need 에 적힌 파일과 폴더만
+   * 폴더를 한 단계씩 따라 내려가 읽는다 (need 가 없으면 읽을 수 없다고 알린다).
+   * need.paths: 이 파일들, need.dirs: 이 폴더 바로 아래 파일들
+   */
   async treeOf(
     installationId: number,
     repoId: number,
     fullName: string,
     commitSha: string,
-  ): Promise<{ tree: string; files: Map<string, string>; modes: Map<string, string> }> {
+    need?: { paths?: Iterable<string>; dirs?: Iterable<string> },
+  ): Promise<{ tree: string; files: Map<string, string>; modes: Map<string, string>; partial: boolean }> {
+    type Entry = { path: string; type: string; sha: string; mode: string };
     const token = await this.repoToken(installationId, repoId, false);
     const c = await this.req<{ tree: { sha: string } }>("GET", `/repos/${fullName}/git/commits/${commitSha}`, token);
-    const t = await this.req<{ tree: { path: string; type: string; sha: string; mode: string }[]; truncated: boolean }>(
-      "GET",
-      `/repos/${fullName}/git/trees/${c.tree.sha}?recursive=1`,
-      token,
-    );
-    if (t.truncated) throw new GithubError(422, "저장소 파일이 너무 많아 한 번에 읽을 수 없습니다");
-    const blobs = t.tree.filter((e) => e.type === "blob");
-    return { tree: c.tree.sha, files: new Map(blobs.map((e) => [e.path, e.sha])), modes: new Map(blobs.map((e) => [e.path, e.mode])) };
+    const t = await this.req<{ tree: Entry[]; truncated: boolean }>("GET", `/repos/${fullName}/git/trees/${c.tree.sha}?recursive=1`, token);
+    if (!t.truncated) {
+      const blobs = t.tree.filter((e) => e.type === "blob");
+      return { tree: c.tree.sha, files: new Map(blobs.map((e) => [e.path, e.sha])), modes: new Map(blobs.map((e) => [e.path, e.mode])), partial: false };
+    }
+    if (!need) throw new GithubError(422, "저장소 파일이 너무 많아 한 번에 읽을 수 없습니다");
+    // 폴더 하나씩 (같은 폴더는 한 번만 받는다)
+    const dirs = new Map<string, Promise<Entry[]>>();
+    const ls = (dir: string): Promise<Entry[]> => {
+      let p = dirs.get(dir);
+      if (!p) {
+        p = (async () => {
+          let sha: string | undefined = c.tree.sha;
+          if (dir) {
+            const cut = dir.lastIndexOf("/");
+            const [parent, name] = cut < 0 ? ["", dir] : [dir.slice(0, cut), dir.slice(cut + 1)];
+            sha = (await ls(parent)).find((e) => e.type === "tree" && e.path === name)?.sha;
+          }
+          return sha ? (await this.req<{ tree: Entry[] }>("GET", `/repos/${fullName}/git/trees/${sha}`, token)).tree : [];
+        })();
+        dirs.set(dir, p);
+      }
+      return p;
+    };
+    const files = new Map<string, string>();
+    const modes = new Map<string, string>();
+    const put = (path: string, e: Entry) => {
+      files.set(path, e.sha);
+      modes.set(path, e.mode);
+    };
+    await Promise.all([
+      ...[...(need.paths ?? [])].map(async (path) => {
+        const cut = path.lastIndexOf("/");
+        const e = (await ls(cut < 0 ? "" : path.slice(0, cut))).find((x) => x.type === "blob" && x.path === path.slice(cut + 1));
+        if (e) put(path, e);
+      }),
+      ...[...(need.dirs ?? [])].map(async (dir) => {
+        for (const e of await ls(dir)) if (e.type === "blob") put(dir ? `${dir}/${e.path}` : e.path, e);
+      }),
+    ]);
+    return { tree: c.tree.sha, files, modes, partial: true };
   }
 
   async blob(installationId: number, repoId: number, fullName: string, blobSha: string): Promise<Buffer> {

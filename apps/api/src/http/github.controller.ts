@@ -144,7 +144,13 @@ export class GithubController {
   }
 
   @Post("projects/:projectId/tickets/:ticketId/branch")
-  async branch(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Param("ticketId") ticketId: string) {
+  async branch(@Req() req: FastifyRequest, @Param("projectId") projectId: string, @Param("ticketId") ticketId: string, @Body() body: unknown) {
+    // existing 이 있으면 이미 있는 브랜치를 연결, 없으면 draft 브랜치를 새로 만든다
+    const existing = (body as { existing?: unknown } | undefined)?.existing;
+    if (existing !== undefined) {
+      if (typeof existing !== "string" || !existing.trim()) throw new DomainError("invalid", "연결할 브랜치 이름을 적어 주세요");
+      return this.github.linkBranch(await this.actor(req, projectId), ticketId, existing.trim());
+    }
     return this.github.createBranch(await this.actor(req, projectId), ticketId);
   }
 

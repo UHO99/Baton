@@ -45,6 +45,9 @@ import { type Actor, require } from "./access.js";
 import { assertId, conflict, DomainError, forbidden, invalid, notFound } from "./errors.js";
 
 const hash = (v: string) => createHash("sha256").update(v).digest("hex");
+/** git 브랜치 이름으로 안전한지 (옵션처럼 보이는 이름, .., //, 숨은 경로, .lock 은 안 된다) */
+const isBranchName = (b: string) =>
+  b.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(b) && !b.includes("..") && !b.includes("//") && !b.includes("/.") && !b.endsWith("/") && !b.endsWith(".lock");
 
 function notConfigured(): never {
   throw new DomainError("not_found", "GitHub App이 설정되지 않았습니다. 관리자에게 GITHUB_APP_ID 등 설정을 요청하세요");
@@ -223,7 +226,16 @@ export class GithubService {
   async status(actor: Actor) {
     if (!this.gh) return { configured: false as const };
     const installs = await this.db.select().from(githubInstallations).where(eq(githubInstallations.orgId, actor.orgId));
-    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    let [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    // 연결한 뒤 GitHub 에서 저장소 이름이나 기본 브랜치를 바꿨을 수 있다. 설정 화면을 열 때 맞춘다 (실패해도 화면은 연다)
+    if (link) {
+      try {
+        const r = await this.gh.repoById(link.installationId, link.repoId);
+        link = (await this.syncRepoMeta({ id: link.repoId, full_name: r.full_name, default_branch: r.default_branch })) ?? link;
+      } catch {
+        /* GitHub 에 닿지 않으면 저장된 값으로 */
+      }
+    }
     return {
       configured: true as const,
       installations: installs.map((i) => ({ id: i.installationId, account: i.accountLogin, lastWebhookAt: i.lastWebhookAt })),
@@ -391,6 +403,10 @@ export class GithubService {
     } catch (e) {
       wrap(e);
     }
+    // 이미 쓰던 저장소: 같은 이름의 브랜치가 원래 있었다. 기록이 다른 남의 브랜치일 수 있어 몰래 쓰지 않는다
+    if (!created && !t.branch) {
+      throw conflict(`GitHub 에 ${name} 브랜치가 이미 있습니다. 이 티켓에 쓰려면 '기존 브랜치 연결'로 그 브랜치를 고르세요`);
+    }
     if (!t.branch) {
       await this.db.update(tickets).set({ branch: name, version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
       await this.db.insert(ticketEvents).values({
@@ -402,6 +418,47 @@ export class GithubService {
       });
     }
     return { branch: name, created, url: `${gh.cfg.webBase}/${link.fullName}/tree/${name}` };
+  }
+
+  /**
+   * 이미 있는 브랜치(feature/login 등)를 티켓에 연결한다. 다른 도구로 시작한 작업을 이어 갈 때.
+   * 팀장·개발자만. 기본 브랜치, 다른 티켓이 쓰는 브랜치, GitHub 에 없는 브랜치는 안 된다.
+   */
+  async linkBranch(actor: Actor, ticketId: string, name: string) {
+    assertId(ticketId, "티켓");
+    if (actor.role === "planner") throw forbidden("기존 브랜치 연결은 팀장·개발자만 할 수 있습니다");
+    const [t] = await this.db
+      .select()
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), eq(tickets.projectId, actor.projectId)));
+    if (!t) throw notFound("티켓이 없습니다");
+    if (t.status === "done" || t.status === "cancelled") throw conflict("완료·취소된 티켓에는 브랜치를 연결할 수 없습니다");
+    if (!isBranchName(name)) throw invalid(`브랜치 이름이 올바르지 않습니다: ${name}`);
+    const link = await this.linkOf(actor);
+    if (name === link.defaultBranch || ["main", "master", "develop"].includes(name)) throw invalid("기본·공용 브랜치는 티켓에 연결할 수 없습니다");
+    if (t.branch === name) return { branch: name, linked: false, url: `${this.client().cfg.webBase}/${link.fullName}/tree/${name}` };
+    if (t.branch) throw conflict(`이 티켓에는 이미 브랜치(${t.branch})가 있습니다`);
+    const [other] = await this.db
+      .select({ key: tickets.key })
+      .from(tickets)
+      .where(and(eq(tickets.projectId, actor.projectId), eq(tickets.branch, name)));
+    if (other) throw conflict(`${other.key} 티켓이 이미 이 브랜치를 씁니다`);
+    const gh = this.client();
+    try {
+      await gh.branchSha(link.installationId, link.repoId, link.fullName, name);
+    } catch (e) {
+      if (e instanceof GithubError && e.status === 404) throw notFound(`GitHub 에 ${name} 브랜치가 없습니다`);
+      wrap(e);
+    }
+    await this.db.update(tickets).set({ branch: name, version: sql`${tickets.version} + 1` }).where(eq(tickets.id, t.id));
+    await this.db.insert(ticketEvents).values({
+      orgId: actor.orgId,
+      ticketId: t.id,
+      type: "branch_linked",
+      actorId: actor.userId,
+      payload: { branch: name, repo: link.fullName },
+    });
+    return { branch: name, linked: true, url: `${gh.cfg.webBase}/${link.fullName}/tree/${name}` };
   }
 
   // ───────────── main 따라잡기·충돌 경고 ─────────────
@@ -583,6 +640,10 @@ export class GithubService {
       await this.db.update(githubInstallations).set({ lastWebhookAt: new Date() }).where(eq(githubInstallations.installationId, instId));
     }
 
+    // 모든 저장소 이벤트에는 지금 이름·기본 브랜치가 들어 있다 (이름 바꾸기·기본 브랜치 바꾸기를 따라간다)
+    const repo = body.repository;
+    if (repo && Number.isSafeInteger(Number(repo.id))) await this.syncRepoMeta({ id: Number(repo.id), full_name: repo.full_name, default_branch: repo.default_branch });
+
     switch (event) {
       case "ping":
         return { handled: "ping" };
@@ -610,6 +671,22 @@ export class GithubService {
     }
   }
 
+  /** 연결된 저장소의 이름·기본 브랜치가 GitHub 과 다르면 맞추고, 바뀐 연결을 돌려준다 (안 바뀌었으면 null) */
+  private async syncRepoMeta(repo: { id: number; full_name?: unknown; default_branch?: unknown }) {
+    const fullName = typeof repo.full_name === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo.full_name) ? repo.full_name : null;
+    const defaultBranch = typeof repo.default_branch === "string" && repo.default_branch ? repo.default_branch : null;
+    if (!fullName && !defaultBranch) return null;
+    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.repoId, repo.id));
+    if (!link) return null;
+    const set = {
+      ...(fullName && fullName !== link.fullName ? { fullName } : {}),
+      ...(defaultBranch && defaultBranch !== link.defaultBranch ? { defaultBranch } : {}),
+    };
+    if (!Object.keys(set).length) return null;
+    const [after] = await this.db.update(repoLinks).set(set).where(eq(repoLinks.repoId, repo.id)).returning();
+    return after ?? null;
+  }
+
   /**
    * 저장소 → 프로젝트, 브랜치·제목의 티켓 키 → 티켓.
    * 이미 쓰던 저장소에는 다른 도구(Jira 등)가 남긴 같은 모양의 키(PRJ-3)가 PR 제목·브랜치에 있을 수 있다. 잘못 붙이지 않도록:
@@ -619,6 +696,14 @@ export class GithubService {
   private async findTicket(repoId: number, branch: string, title = "", openedAt?: unknown) {
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.repoId, repoId));
     if (!link) return null;
+    // 티켓에 연결된 브랜치와 이름이 같으면 그 티켓 (기존 브랜치를 연결한 경우 키가 이름에 없을 수 있다)
+    if (branch) {
+      const [own] = await this.db
+        .select()
+        .from(tickets)
+        .where(and(eq(tickets.projectId, link.projectId), eq(tickets.branch, branch)));
+      if (own) return { ticket: own, orgId: link.orgId };
+    }
     const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, link.projectId));
     const re = new RegExp(`(?:^|[^A-Za-z0-9])(${p!.key}-\\d+)(?![0-9])`);
     const key = re.exec(branch.replace(/^draft\//, " "))?.[1] ?? re.exec(` ${title}`)?.[1];
@@ -685,9 +770,12 @@ export class GithubService {
 
   private async onPush(body: Record<string, any>) {
     const ref = String(body.ref ?? "");
-    if (!ref.startsWith("refs/heads/draft/") || body.deleted) return { handled: "ignored" };
-    const found = await this.findTicket(Number(body.repository?.id), ref.slice("refs/heads/".length));
+    if (!ref.startsWith("refs/heads/") || body.deleted) return { handled: "ignored" };
+    const branch = ref.slice("refs/heads/".length);
+    const found = await this.findTicket(Number(body.repository?.id), branch);
     if (!found) return { handled: "no_ticket" };
+    // draft 가 아닌 브랜치의 푸시는 티켓에 연결된 그 브랜치일 때만 (기능 브랜치 이름의 키로 짐작하지 않는다)
+    if (!branch.startsWith("draft/") && found.ticket.branch !== branch) return { handled: "no_ticket" };
     // 담당자가 처음 푸시하면 "진행 중"으로. 그 밖의 상태는 건드리지 않는다.
     if (found.ticket.status !== "assigned") return { handled: "push_noop", ticket: found.ticket.key };
     return this.move(found, "in_progress", "pushed", { commits: (body.commits ?? []).length });

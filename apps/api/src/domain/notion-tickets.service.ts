@@ -77,6 +77,7 @@ const EVENT: Record<string, string> = {
   claimed: "가져감",
   status_changed: "상태 변경",
   branch_created: "브랜치 생성",
+  branch_linked: "기존 브랜치 연결",
   main_merged: "main 변경 합침",
   deployed: "배포됨",
   pushed: "첫 푸시",

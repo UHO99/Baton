@@ -450,7 +450,8 @@ export function buildAppModule(
 }
 
 /** 요청 본문 한도. 제출(파일 내용, 최대 5MB를 base64로)을 받으려면 기본 1MB보다 커야 한다. */
-export const BODY_LIMIT = 8 << 20;
+/** 요청 본문 한도: 제출 20MB 를 base64(약 4/3배)로 보내도 들어가게 */
+export const BODY_LIMIT = 32 << 20;
 
 /** 서버와 테스트가 같은 설정을 쓰도록 한곳에 둔다. */
 export function configureApp(app: NestFastifyApplication): void {

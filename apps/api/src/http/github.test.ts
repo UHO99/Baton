@@ -243,6 +243,44 @@ describe("draft 브랜치와 읽기 전용 토큰", () => {
     expect((await call(PLANNER, "POST", `/projects/${P}/tickets/${other.id}/branch`)).status).toBe(403);
   });
 
+  it("이미 쓰던 저장소: 같은 이름의 브랜치가 원래 있으면 몰래 쓰지 않고 '기존 브랜치 연결'을 안내한다", async () => {
+    const x = await ticket("이름이 겹치는 브랜치");
+    await call(LEAD, "POST", `/projects/${P}/tickets/${x.id}/assign`, { assigneeId: PLANNER });
+    gh.state.refs["demo-org/shop"]![`draft/${x.key}-demo-planner`] = "a".repeat(40); // 누가 먼저 만들어 둔 브랜치
+    const r = await call(PLANNER, "POST", `/projects/${P}/tickets/${x.id}/branch`);
+    expect(r.status).toBe(409);
+    expect(r.json.message).toContain("기존 브랜치 연결");
+    expect((await getTicket(x.id)).ticket.branch).toBeNull();
+  });
+
+  it("기존 브랜치(feature/…)를 티켓에 연결하고, 그 브랜치의 푸시·PR 이 티켓을 움직인다", async () => {
+    const x = await ticket("Jira 에서 시작한 작업");
+    await call(LEAD, "POST", `/projects/${P}/tickets/${x.id}/assign`, { assigneeId: DEV });
+    gh.state.refs["demo-org/shop"]!["feature/jira-login"] = "a".repeat(40);
+    const link = (existing: unknown, user = DEV, id = x.id) => call(user, "POST", `/projects/${P}/tickets/${id}/branch`, { existing });
+    expect((await link("feature/jira-login", PLANNER)).status).toBe(403);
+    expect((await link("main")).status).toBe(400);
+    expect((await link("--upload-pack=x")).status).toBe(400);
+    expect((await link("feature/nope")).status).toBe(404);
+    const r = await link("feature/jira-login");
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ branch: "feature/jira-login", linked: true });
+    const d = await getTicket(x.id);
+    expect(d.ticket.branch).toBe("feature/jira-login");
+    expect(d.events.map((e: any) => e.type)).toContain("branch_linked");
+    // 다른 티켓은 같은 브랜치를 쓸 수 없다
+    const y = await ticket("같은 브랜치를 노리는 티켓");
+    expect((await link("feature/jira-login", DEV, y.id)).status).toBe(409);
+    // 키가 이름에 없는 브랜치라도 연결된 브랜치의 푸시·PR 은 이 티켓으로
+    const repo = { id: 9001, full_name: "demo-org/shop" };
+    const push = await hook("push", { ref: "refs/heads/feature/jira-login", repository: repo, commits: [{}] });
+    expect(push.json).toMatchObject({ handled: "pushed", ticket: x.key, status: "in_progress" });
+    const pr = { number: 7, html_url: "https://x/7", title: "로그인", draft: false, merged: false, head: { ref: "feature/jira-login" } };
+    expect((await hook("pull_request", { action: "opened", pull_request: pr, repository: repo })).json).toMatchObject({ ticket: x.key, status: "review" });
+    // 연결 안 된 기능 브랜치 푸시는 이름에 키가 있어도 티켓을 움직이지 않는다
+    expect((await hook("push", { ref: `refs/heads/feature/${y.key}-x`, repository: repo, commits: [{}] })).json.handled).toBe("no_ticket");
+  });
+
   it("읽기 전용 토큰은 이 저장소 하나, contents:read 권한만 가진다", async () => {
     const r = await call(PLANNER, "POST", `/projects/${P}/github/read-token`);
     expect(r.status).toBe(201);
@@ -312,10 +350,10 @@ describe("제출 → 검토 → 커밋 (6단계)", () => {
     expect((await submit(PLANNER, [{ path: "README.md", action: "modify", contentBase64: b64("shop\n") }])).json.message).toContain("달라진 내용이 없습니다");
   });
 
-  it("파일 하나 1MB를 넘으면 거부한다", async () => {
-    const big = await submit(PLANNER, [{ path: "big.bin", action: "add", contentBase64: b64(Buffer.alloc((1 << 20) + 1, 65)) }]);
+  it("파일 하나 5MB를 넘으면 거부한다 (lockfile 정도는 들어간다)", async () => {
+    const big = await submit(PLANNER, [{ path: "big.bin", action: "add", contentBase64: b64(Buffer.alloc((5 << 20) + 1, 65)) }]);
     expect(big.status).toBe(400);
-    expect(big.json.details[0].message).toContain("1MB");
+    expect(big.json.details[0].message).toContain("5MB");
   });
 
   it("제출하면 서버가 원본과 비교한 diff가 생기고 티켓은 리뷰로 간다", async () => {
@@ -478,6 +516,14 @@ describe("웹훅 → 티켓 상태", () => {
     expect((await hook("pull_request", { action: "opened", pull_request: other, repository: repo })).json.handled).toBe("no_ticket");
     expect((await hook("push", { ref: `refs/heads/draft/${t.key}-someone`, repository: repo, commits: [{}] })).json.handled).toBe("no_ticket");
     expect((await hook("pull_request", { action: "opened", pull_request: pr(t.key), repository: repo })).json.status).toBe("review");
+  });
+
+  it("GitHub 에서 저장소 이름·기본 브랜치를 바꾸면 웹훅으로 따라가고, 설정 화면을 열 때 GitHub 값으로 다시 맞춘다", async () => {
+    await hook("repository", { action: "renamed", repository: { id: 9001, full_name: "demo-org/shop-v2", default_branch: "develop" } });
+    const [l] = await db.select().from(schema.repoLinks).where(eq(schema.repoLinks.projectId, P));
+    expect(l).toMatchObject({ fullName: "demo-org/shop-v2", defaultBranch: "develop" });
+    // 가짜 GitHub 은 여전히 demo-org/shop · main 이라고 답한다 → 화면을 열면 그 값으로
+    expect((await call(LEAD, "GET", `/projects/${P}/github`)).json.link).toMatchObject({ fullName: "demo-org/shop", defaultBranch: "main" });
   });
 
   it("연결되지 않은 저장소의 이벤트는 무시한다", async () => {
@@ -731,6 +777,27 @@ describe("제출: 파일 모드(실행 권한)와 LFS", () => {
     const r = await submit([{ path: "image.bin", action: "add", contentBase64: b64(pointer) }]);
     expect(r.status).toBe(400);
     expect(r.json.details[0].message).toContain("Git LFS");
+  });
+
+  it("큰 저장소(GitHub 이 파일 목록을 잘라 줄 때)에서도 필요한 폴더만 따라가 제출·수락하고, 2MB lockfile 도 받는다", async () => {
+    gh.state.truncateTrees = true;
+    try {
+      const lock = "lockfileVersion: '9.0'\n" + "x".repeat(2 << 20);
+      const r = await submit([
+        { path: "run.sh", action: "modify", contentBase64: b64("#!/bin/sh\necho big\n") },
+        { path: "deps/pnpm-lock.yaml", action: "add", contentBase64: b64(lock) },
+      ]);
+      expect(r.status).toBe(201);
+      expect(r.json.files.find((f: any) => f.path === "run.sh")).toMatchObject({ mode: "100755" });
+      expect((await accept(r.json.id)).status).toBe(201);
+      expect(modeAt("run.sh")).toBe("100755");
+      head = gh.state.refs["demo-org/shop"]![t.branch]!;
+      // 잘린 목록에 없는 깊은 파일도 "이미 있는 파일"로 알아본다
+      const again = await submit([{ path: "deps/pnpm-lock.yaml", action: "add", contentBase64: b64("x") }]);
+      expect(again.json.details[0].message).toContain("이미 있는");
+    } finally {
+      gh.state.truncateTrees = false;
+    }
   });
 
   it("모르는 모드는 형식 오류로 거부한다", async () => {

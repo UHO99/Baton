@@ -65,9 +65,13 @@ export function workspaceDir(root: string, fullName: string): string {
   return inside(root, repoSlug(fullName));
 }
 
-/** draft/PRJ-12-kim → PRJ-12 (티켓 키 모양이 아니면 브랜치 이름에서 만든다) */
+/**
+ * draft/PRJ-12-kim → PRJ-12 (티켓 키 모양이 아니면 브랜치 이름에서 만든다).
+ * 티켓에 연결한 기존 브랜치(feature/login 등)는 이름 전체로 (feature_login)
+ */
 export function ticketSlug(branch: string): string {
   assertBranchName(branch);
+  if (!branch.startsWith("draft/")) return branch.replace(/[^A-Za-z0-9._-]/g, "_");
   const name = branch.slice("draft/".length);
   return /^([A-Za-z][A-Za-z0-9]*-\d+)(?:-|$)/.exec(name)?.[1] ?? name.replace(/[^A-Za-z0-9._-]/g, "_");
 }
@@ -113,10 +117,18 @@ export async function withRepoLock<T>(store: string, fn: () => Promise<T>, waitM
 }
 
 export function assertBranchName(branch: string) {
-  // draft/PRJ-12-kim 형식만 허용한다. (옵션처럼 보이는 이름, 공백, .. 등 차단)
-  if (!/^draft\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(branch) || branch.includes("..")) {
-    throw new Error(`draft 브랜치 이름이 아닙니다: ${branch}`);
-  }
+  // 티켓 브랜치: draft/PRJ-12-kim, 또는 티켓에 연결한 기존 브랜치(feature/login).
+  // 옵션처럼 보이는 이름, 공백, .., //, 기본 브랜치(main·master) 등은 막는다.
+  const ok =
+    /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) &&
+    !branch.includes("..") &&
+    !branch.includes("//") &&
+    !branch.includes("/.") &&
+    !branch.endsWith("/") &&
+    !branch.endsWith(".lock") &&
+    !["main", "master", "HEAD", "develop"].includes(branch) &&
+    (!branch.startsWith("draft/") || /^draft\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(branch));
+  if (!ok) throw new Error(`티켓 브랜치 이름이 아닙니다: ${branch}`);
 }
 
 /** 토큰을 담은 git 환경변수. 이미 있는 GIT_CONFIG_* 설정(예: QA의 insteadOf)은 유지하고 뒤에 덧붙인다. */
