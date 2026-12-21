@@ -57,7 +57,9 @@ export function mockUser(login: string) {
 type Perms = Record<string, string>;
 interface MockState {
   refs: Record<string, Record<string, string>>;
-  rulesets: Record<string, { id: number; name: string; enforcement: string; rules: unknown[]; conditions: unknown; bypass_actors?: unknown[] }[]>;
+  rulesets: Record<string, { id: number; name: string; enforcement: string; rules: unknown[]; conditions: unknown; bypass_actors?: unknown[]; source_type?: string }[]>;
+  /** 예전 방식의 브랜치 보호 (저장소 → 보호된 브랜치 이름들) */
+  branchProtection: Record<string, string[]>;
   tokens: { token: string; installationId: number; repositoryIds?: number[]; permissions?: Perms }[];
   /** Git 데이터: 커밋 → 트리(경로 → blob), blob → 내용(base64) */
   commits: Record<string, { tree: string; parents: string[]; message: string; author?: { name: string; email: string } }>;
@@ -92,6 +94,7 @@ export async function startMockGithub(
   const state: MockState = {
     refs: { "demo-org/shop": { main: "a".repeat(40) }, "demo-org/admin": { develop: "b".repeat(40) }, "other-org/secret": { main: "c".repeat(40) } },
     rulesets: {},
+    branchProtection: {},
     tokens: [],
     commits: {},
     trees: {},
@@ -572,6 +575,14 @@ export async function startMockGithub(
       if (body.branch) (state.refs[body.fullName] ??= {})[body.branch] = c;
       return send(res, 201, { sha: c });
     }
+    // 예전 방식 브랜치 보호: 없으면 404 "Branch not protected"
+    const bp = req.method === "GET" ? /^\/repos\/([^/]+\/[^/]+)\/branches\/([^/]+)\/protection$/.exec(u.pathname) : null;
+    if (bp) {
+      const r = tokenFor(auth, bp[1]!, ["administration", "read"]);
+      if (r.error) return send(res, r.error, { message: "Resource not accessible by integration" });
+      const on = state.branchProtection[bp[1]!]?.includes(decodeURIComponent(bp[2]!));
+      return on ? send(res, 200, { url: u.pathname, required_pull_request_reviews: { required_approving_review_count: 1 } }) : send(res, 404, { message: "Branch not protected" });
+    }
     const repoMatch = /^\/repos\/([^/]+\/[^/]+)\/(git\/ref\/heads\/(.+)|git\/refs|rulesets(?:\/(\d+))?)$/.exec(u.pathname);
     if (repoMatch) {
       const fullName = repoMatch[1]!;
@@ -609,6 +620,7 @@ export async function startMockGithub(
           Object.assign(rs, { name: body.name, enforcement: body.enforcement, rules: body.rules, conditions: body.conditions, bypass_actors: body.bypass_actors ?? [] });
           return send(res, 200, rs);
         }
+        if (!repoMatch[4]) return send(res, 200, list.map((x) => ({ id: x.id, name: x.name, target: "branch", enforcement: x.enforcement, source_type: x.source_type ?? "Repository" })));
         const rs = list.find((x) => x.id === Number(repoMatch[4]));
         return rs ? send(res, 200, rs) : send(res, 404, { message: "Not Found" });
       }

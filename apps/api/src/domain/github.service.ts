@@ -24,7 +24,7 @@ import {
   users,
   webhookDeliveries,
 } from "../db/schema.js";
-import { ACTIONS_APP_ID, ADMIN_ROLE_ID, type GithubAppClient, GithubError, type RulesetInfo, verifyWebhookSignature } from "../github/app-client.js";
+import { ACTIONS_APP_ID, ADMIN_ROLE_ID, type GithubAppClient, GithubError, OUR_RULESET, type RulesetInfo, verifyWebhookSignature } from "../github/app-client.js";
 import { HostError } from "../repo/errors.js";
 import { hostFor, hostMessage, type RepoHost } from "../repo/host.js";
 import { TicketSync } from "./ticket-sync.js";
@@ -305,6 +305,9 @@ export class GithubService {
       .from(repoLinks)
       .where(and(eq(repoLinks.repoId, repo.id), sql`${repoLinks.projectId} <> ${actor.projectId}`));
     if (taken) throw conflict("이 저장소는 이미 다른 프로젝트에 연결되어 있습니다");
+    // 같은 저장소를 다시 연결하면 걸어 둔 보호 규칙을 그대로 이어 쓴다 (비우면 다음에 규칙이 하나 더 생겼다)
+    const [prev] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    const same = !!prev && prev.repoId === repo.id;
     const values = {
       projectId: actor.projectId,
       orgId: actor.orgId,
@@ -312,17 +315,43 @@ export class GithubService {
       repoId: repo.id,
       fullName: repo.full_name,
       defaultBranch: repo.default_branch,
-      rulesetId: null,
+      rulesetId: same ? prev.rulesetId : null,
       linkedBy: actor.userId,
     };
     // 연결 시각은 웹훅이 "연결 전에 열린 PR"을 거를 때 쓴다. 다른 저장소로 바꿀 때만 새로 잡는다
-    const [prev] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
     const createdAt = prev && prev.repoId === repo.id ? prev.createdAt : new Date();
     await this.db
       .insert(repoLinks)
       .values({ ...values, createdAt })
       .onConflictDoUpdate({ target: repoLinks.projectId, set: { ...values, createdAt } });
-    return { fullName: repo.full_name, defaultBranch: repo.default_branch, protected: false };
+    return { fullName: repo.full_name, defaultBranch: repo.default_branch, protected: same && prev.rulesetId !== null };
+  }
+
+  /**
+   * 기본 브랜치에 Control Plane 규칙 말고 이미 걸린 보호 (다른 규칙·조직 규칙·예전 방식 브랜치 보호).
+   * 함께 걸리면 더 엄격한 쪽이 적용되므로 화면에서 알린다. 읽지 못하면 빈 목록.
+   */
+  async otherProtection(actor: Actor): Promise<string[]> {
+    require(actor, "repo.manage");
+    const gh = this.client();
+    const link = await this.linkOf(actor);
+    const out: string[] = [];
+    try {
+      const list = await gh.rulesets(link.installationId, link.repoId, link.fullName);
+      for (const r of list) {
+        if (r.id === link.rulesetId || r.name === OUR_RULESET) continue;
+        if ((r.target ?? "branch") !== "branch" || r.enforcement === "disabled") continue;
+        out.push(`규칙 «${r.name}»${r.source_type && r.source_type !== "Repository" ? ` (${r.source_type === "Organization" ? "조직" : "엔터프라이즈"})` : ""}${r.enforcement === "evaluate" ? " (평가만)" : ""}`);
+      }
+    } catch {
+      /* 권한이 없거나 GitHub 이 바쁘면 알리지 않는다 */
+    }
+    try {
+      if (await gh.hasClassicProtection(link.installationId, link.repoId, link.fullName, link.defaultBranch)) out.push(`${link.defaultBranch} 의 브랜치 보호 규칙 (예전 방식)`);
+    } catch {
+      /* 위와 같음 */
+    }
+    return out;
   }
 
   private async linkOf(actor: Actor) {
@@ -396,9 +425,10 @@ export class GithubService {
           throw e;
         }
       }
-      const existing = await this.currentRuleset(gh, link);
+      // 우리 규칙 번호를 잃었어도(예전에 다시 연결함) 같은 이름의 규칙이 있으면 그것을 고친다: 규칙을 겹쳐 만들지 않는다
+      const existing = (await this.currentRuleset(gh, link)) ?? (await gh.rulesets(link.installationId, link.repoId, link.fullName).then((l) => l.find((x) => x.name === OUR_RULESET && x.source_type !== "Organization") ?? null, () => null));
       const r = await gh.saveDefaultBranchRuleset(link.installationId, link.repoId, link.fullName, { ...input, userIds }, existing?.id);
-      if (!existing) await this.db.update(repoLinks).set({ rulesetId: r.id }).where(eq(repoLinks.projectId, actor.projectId));
+      if (link.rulesetId !== r.id) await this.db.update(repoLinks).set({ rulesetId: r.id }).where(eq(repoLinks.projectId, actor.projectId));
       return { protected: true, rulesetId: r.id, created: !existing, settings: input };
     } catch (e) {
       if (e instanceof DomainError) throw e;

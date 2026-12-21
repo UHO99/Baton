@@ -183,6 +183,40 @@ describe("저장소 연결과 보호", () => {
     expect((await call(LEAD, "POST", `/projects/${P}/github/protect`)).json.created).toBe(true);
   });
 
+  it("이미 있는 저장소: 다시 연결해도 규칙을 이어 쓰고, 번호를 잃어도 같은 이름 규칙을 고친다. 원래 있던 다른 보호는 알린다", async () => {
+    const ours = () => gh.state.rulesets["demo-org/shop"]!.filter((x) => x.name === "control-plane: 기본 브랜치 보호");
+    expect(ours()).toHaveLength(1);
+    // 같은 저장소를 다시 연결: 규칙 번호를 그대로 둔다 (예전에는 비워서 다음에 규칙이 하나 더 생겼다)
+    const re = await call(LEAD, "POST", `/projects/${P}/github/link`, { installationId: 777, repoId: 9001 });
+    expect(re.json.protected).toBe(true);
+    expect((await call(LEAD, "POST", `/projects/${P}/github/protect`)).json.created).toBe(false);
+    expect(ours()).toHaveLength(1);
+    // 번호를 잃었어도(예전 버전으로 다시 연결) 같은 이름의 규칙을 찾아 고친다
+    await db.update(schema.repoLinks).set({ rulesetId: null }).where(eq(schema.repoLinks.projectId, P));
+    expect((await call(LEAD, "POST", `/projects/${P}/github/protect`)).json.created).toBe(false);
+    expect(ours()).toHaveLength(1);
+    const [l] = await db.select().from(schema.repoLinks).where(eq(schema.repoLinks.projectId, P));
+    expect(l!.rulesetId).toBe(ours()[0]!.id);
+    // 원래 있던 보호: 다른 규칙(조직 규칙 포함, 꺼진 것은 빼고)과 예전 방식 브랜치 보호
+    gh.state.rulesets["demo-org/shop"]!.push(
+      { id: 8801, name: "release lock", enforcement: "active", rules: [], conditions: {} },
+      { id: 8802, name: "org baseline", enforcement: "evaluate", rules: [], conditions: {}, source_type: "Organization" },
+      { id: 8803, name: "old off", enforcement: "disabled", rules: [], conditions: {} },
+    );
+    gh.state.branchProtection["demo-org/shop"] = ["main"];
+    try {
+      const g = (await call(LEAD, "GET", `/projects/${P}/github/protect`)).json;
+      expect(g.others).toEqual(["규칙 «release lock»", "규칙 «org baseline» (조직) (평가만)", "main 의 브랜치 보호 규칙 (예전 방식)"]);
+      const s = (await call(LEAD, "GET", `/projects/${P}/github/setup`)).json;
+      expect(s.protection.others).toEqual(g.others);
+      expect(s.protection.reasons.join(" ")).toContain("이미 다른 보호가 걸려 있습니다");
+    } finally {
+      gh.state.rulesets["demo-org/shop"] = gh.state.rulesets["demo-org/shop"]!.filter((x) => x.id < 8800);
+      gh.state.branchProtection["demo-org/shop"] = [];
+    }
+    expect((await call(LEAD, "GET", `/projects/${P}/github/protect`)).json.others).toEqual([]);
+  });
+
   it("기존 저장소용: 승인 수와 예외(관리자·Actions·배포 키·사람)를 골라 같은 규칙을 고친다", async () => {
     const before = (await call(LEAD, "GET", `/projects/${P}/github/protect`)).json.settings;
     expect(before).toEqual({ approvals: 1, bypass: { admins: false, actions: false, deployKeys: false, users: [] } });

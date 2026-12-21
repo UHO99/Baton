@@ -246,4 +246,36 @@ describe("저장소 연결 뒤 한 번에 설정", () => {
     expect(bad.results[0]).toMatchObject({ step: "protection", ok: false });
     expect(bad.results[1]).toMatchObject({ step: "kit", ok: true });
   });
+
+  it("이미 있는 저장소: 키트가 건너뛴 파일(루트 CODEOWNERS·lefthook)은 한 번에 설정과 PR 본문의 '직접 할 일'로 보인다", async () => {
+    const main = gh.state.refs[REPO]!.main!;
+    const add = (path: string, text: string) => {
+      const sha = createHash("sha1").update(`manual:${path}${text}`).digest("hex");
+      gh.state.blobs[sha] = Buffer.from(text).toString("base64");
+      return [path, sha] as const;
+    };
+    gh.state.trees["e".repeat(40)] = {
+      ...gh.state.trees[gh.state.commits[main]!.tree]!,
+      ...Object.fromEntries([add("CODEOWNERS", "* @demo-org/team\n"), add("lefthook.yml", "pre-push:\n  commands: {}\n")]),
+    };
+    gh.state.commits["8".repeat(40)] = { tree: "e".repeat(40), parents: [main], message: "existing repo" };
+    gh.state.refs[REPO]!.main = "8".repeat(40);
+    // 앞 시험이 연 키트 PR 은 닫아 새 PR 이 열리게 한다 (본문은 새로 열 때 쓴다)
+    for (const p of gh.state.pulls) if (p.repo === REPO) p.state = "closed";
+    try {
+      const s = (await call(LEAD, "GET", `/projects/${P}/github/setup`)).json;
+      expect(s.kit.skipped.map((f: any) => f.path)).toEqual(expect.arrayContaining(["CODEOWNERS", "lefthook.yml"]));
+      expect(s.kit.skipped.find((f: any) => f.path === "lefthook.yml").note).toContain("pre-push");
+      const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
+      expect(st.files.some((f: any) => f.path === ".github/CODEOWNERS")).toBe(false);
+      const r = (await call(LEAD, "POST", `/projects/${P}/kit`, { modules: ["claude", "githooks", "pr"] })).json;
+      expect(r.pull.created).toBe(true);
+      const body = gh.state.pulls.find((p) => p.number === r.pull.number)!.body!;
+      expect(body).toContain("### 직접 할 일 (키트가 건드리지 않은 파일)");
+      expect(body).toContain("- [ ] `lefthook.yml`: lefthook 가 git 훅을 맡고 있어");
+      expect(body).toContain("- [ ] `CODEOWNERS`: 이미 있는 CODEOWNERS 를 그대로 씁니다");
+    } finally {
+      gh.state.refs[REPO]!.main = main;
+    }
+  });
 });

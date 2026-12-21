@@ -132,7 +132,8 @@ export class GithubController {
 
   @Get("projects/:projectId/github/protect")
   async protection(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
-    return { settings: await this.github.protection(await this.actor(req, projectId)) };
+    const actor = await this.actor(req, projectId);
+    return { settings: await this.github.protection(actor), others: await this.github.otherProtection(actor).catch(() => []) };
   }
 
   @Post("projects/:projectId/github/protect")

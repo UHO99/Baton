@@ -36,13 +36,13 @@ const PROBE = [
   "Gemfile", "Rakefile", ".ruby-version", "composer.json",
   "CMakeLists.txt", "Makefile", "pubspec.yaml", "Package.swift", ".swiftlint.yml",
   "settings.gradle", "settings.gradle.kts", "app/build.gradle", "app/build.gradle.kts",
-  "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".husky/pre-push",
+  "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".husky/pre-push", ".pre-commit-config.yaml",
   "drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js",
 ];
 /** 파일 이름 목록이 필요한 폴더 (맨 위: .NET 프로젝트 파일·빌드 래퍼·Terraform·Dockerfile, 다른 CI 워크플로, husky, 시험 폴더) */
 const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec", "test", "src"];
 /** 하위 폴더(여러 언어 저장소)에서 읽는 파일: 언어 짐작에 쓰는 것만 */
-const PART_PROBE = PROBE.filter((p) => !p.includes("/") && !/^(\.?lefthook|\.husky)/.test(p));
+const PART_PROBE = PROBE.filter((p) => !p.includes("/") && !/^(\.?lefthook|\.husky|\.pre-commit)/.test(p));
 const PART_LIST = ["", "tests", "spec", "test", "src"];
 
 
@@ -155,7 +155,10 @@ export class KitService {
     });
     const { read, list, link, gh, head } = r;
     const options = { ...detect(read, list, link.kind), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as ReturnType<typeof detect>;
-    const todo = changes(plan(options, read, list, link.kind));
+    const planned = plan(options, read, list, link.kind);
+    const todo = changes(planned);
+    // 키트가 건너뛴 파일 중 사람이 할 일이 있는 것 (원래 있던 파일·다른 훅 도구·다른 CI). PR 본문에 적어 놓치지 않게
+    const manual = planned.filter((f) => f.action === "skip" && f.note);
     if (!todo.length) return { ok: true, pull: null, files: [], message: `${link.defaultBranch} 에 이미 최신 키트가 있습니다` };
     try {
       await gh.createBranch(KIT_BRANCH, head);
@@ -182,6 +185,9 @@ export class KitService {
           "|---|---|",
           ...todo.map((f) => `| \`${f.path}\` | ${{ create: "새로", update: "고침", merge: "합침" }[f.action as "create"]}${f.note ? ` - ${f.note}` : ""} |`),
           "",
+          ...(manual.length
+            ? ["### 직접 할 일 (키트가 건드리지 않은 파일)", "", ...manual.map((f) => `- [ ] \`${f.path}\`: ${f.note}`), ""]
+            : []),
           `검사 명령: 타입 \`${options.checkCommand || "없음"}\` · 린트 \`${options.lintCommand || "없음"}\` · 시험 \`${options.testCommand || "없음"}\` (\`.claude/kit.json\` 에서 고칠 수 있습니다)`,
           ...(usesHooksPath(options)
             ? ["", "push 전 검사를 켜려면 각자 한 번: `git config core.hooksPath .githooks` (또는 `cplane kit`)"]

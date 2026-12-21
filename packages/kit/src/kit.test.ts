@@ -89,6 +89,30 @@ describe("짐작과 계획", () => {
     expect(usesHooksPath(detect(reader({ "package.json": "{}" })))).toBe(true);
   });
 
+  it("pre-commit 이 훅을 맡고 있으면 hooksPath 를 바꾸지 않고(바꾸면 pre-commit 이 꺼짐) local pre-push 훅을 더하라고 알린다", () => {
+    const files = { "package.json": "{}", ".pre-commit-config.yaml": "repos: []\n" };
+    const o = detect(reader(files));
+    expect(o.hookManager).toBe("pre-commit");
+    expect(usesHooksPath(o)).toBe(false);
+    const f = plan(o, reader(files)).find((x) => x.path === ".pre-commit-config.yaml")!;
+    expect(f).toMatchObject({ action: "skip" });
+    expect(f.note).toContain("stages: [pre-push]");
+    expect(f.note).toContain("pre-commit install --hook-type pre-push");
+    // husky 가 함께 있으면 husky 가 먼저
+    expect(detect(reader({ ...files, "package.json": JSON.stringify({ devDependencies: { husky: "^9" } }) })).hookManager).toBe("husky");
+  });
+
+  it("GitHub CODEOWNERS: 루트·docs/ 에 이미 있으면 .github/ 에 새로 넣지 않는다 (GitHub 은 .github/ 를 먼저 읽어 기존 규칙을 덮는다)", () => {
+    const base = { "package.json": "{}" };
+    for (const where of ["CODEOWNERS", "docs/CODEOWNERS"]) {
+      const files = { ...base, [where]: "* @team\n" };
+      const out = plan(detect(reader(files)), reader(files));
+      expect(out.some((f) => f.path === ".github/CODEOWNERS")).toBe(false);
+      expect(out.find((f) => f.path === where)).toMatchObject({ action: "skip", note: expect.stringContaining("그대로 씁니다") });
+    }
+    expect(plan(detect(reader(base)), reader(base)).find((f) => f.path === ".github/CODEOWNERS")).toMatchObject({ action: "create" });
+  });
+
   it("다른 CI 워크플로가 있으면 CI 묶음은 기본으로 빼고, 골라 넣으면 겹친다고 알린다", () => {
     const list = (d: string) => (d === ".github/workflows" ? ["test.yml", "release.yaml"] : []);
     const o = detect(reader({ "package.json": "{}" }), list);

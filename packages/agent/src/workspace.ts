@@ -239,12 +239,12 @@ export async function syncWorkspace(input: SyncInput): Promise<SyncResult> {
 /**
  * 저장소에 공통 키트의 push 전 검사(.githooks/pre-push)가 있으면 git 이 쓰게 한다.
  * 티켓 폴더에서 Claude 가 push 해도 보호 브랜치·검사 훅이 돈다. 팀원이 git config 를 따로 할 필요가 없다.
- * 다른 훅 도구(husky·lefthook)가 있거나 이미 hooksPath 를 정했으면 건드리지 않는다.
+ * 다른 훅 도구(husky·lefthook·pre-commit)가 있거나 이미 hooksPath 를 정했으면 건드리지 않는다.
  * 설정은 공유 저장소에 두며, 상대 경로라 티켓 폴더마다 그 폴더의 .githooks 를 쓴다.
  */
 async function enableKitHooks(run: (args: string[], cwd?: string) => Promise<string>, store: string, dir: string) {
   if (!existsSync(join(dir, ".githooks", "pre-push"))) return;
-  const other = [".husky", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml"].some((f) => existsSync(join(dir, f)));
+  const other = [".husky", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".pre-commit-config.yaml"].some((f) => existsSync(join(dir, f)));
   if (other) return;
   const cur = await run(["config", "--get", "core.hooksPath"], store).catch(() => "");
   if (cur) return;

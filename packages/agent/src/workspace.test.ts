@@ -438,10 +438,14 @@ describe("공통 키트의 push 전 검사를 티켓 폴더에서 자동으로 �
     expect(hooksPath("demo-org/kitted")).toBe(".githooks");
   });
 
-  it("husky 같은 다른 훅 도구가 있거나 키트 훅이 없으면 건드리지 않는다", async () => {
+  it("husky·pre-commit 같은 다른 훅 도구가 있거나 키트 훅이 없으면 건드리지 않는다", async () => {
     const husky = repoWith("husky", { ".githooks/pre-push": "x\n", ".husky/pre-push": "npm test\n" });
     await syncWorkspace({ root, fullName: "demo-org/husky", branch: BRANCH, cloneUrl: husky });
     expect(hooksPath("demo-org/husky")).toBe("");
+    // pre-commit 은 hooksPath 가 정해져 있으면 훅 설치를 거부한다
+    const pc = repoWith("precommit", { ".githooks/pre-push": "x\n", ".pre-commit-config.yaml": "repos: []\n" });
+    await syncWorkspace({ root, fullName: "demo-org/precommit", branch: BRANCH, cloneUrl: pc });
+    expect(hooksPath("demo-org/precommit")).toBe("");
     const plain = repoWith("plain", { "a.txt": "a\n" });
     await syncWorkspace({ root, fullName: "demo-org/plain", branch: BRANCH, cloneUrl: plain });
     expect(hooksPath("demo-org/plain")).toBe("");

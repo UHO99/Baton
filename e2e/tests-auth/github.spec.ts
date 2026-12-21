@@ -326,6 +326,7 @@ test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언�
       "compose.yaml": "services: {}\n",
       "deploy/charts/shop/Chart.yaml": "apiVersion: v2\nname: shop\n",
       "k8s/deployment.yaml": "kind: Deployment\n",
+      CODEOWNERS: "* @demo-org/team\n",
     },
     parents: [MAIN],
     branch: "main",
@@ -340,6 +341,10 @@ test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언�
     await expect(parts.getByRole("listitem").nth(2)).toContainText("web/Node타입 pnpm run typecheck린트 pnpm run lint시험 pnpm run test");
     const infra = page.getByRole("region", { name: "Claude 공통 키트" }).getByRole("region", { name: "인프라 검사" });
     await expect(infra.getByRole("listitem")).toHaveText(["Dockerfileweb/Dockerfile", "docker composecompose.yaml", "Helm 차트deploy/charts/shop/", "Kubernetes YAMLk8s/"]);
+    // 이미 있는 저장소: 루트 CODEOWNERS 는 그대로 두고 "직접 할 일"로 보인다 (.github/CODEOWNERS 를 새로 넣지 않는다)
+    const manual = page.getByRole("region", { name: "Claude 공통 키트" }).getByRole("region", { name: "직접 할 일" });
+    await expect(manual).toContainText("CODEOWNERS");
+    await expect(manual).toContainText("이미 있는 CODEOWNERS 를 그대로 씁니다");
     await infra.scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/kit-parts.png` : "test-results/kit-parts.png" });
   } finally {

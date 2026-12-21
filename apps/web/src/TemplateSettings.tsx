@@ -279,7 +279,20 @@ function SetupWizard({ project, me, onDone }: { project: Project; me: Member; on
             {kitTodo && <span className="hint"> (검사 명령: {d.kit.options.checkCommand || "없음"} · 시험: {d.kit.options.testCommand || "없음"})</span>}
           </span>
         </label>
-      ) : (
+      ) : null}
+      {d.kit.ok && !!d.kit.skipped?.length && (
+        <div className="setup-manual" role="group" aria-label="키트가 건너뛴 파일">
+          <p className="hint">키트가 건드리지 않는 파일 {d.kit.skipped.length}개. 머지한 뒤 직접 할 일입니다 (PR 본문에도 적힙니다):</p>
+          <ul className="hint setup-reasons">
+            {d.kit.skipped.map((f) => (
+              <li key={f.path}>
+                <code>{f.path}</code>: {f.note}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {d.kit.ok ? null : (
         <p className="hint">Claude 공통 키트: {d.kit.message}</p>
       )}
       <p className="hint">웹훅: {webhookLabel([d.webhook])}</p>
@@ -320,15 +333,22 @@ function BranchProtection({ project, me, isProtected, onSaved }: { project: Proj
   const api = useMemo(() => client(me.userId), [me.userId]);
   const current = useQuery({
     queryKey: ["github-protect", project.id, me.userId],
+    // 보호를 아직 안 걸었어도 읽는다: 저장소에 원래 있던 보호(others)를 미리 알린다
     queryFn: () => api.githubProtection(project.id),
-    enabled: isProtected,
   });
   // 저장 뒤 다시 읽으면 폼이 새로 그려지므로 결과 문구는 여기에 둔다
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string }>();
   if (isProtected && current.isPending) return null;
   if (current.error) return <p className="error">{(current.error as Error).message}</p>;
   const initial = current.data?.settings ?? NO_PROTECTION;
+  const others = current.data?.others ?? [];
   return (
+    <>
+      {others.length > 0 && (
+        <p className="hint warning" role="note" aria-label="이미 있는 보호">
+          이 저장소에는 이미 다른 보호가 걸려 있습니다: {others.join(", ")}. Control Plane 규칙과 함께 걸려 더 엄격한 쪽이 적용됩니다. 겹치지 않게 하려면 GitHub 저장소 설정 → Rules·Branches 에서 정리하세요.
+        </p>
+      )}
     <BranchProtectionForm
       key={JSON.stringify(initial)}
       project={project}
@@ -339,6 +359,7 @@ function BranchProtection({ project, me, isProtected, onSaved }: { project: Proj
       setMsg={setMsg}
       onSaved={onSaved}
     />
+    </>
   );
 }
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { client, type KitModule, type Member, type Project } from "./api";
 
 const ACTION = { create: "새로", update: "고침", merge: "합침", same: "그대로", skip: "건너뜀" } as const;
@@ -27,8 +27,14 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   const [msg, setMsg] = useState<{ kind: "ok" | "error"; text: string; url?: string }>();
   const [showFiles, setShowFiles] = useState(false);
 
+  // 처음 불러왔을 때만 짐작한 묶음으로 고른다 (다른 CI 가 있으면 CI 는 빠져 있다). 다시 불러와도 사람이 고른 것은 그대로
+  const picked = useRef(false);
   useEffect(() => {
     if (!s) return;
+    if (!picked.current) {
+      picked.current = true;
+      setMods(ORDER.filter((m) => s.options.modules.includes(m)));
+    }
     setCheck(s.options.checkCommand);
     setLint(s.options.lintCommand);
     setTest(s.options.testCommand);
@@ -56,7 +62,8 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   // Bitbucket Cloud 는 파일로 된 PR 틀이 없어 그 묶음을 보이지 않는다
   const shown = s?.host === "bitbucket" ? ORDER.filter((m) => m !== "pr") : ORDER;
   const toggle = (m: KitModule) => setMods((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : ORDER.filter((x) => x === m || cur.includes(x))));
-  const changed = s?.files.filter((f) => f.action !== "same") ?? [];
+  const changed = s?.files.filter((f) => f.action !== "same" && !(f.action === "skip" && f.note)) ?? [];
+  const skipped = s?.files.filter((f) => f.action === "skip" && f.note) ?? [];
   const io = s?.options.infra;
   const infra: [string, string][] = [
     ...(s?.options.dockerfiles ?? []).map((f): [string, string] => ["Dockerfile", f]),
@@ -103,7 +110,10 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
                 <input type="checkbox" checked={mods.includes(m)} onChange={() => toggle(m)} />
                 <span>
                   <b>{s.modules[m].label}</b>
-                  <span className="hint">{s.modules[m].detail}</span>
+                  <span className="hint">
+                    {s.modules[m].detail}
+                    {m === "ci" && !s.options.modules.includes("ci") && " · 이 저장소에 이미 다른 CI 가 있어 기본으로 빼 두었습니다 (고르면 함께 돕니다)"}
+                  </span>
                 </span>
               </label>
             ))}
@@ -164,6 +174,21 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
                   <li key={`${k}:${v}`}>
                     <span className="kit-stack">{k}</span>
                     <code>{v}</code>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {skipped.length > 0 && (
+            <section className="kit-parts kit-manual" aria-label="직접 할 일">
+              <h4>
+                직접 할 일 <span className="hint">키트가 건드리지 않은 파일입니다. PR 본문에도 같은 목록이 적힙니다</span>
+              </h4>
+              <ul>
+                {skipped.map((f) => (
+                  <li key={f.path}>
+                    <code>{f.path}</code>
+                    <span className="hint">{f.note}</span>
                   </li>
                 ))}
               </ul>

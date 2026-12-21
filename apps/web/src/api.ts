@@ -549,9 +549,19 @@ export interface KitStatus {
 export interface SetupSuggestion {
   repo: string;
   defaultBranch: string;
-  protection: { current: Protection | null; suggested: Protection; reasons: string[] };
+  /** others: 저장소에 원래 있던 보호 (다른 규칙·조직 규칙·예전 방식 브랜치 보호) */
+  protection: { current: Protection | null; suggested: Protection; reasons: string[]; others?: string[] };
   kit:
-    | { ok: true; installed: string | null; latest: string; pull: { number: number; url: string } | null; options: KitOptions; changes: number }
+    | {
+        ok: true;
+        installed: string | null;
+        latest: string;
+        pull: { number: number; url: string } | null;
+        options: KitOptions;
+        changes: number;
+        /** 키트가 건너뛰어 사람이 직접 할 일 */
+        skipped?: { path: string; note: string }[];
+      }
     | { ok: false; message: string };
   webhook: { lastWebhookAt: string | null };
 }
@@ -633,7 +643,7 @@ export function client(userId: string) {
     githubRepos: (projectId: string) => call<GithubRepo[]>("GET", `/projects/${projectId}/github/repos`),
     githubLink: (projectId: string, installationId: number, repoId: number) =>
       call<unknown>("POST", `/projects/${projectId}/github/link`, { installationId, repoId }),
-    githubProtection: (projectId: string) => call<{ settings: Protection | null }>("GET", `/projects/${projectId}/github/protect`),
+    githubProtection: (projectId: string) => call<{ settings: Protection | null; others?: string[] }>("GET", `/projects/${projectId}/github/protect`),
     githubProtect: (projectId: string, settings: Protection) =>
       call<{ protected: boolean; created: boolean }>("POST", `/projects/${projectId}/github/protect`, settings),
     gitlab: (projectId: string) => call<{ link: GitlabLink | null }>("GET", `/projects/${projectId}/gitlab`),

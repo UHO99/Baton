@@ -7,6 +7,9 @@ import { HostError } from "../repo/errors.js";
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
 import type { GithubAppConfig } from "./config.js";
 
+/** Control Plane 이 만드는 보호 규칙 이름 (다시 연결해도 이 이름으로 찾아 하나만 둔다) */
+export const OUR_RULESET = "control-plane: 기본 브랜치 보호";
+
 export class GithubError extends HostError {
   constructor(status: number, message: string) {
     super(status, message, "GitHub");
@@ -124,6 +127,24 @@ export class GithubAppClient {
     return this.req<RulesetInfo>("GET", `/repos/${fullName}/rulesets/${id}`, token);
   }
 
+  /** 저장소에 걸린 규칙 목록 (조직 규칙 포함). 이름·대상·적용 여부만 */
+  async rulesets(installationId: number, repoId: number, fullName: string) {
+    const { token } = await this.installationToken(installationId, { repositoryIds: [repoId], permissions: { administration: "read" } });
+    return this.req<{ id: number; name: string; target?: string; enforcement: string; source_type?: string }[]>("GET", `/repos/${fullName}/rulesets?per_page=100`, token);
+  }
+
+  /** 예전 방식의 브랜치 보호가 그 브랜치에 있는지 (없으면 GitHub 이 404 "Branch not protected") */
+  async hasClassicProtection(installationId: number, repoId: number, fullName: string, branch: string): Promise<boolean> {
+    const { token } = await this.installationToken(installationId, { repositoryIds: [repoId], permissions: { administration: "read" } });
+    try {
+      await this.req("GET", `/repos/${fullName}/branches/${encodeURIComponent(branch)}/protection`, token);
+      return true;
+    } catch (e) {
+      if (e instanceof GithubError && e.status === 404) return false;
+      throw e;
+    }
+  }
+
   /**
    * 기본 브랜치 보호 규칙을 만들거나(id 없음) 고친다(id 있음).
    * 기본 브랜치는 PR 을 거쳐야 바뀌고(승인 수는 고를 수 있다), 강제 푸시와 삭제는 막는다.
@@ -138,7 +159,7 @@ export class GithubAppClient {
       ...p.userIds.map((u) => ({ actor_id: u, actor_type: "User", bypass_mode: "always" })),
     ];
     const body = {
-      name: "control-plane: 기본 브랜치 보호",
+      name: OUR_RULESET,
       target: "branch",
       enforcement: "active",
       bypass_actors,

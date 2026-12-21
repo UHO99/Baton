@@ -93,8 +93,13 @@ export function kitCommand(dir: string, flags: Record<string, string | true>, ou
   let hooksSet = false;
   if (usesHooksPath(opts) && existsSync(join(root, ".git"))) {
     const cur = spawnSync("git", ["config", "--get", "core.hooksPath"], { cwd: root, encoding: "utf8" }).stdout.trim();
+    // .git/hooks 에 직접 둔 훅(예제 .sample 말고)이 있으면, hooksPath 를 바꾸는 순간 그 훅들이 꺼진다
+    const hooksDir = cur ? "" : spawnSync("git", ["rev-parse", "--git-path", "hooks"], { cwd: root, encoding: "utf8" }).stdout.trim();
+    const own = hooksDir && existsSync(resolve(root, hooksDir)) ? readdirSync(resolve(root, hooksDir)).filter((n) => !n.endsWith(".sample")) : [];
     if (cur && cur !== ".githooks") {
       err(`core.hooksPath 가 이미 ${cur} 로 정해져 있어 바꾸지 않았습니다. 그 폴더의 pre-push 에서 node .githooks/pre-push.mjs "$@" 를 부르세요`);
+    } else if (!cur && own.length) {
+      err(`${hooksDir} 에 쓰고 있는 훅(${own.join(", ")})이 있어 hooksPath 를 바꾸지 않았습니다 (바꾸면 그 훅이 꺼집니다). ${hooksDir}/pre-push 에서 node .githooks/pre-push.mjs "$@" 를 부르세요`);
     } else {
       const r = spawnSync("git", ["config", "core.hooksPath", ".githooks"], { cwd: root, encoding: "utf8" });
       if (r.status === 0) {

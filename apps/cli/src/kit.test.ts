@@ -38,6 +38,24 @@ describe("cplane kit", () => {
     expect(await main(["kit", d, "--only", "nope"], e.io)).toBe(1);
   });
 
+  it(".git/hooks 에 직접 둔 훅이 있으면 hooksPath 를 바꾸지 않는다 (바꾸면 그 훅이 꺼진다)", async () => {
+    const d = mkdtempSync(join(tmpdir(), "cpkit-"));
+    execFileSync("git", ["init", "-q"], { cwd: d });
+    writeFileSync(join(d, "package.json"), "{}");
+    const hooks = execFileSync("git", ["rev-parse", "--git-path", "hooks"], { cwd: d, encoding: "utf8" }).trim();
+    writeFileSync(join(d, hooks, "pre-commit"), "#!/bin/sh\necho mine\n");
+    const a = io();
+    expect(await main(["kit", d], a.io)).toBe(0);
+    expect(a.err.join("\n")).toContain("쓰고 있는 훅(pre-commit)이 있어 hooksPath 를 바꾸지 않았습니다");
+    let cur = "";
+    try {
+      cur = execFileSync("git", ["config", "--get", "core.hooksPath"], { cwd: d, encoding: "utf8" }).trim();
+    } catch {
+      cur = "";
+    }
+    expect(cur).toBe("");
+  });
+
   it("GitLab 저장소(origin 이 GitLab)에는 .gitlab-ci.yml·MR 틀을 넣고 .github/ 는 만들지 않는다", async () => {
     const d = mkdtempSync(join(tmpdir(), "cpkit-gl-"));
     execFileSync("git", ["init", "-q"], { cwd: d });

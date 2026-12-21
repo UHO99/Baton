@@ -109,7 +109,10 @@ const otherAzurePipelines = (read: Read) => {
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
 export type Stack = "node" | "python" | "go" | "rust" | "java" | "dotnet" | "ruby" | "php" | "cpp" | "dart" | "swift" | "deno" | "terraform";
 /** git 훅을 이미 맡고 있는 도구 (있으면 core.hooksPath 를 바꾸지 않는다) */
-export type HookManager = "husky" | "lefthook" | "simple-git-hooks";
+export type HookManager = "husky" | "lefthook" | "simple-git-hooks" | "pre-commit";
+const LEFTHOOK_FILES = ["lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml"];
+/** pre-commit(파이썬 도구)은 .git/hooks 에 훅을 깔고, core.hooksPath 가 정해져 있으면 설치를 거부한다 */
+export const PRE_COMMIT_FILE = ".pre-commit-config.yaml";
 export interface KitOptions {
   modules: KitModule[];
   /** 저장소의 주 언어 (CI 준비 단계가 달라진다) */
@@ -358,11 +361,13 @@ function detectOne(read: Read, list: List): KitOptions {
   const hookManager: HookManager | null =
     list(".husky").length || /"husky"\s*:/.test(pkgRaw ?? "")
       ? "husky"
-      : ["lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml"].some((f) => read(f) !== null)
+      : LEFTHOOK_FILES.some((f) => read(f) !== null)
         ? "lefthook"
         : /"simple-git-hooks"\s*:/.test(pkgRaw ?? "")
           ? "simple-git-hooks"
-          : null;
+          : read(PRE_COMMIT_FILE) !== null
+            ? "pre-commit"
+            : null;
   const nvm = read(".nvmrc")?.trim().replace(/^v/, "");
   const engines = pkg.engines?.node?.match(/\d+/)?.[0];
   const base = {
@@ -1204,8 +1209,17 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
       const note = "husky 가 git 훅을 맡고 있어 hooksPath 는 그대로 두고, husky 의 pre-push 에서 키트 검사를 부릅니다";
       if (cur === null) put(".husky/pre-push", `${call}\n`, { executable: true, note });
       else if (!cur.includes(".githooks/pre-push.mjs")) out.push({ path: ".husky/pre-push", text: `${cur.replace(/\s*$/, "")}\n${call}\n`, action: "merge", executable: true, note });
+    } else if (o.hookManager === "pre-commit") {
+      out.push({
+        path: PRE_COMMIT_FILE,
+        text: read(PRE_COMMIT_FILE) ?? "",
+        action: "skip",
+        note:
+          "pre-commit 이 git 훅을 맡고 있어 hooksPath 를 바꾸지 않습니다 (바꾸면 pre-commit 훅이 꺼집니다). " +
+          "이 파일의 repos 에 local 훅(id: cp-pre-push, entry: `node .githooks/pre-push.mjs`, language: system, stages: [pre-push], pass_filenames: false, always_run: true)을 더하고, 각자 한 번 `pre-commit install --hook-type pre-push`",
+      });
     } else if (o.hookManager) {
-      const where = o.hookManager === "lefthook" ? "lefthook.yml" : "package.json";
+      const where = o.hookManager === "lefthook" ? (LEFTHOOK_FILES.find((f) => read(f) !== null) ?? "lefthook.yml") : "package.json";
       out.push({
         path: where,
         text: read(where) ?? "",
@@ -1246,7 +1260,10 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
     if (["CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"].every((f) => read(f) === null)) put(".gitlab/CODEOWNERS", FILES[".github/CODEOWNERS"]!.replace("/.github/", "/.gitlab/"));
   } else if (has("pr")) {
     own(".github/pull_request_template.md", FILES[".github/pull_request_template.md"]!);
-    if (read(".github/CODEOWNERS") === null) put(".github/CODEOWNERS", FILES[".github/CODEOWNERS"]!);
+    // GitHub 은 .github/ → 루트 → docs/ 순서로 찾아 처음 것만 쓴다. 어디든 이미 있으면 새로 넣지 않는다 (넣으면 기존 규칙을 덮는다)
+    const owners = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"].find((f) => read(f) !== null);
+    if (!owners) put(".github/CODEOWNERS", FILES[".github/CODEOWNERS"]!);
+    else if (owners !== ".github/CODEOWNERS") out.push({ path: owners, text: read(owners)!, action: "skip", note: "이미 있는 CODEOWNERS 를 그대로 씁니다 (키트 것은 넣지 않습니다)" });
   }
   // kit.json: 처음이면 만들고, 있으면 사람이 고친 값은 두고 버전·설치 기록만 고친다
   for (const f of out) if (managed.includes(f.path) && f.action !== "skip") installed[f.path] = digest(f.text);
