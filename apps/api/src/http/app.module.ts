@@ -15,6 +15,7 @@ import {
   Patch,
   Post,
   Put,
+  Delete,
   Query,
   UnauthorizedException,
 } from "@nestjs/common";
@@ -68,7 +69,7 @@ import { ApprovalsService } from "../domain/approvals.service.js";
 import { DevAccountsService } from "../domain/dev-accounts.service.js";
 import { ReportsService } from "../domain/reports.service.js";
 import { NotionTicketsService } from "../domain/notion-tickets.service.js";
-import { IssueImportService } from "../domain/issue-import.service.js";
+import { IssueImportService, LinkJira } from "../domain/issue-import.service.js";
 import { KitService } from "../domain/kit.service.js";
 import { ProjectsService } from "../domain/projects.service.js";
 import { DeployService } from "../deploy/deploy.service.js";
@@ -173,16 +174,39 @@ class TicketsController {
 
   /** 이미 쓰던 이슈 가져오기: 연결된 저장소의 열린 이슈 목록 (팀장) */
   @Get("issue-import")
-  async issuePreview(@UserId() userId: string, @Param("projectId") projectId: string) {
-    return this.issues.preview(await resolveActor(this.db, userId, projectId));
+  async issuePreview(@UserId() userId: string, @Param("projectId") projectId: string, @Query() q: Record<string, string>) {
+    const { source } = parse(z.object({ source: z.enum(["repo", "jira"]).default("repo") }), q);
+    return this.issues.preview(await resolveActor(this.db, userId, projectId), source);
+  }
+
+  /** 가져올 수 있는 곳: 연결된 저장소·Jira (바깥에 묻지 않는다) */
+  @Get("issue-import/sources")
+  async issueSources(@UserId() userId: string, @Param("projectId") projectId: string) {
+    return this.issues.sources(await resolveActor(this.db, userId, projectId));
+  }
+
+  /** Jira 연결 (팀장). 토큰은 봉인해 두고 내보내지 않는다 */
+  @Get("jira")
+  async jira(@UserId() userId: string, @Param("projectId") projectId: string) {
+    return this.issues.jira(await resolveActor(this.db, userId, projectId));
+  }
+
+  @Put("jira")
+  async linkJira(@UserId() userId: string, @Param("projectId") projectId: string, @Body() body: unknown) {
+    return this.issues.linkJira(await resolveActor(this.db, userId, projectId), parse(LinkJira, body));
+  }
+
+  @Delete("jira")
+  async unlinkJira(@UserId() userId: string, @Param("projectId") projectId: string) {
+    return this.issues.unlinkJira(await resolveActor(this.db, userId, projectId));
   }
 
   /** 고른 이슈를 티켓으로 (팀장). 같은 이슈는 두 번 가져오지 않는다 */
   @Post("issue-import")
   async issueImport(@UserId() userId: string, @Param("projectId") projectId: string, @Body() body: unknown) {
     const actor = await resolveActor(this.db, userId, projectId);
-    const b = parse(z.object({ ids: z.array(z.string().min(1).max(300)).min(1).max(300) }), body);
-    return this.issues.import(actor, b.ids);
+    const b = parse(z.object({ ids: z.array(z.string().min(1).max(300)).min(1).max(300), source: z.enum(["repo", "jira"]).default("repo") }), body);
+    return this.issues.import(actor, b.ids, b.source);
   }
 
   /** AI 에이전트 상태 보고 (데스크톱 앱의 Herdr 연동) */

@@ -1,7 +1,7 @@
-/** 이미 쓰던 이슈 가져오기: 연결된 저장소(GitHub·GitLab·Azure Boards)의 열린 이슈를 골라 티켓으로 (팀장) */
+/** 이미 쓰던 이슈 가져오기: 연결된 저장소(GitHub·GitLab·Azure Boards)나 Jira 의 열린 이슈를 골라 티켓으로 (팀장) */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { client, type IssueImportResult, type Member, type Project } from "./api";
+import { client, type IssueFrom, type IssueImportResult, type Member, type Project } from "./api";
 import { Modal } from "./ui";
 
 const PRIORITY: Record<string, string> = { low: "낮음", medium: "보통", high: "높음", urgent: "긴급" };
@@ -12,9 +12,26 @@ export function IssueImportDialog({ project, me, onClose, onOpen }: { project: P
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [q, setQ] = useState("");
   const [done, setDone] = useState<IssueImportResult | null>(null);
-  const list = useQuery({ queryKey: ["issue-import", project.id, me.userId], queryFn: () => api.issuePreview(project.id), retry: false, refetchOnWindowFocus: false });
+  const sources = useQuery({ queryKey: ["issue-sources", project.id, me.userId], queryFn: () => api.issueSources(project.id) });
+  const [chosen, setChosen] = useState<IssueFrom | null>(null);
+  // 저장소가 있으면 저장소부터, 없고 Jira 만 있으면 Jira
+  const from: IssueFrom = chosen ?? (sources.data && !sources.data.repo && sources.data.jira ? "jira" : "repo");
+  const both = !!sources.data?.repo && !!sources.data?.jira;
+  const list = useQuery({
+    queryKey: ["issue-import", project.id, me.userId, from],
+    queryFn: () => api.issuePreview(project.id, from),
+    enabled: !!sources.data && !!(sources.data.repo || sources.data.jira),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const pick = (f: IssueFrom) => {
+    setChosen(f);
+    setPicked(new Set());
+    setDone(null);
+    setQ("");
+  };
   const run = useMutation({
-    mutationFn: () => api.importIssues(project.id, [...picked]),
+    mutationFn: () => api.importIssues(project.id, from, [...picked]),
     onSuccess: (r) => {
       setDone(r);
       setPicked(new Set());
@@ -46,14 +63,31 @@ export function IssueImportDialog({ project, me, onClose, onOpen }: { project: P
       className="import-modal"
       footer={
         <div className="import-foot">
-          <span className="hint">담당자가 멤버와 맞으면 그 사람에게 할당하고, 아니면 백로그로 둡니다. 가져온 뒤에는 원본과 맞추지 않습니다.</span>
+          <span className="hint">담당자가 멤버(이름·GitHub 아이디)와 맞으면 그 사람에게 할당하고, 아니면 백로그로 둡니다. 가져온 뒤에는 원본과 맞추지 않습니다.</span>
           <button className="primary" disabled={!picked.size || run.isPending} onClick={() => run.mutate()}>
             {run.isPending ? "가져오는 중…" : picked.size ? `선택한 ${picked.size}개 가져오기` : "가져올 이슈를 고르세요"}
           </button>
         </div>
       }
     >
-      {list.isPending && <p className="hint">연결된 저장소의 열린 이슈를 읽는 중…</p>}
+      {both && (
+        <div className="seg" role="radiogroup" aria-label="가져올 곳">
+          {(["repo", "jira"] as const).map((f) => (
+            <button key={f} type="button" role="radio" aria-checked={from === f} className={from === f ? "on" : ""} onClick={() => pick(f)}>
+              {f === "repo" ? `${sources.data!.repo!.label} 이슈` : "Jira"}
+            </button>
+          ))}
+        </div>
+      )}
+      {sources.data && !sources.data.repo && !sources.data.jira && (
+        <p className="empty-state">가져올 곳이 없습니다. 설정에서 GitHub·GitLab·Azure DevOps 저장소나 Jira 를 먼저 연결하세요.</p>
+      )}
+      {sources.error && (
+        <p className="error" role="alert">
+          {(sources.error as Error).message}
+        </p>
+      )}
+      {list.isFetching && !list.data && <p className="hint">{from === "jira" ? "Jira 의 끝나지 않은 이슈를" : "연결된 저장소의 열린 이슈를"} 읽는 중…</p>}
       {list.error && (
         <p className="error" role="alert">
           {(list.error as Error).message}
@@ -95,7 +129,7 @@ export function IssueImportDialog({ project, me, onClose, onOpen }: { project: P
               </strong>
               <span className="hint">
                 {" "}
-                · 열린 이슈 {items.length}개{items.length - open.length > 0 && ` · 이미 가져옴 ${items.length - open.length}개`}
+                · {from === "jira" ? "끝나지 않은" : "열린"} 이슈 {items.length}개{items.length - open.length > 0 && ` · 이미 가져옴 ${items.length - open.length}개`}
                 {list.data!.truncated && " · 최근 300개만 보입니다"}
               </span>
             </div>

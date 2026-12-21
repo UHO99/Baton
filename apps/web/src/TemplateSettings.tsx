@@ -2,6 +2,7 @@
  * 팀장 전용 설정: 티켓 템플릿(토픽, 하위 티켓 최대 수, 완료 조건 필수 여부).
  * 저장하면 서버가 version을 올린다. 다른 사람이 먼저 고쳤으면 저장이 거부되고 새로 불러오라고 안내한다.
  */
+import { JiraCard } from "./Jira";
 import { AuditLog } from "./Audit";
 import { NotionTickets } from "./NotionTickets";
 import { ClaudeKit } from "./ClaudeKit";
@@ -32,6 +33,7 @@ export function Settings({ project, me }: { project: Project; me: Member }) {
       <ApprovalSettings project={project} me={me} />
       <Members project={project} me={me} />
       <NotionTickets project={project} me={me} />
+      <JiraCard project={project} me={me} />
       <TemplateSettings project={project} me={me} />
       <AuditLog project={project} me={me} />
     </main>

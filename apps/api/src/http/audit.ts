@@ -68,7 +68,10 @@ const RULES: Record<string, Rule> = {
   "PATCH /projects/:projectId/tickets/:id/structure": { action: "ticket.move", body: ["parentId", "topic"] },
   // 설명·완료 조건 원문은 남기지 않는다
   "PATCH /projects/:projectId/tickets/:id": { action: "ticket.edit", body: ["title", "sourceSpecId"] },
-  "POST /projects/:projectId/issue-import": { action: "ticket.import", body: ["ids"] },
+  "POST /projects/:projectId/issue-import": { action: "ticket.import", body: ["source", "ids"] },
+  // 메일·토큰은 남기지 않는다
+  "PUT /projects/:projectId/jira": { action: "jira.link", body: ["baseUrl", "projectKey"] },
+  "DELETE /projects/:projectId/jira": { action: "jira.unlink" },
   "PUT /projects/:projectId/db/rules": { action: "db.rules_update" },
   "POST /projects/:projectId/db/snapshots": { action: "db.snapshot", body: ["source", "label"] },
   "POST /projects/:projectId/new-project": { action: "project.create", body: ["key", "name"] },

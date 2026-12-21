@@ -594,7 +594,7 @@ function Board({
             </form>
           )}
           {can(me.role, "ticket.create") && (
-            <button aria-label="이슈 가져오기" title="연결된 저장소(GitHub·GitLab·Azure Boards)의 열린 이슈를 티켓으로 가져옵니다" onClick={() => setImporting(true)}>
+            <button aria-label="이슈 가져오기" title="연결된 저장소(GitHub·GitLab·Azure Boards)나 Jira 의 열린 이슈를 티켓으로 가져옵니다" onClick={() => setImporting(true)}>
               <Icon name="import" />
               가져오기
             </button>

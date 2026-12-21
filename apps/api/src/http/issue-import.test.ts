@@ -20,7 +20,8 @@ import { seal, setMasterKeyForTest } from "../deploy/secrets.js";
 import { AZ_ADMIN, AZ_ORG, startMockAzure } from "../dev/mock-azure.js";
 import { MOCK_APP_CLIENT_ID, MOCK_APP_CLIENT_SECRET, MOCK_APP_SLUG, startMockGithub } from "../dev/mock-github.js";
 import { GL_MAINTAINER, startMockGitlab } from "../dev/mock-gitlab.js";
-import { htmlToText, lines, priorityOf, taskList } from "../domain/issue-import.service.js";
+import { JIRA_EMAIL, JIRA_TOKEN, startMockJira } from "../dev/mock-jira.js";
+import { adfToText, htmlToText, lines, priorityOf, taskList } from "../domain/issue-import.service.js";
 import { readGithubAppConfig } from "../github/config.js";
 import { BODY_LIMIT, buildAppModule, configureApp } from "./app.module.js";
 
@@ -29,6 +30,7 @@ let db: Db;
 let gh: Awaited<ReturnType<typeof startMockGithub>>;
 let gl: Awaited<ReturnType<typeof startMockGitlab>>;
 let az: Awaited<ReturnType<typeof startMockAzure>>;
+let jr: Awaited<ReturnType<typeof startMockJira>>;
 let P: string, LEAD: string, DEV: string, PLANNER: string, ORG: string;
 
 async function call(user: string, method: string, url: string, body?: unknown) {
@@ -68,6 +70,7 @@ beforeAll(async () => {
   gh = await startMockGithub(0, { appPublicKey: publicKey.export({ type: "spki", format: "pem" }).toString() });
   gl = await startMockGitlab(0);
   az = await startMockAzure(0);
+  jr = await startMockJira(0);
   const d = drizzle(new PGlite(), { schema });
   await migrate(d, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
   db = d as unknown as Db;
@@ -97,7 +100,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app?.close();
-  await Promise.all([gh?.close(), gl?.close(), az?.close()]);
+  await Promise.all([gh?.close(), gl?.close(), az?.close(), jr?.close()]);
   setMasterKeyForTest(undefined);
 });
 
@@ -314,5 +317,108 @@ describe("Bitbucket", () => {
     const r = await preview();
     expect(r.status).toBe(400);
     expect(r.json.message).toContain("Jira");
+  });
+});
+
+const adf = (...content: unknown[]) => ({ type: "doc", version: 1, content });
+const para = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+
+describe("Jira 설명(ADF)", () => {
+  it("문단·제목·목록·코드는 글로, 할 일 목록은 완료 조건으로", () => {
+    const criteria: string[] = [];
+    const text = adfToText(
+      adf(
+        { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "배경" }] },
+        { type: "paragraph", content: [{ type: "text", text: "첫 줄" }, { type: "hardBreak" }, { type: "text", text: "둘째 줄 " }, { type: "mention", attrs: { text: "@김" } }] },
+        { type: "bulletList", content: [{ type: "listItem", content: [para("가")] }, { type: "listItem", content: [para("나")] }] },
+        { type: "taskList", content: [{ type: "taskItem", attrs: { state: "TODO" }, content: [{ type: "text", text: "쿠폰 적용" }] }, { type: "taskItem", attrs: { state: "DONE" }, content: [{ type: "text", text: "가격 표시" }] }] },
+        { type: "codeBlock", content: [{ type: "text", text: "npm test" }] },
+      ),
+      criteria,
+    );
+    expect(text).toBe("## 배경\n\n첫 줄\n둘째 줄 @김\n\n- 가\n- 나\n\n- [ ] 쿠폰 적용\n- [x] 가격 표시\n\n```\nnpm test\n```");
+    expect(criteria).toEqual(["쿠폰 적용", "가격 표시"]);
+    expect(adfToText(null)).toBe("");
+  });
+});
+
+describe("Jira 직접 연결", () => {
+  const link = (body: Record<string, string>, user = LEAD) =>
+    call(user, "PUT", `/projects/${P}/jira`, { baseUrl: `${jr.url}/jira/software/projects/ACME/boards/1`, email: JIRA_EMAIL, token: JIRA_TOKEN, projectKey: "acme", ...body });
+
+  beforeAll(() => {
+    jr.state.pageSize = 2;
+    jr.state.issues.push(
+      { id: "10001", key: "ACME-1", project: "ACME", summary: "장바구니 쿠폰", description: adf(para("쿠폰을 장바구니에서 적용"), { type: "taskList", content: [{ type: "taskItem", attrs: { state: "TODO" }, content: [{ type: "text", text: "쿠폰 하나만" }] }] }), status: "To Do", labels: ["결제"], priority: "Highest", issuetype: "스토리", assignee: { displayName: "개발자" } },
+      { id: "10002", key: "ACME-2", project: "ACME", summary: "끝난 일", status: "Done" },
+      { id: "10003", key: "ACME-3", project: "ACME", summary: "진행 중 버그", status: "In Progress", priority: "Low", issuetype: "버그", assignee: { displayName: "Kim", emailAddress: "demo-dev@acme.com" } },
+      { id: "10004", key: "ACME-4", project: "ACME", summary: "담당 없음", status: "To Do" },
+      { id: "10005", key: "OTHER-1", project: "OTHER", summary: "다른 프로젝트", status: "To Do" },
+    );
+  });
+
+  it("연결 전에는 Jira 가 없다고, 팀장만 연결한다", async () => {
+    expect((await call(LEAD, "GET", `/projects/${P}/jira`)).json).toEqual({ link: null });
+    expect((await call(LEAD, "GET", `/projects/${P}/issue-import?source=jira`)).json.message).toContain("Jira 카드에서 먼저 연결");
+    expect((await link({}, DEV)).status).toBe(403);
+  });
+
+  it("틀린 토큰·없는 프로젝트·http 주소·잘못된 키는 이유를 알려 준다", async () => {
+    expect((await link({ token: "wrong-token-123" })).json.message).toContain("API 토큰");
+    expect((await link({ projectKey: "NOPE" })).json.message).toContain("NOPE 를 찾을 수 없습니다");
+    expect((await link({ baseUrl: "http://acme.atlassian.net" })).json.message).toContain("https://");
+    expect((await link({ projectKey: "1abc" })).status).toBe(400);
+  });
+
+  it("연결하면 사이트 주소만 남기고, 토큰은 응답·DB·감사 로그에 그대로 남지 않는다", async () => {
+    const r = await link({});
+    expect(r.status).toBe(200);
+    expect(r.json.link).toMatchObject({ baseUrl: jr.url, email: JIRA_EMAIL, projectKey: "ACME", projectName: "Acme 웹" });
+    expect(JSON.stringify(r.json)).not.toContain(JIRA_TOKEN);
+    const [row] = await db.select().from(schema.jiraLinks).where(eq(schema.jiraLinks.projectId, P));
+    expect(row!.tokenSealed).not.toContain(JIRA_TOKEN);
+    const logs = await db.select().from(schema.auditLogs).where(eq(schema.auditLogs.action, "jira.link"));
+    expect(logs.length).toBeGreaterThan(0);
+    expect(JSON.stringify(logs)).not.toContain(JIRA_TOKEN);
+    expect(JSON.stringify(logs)).not.toContain(JIRA_EMAIL);
+    // Bitbucket 저장소와 함께 쓸 수 있다
+    expect((await call(LEAD, "GET", `/projects/${P}/issue-import/sources`)).json).toEqual({ repo: null, jira: { kind: "jira", name: "ACME Acme 웹", label: "Jira" } });
+  });
+
+  it("끝나지 않은 이슈를 쪽을 넘겨 읽고, 우선순위·종류·담당자(이름·메일 앞부분)를 맞춘다", async () => {
+    const r = await call(LEAD, "GET", `/projects/${P}/issue-import?source=jira`);
+    expect(r.status).toBe(200);
+    expect(r.json.items.map((i: any) => i.ref)).toEqual(["ACME-4", "ACME-3", "ACME-1"]);
+    expect(r.json.items.find((i: any) => i.ref === "ACME-1")).toMatchObject({ externalId: "10001", kind: "스토리", priority: "urgent", criteria: 1, assigneeMember: { id: DEV } });
+    expect(r.json.items.find((i: any) => i.ref === "ACME-3")).toMatchObject({ priority: "low", assigneeMember: { id: DEV } });
+    expect(jr.state.log.filter((l) => l.includes("/search/jql")).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("가져오면 ADF 설명·할 일(완료 조건)·라벨이 옮겨지고, 두 번 가져오지 않는다", async () => {
+    const c = await call(LEAD, "POST", `/projects/${P}/issue-import`, { source: "jira", ids: ["10001", "10003"] });
+    expect(c.status).toBe(201);
+    expect(c.json.created).toHaveLength(2);
+    const t = await ticketOf(c.json.created.find((x: any) => x.title === "장바구니 쿠폰").key);
+    expect(t).toMatchObject({ topics: ["결제"], priority: "urgent", assigneeId: DEV, status: "assigned", acceptanceCriteria: ["쿠폰 하나만"] });
+    expect(t.description).toContain("쿠폰을 장바구니에서 적용");
+    expect(t.description).toContain(`원본: Jira ACME-1 - ${jr.url}/browse/ACME-1`);
+    const again = await call(LEAD, "POST", `/projects/${P}/issue-import`, { source: "jira", ids: ["10001"] });
+    expect(again.json).toMatchObject({ created: [], skipped: 1 });
+    expect((await call(LEAD, "GET", `/projects/${P}/issue-import?source=jira`)).json.items.find((i: any) => i.ref === "ACME-1").importedAs).toBe(t.key);
+  });
+
+  it("토큰이 지워졌으면 다시 연결하라고 알려 준다", async () => {
+    await db.update(schema.jiraLinks).set({ tokenSealed: seal("revoked-token-123") }).where(eq(schema.jiraLinks.projectId, P));
+    const r = await call(LEAD, "GET", `/projects/${P}/issue-import?source=jira`);
+    expect(r.status).toBe(403);
+    expect(r.json.message).toContain("새 토큰으로 다시 연결");
+  });
+
+  it("끊으면 가져오기 목록에서 빠지고, 이미 가져온 티켓은 남는다", async () => {
+    expect((await call(DEV, "DELETE", `/projects/${P}/jira`)).status).toBe(403);
+    expect((await call(LEAD, "DELETE", `/projects/${P}/jira`)).json).toEqual({ link: null });
+    expect((await call(LEAD, "GET", `/projects/${P}/issue-import/sources`)).json.jira).toBeNull();
+    const all = (await call(LEAD, "GET", `/projects/${P}/tickets`)).json as any[];
+    expect(all.some((x) => x.title === "장바구니 쿠폰")).toBe(true);
   });
 });

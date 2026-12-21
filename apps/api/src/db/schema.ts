@@ -711,6 +711,25 @@ export const specNotionPages = pgTable(
 
 /** 티켓마다 만든 Notion 페이지. hash 가 같으면 다시 보내지 않는다 */
 /**
+ * 프로젝트에 이은 Jira Cloud 프로젝트 (이슈 가져오기용). 토큰은 봉인해 두고 응답에 내보내지 않는다.
+ * 저장소 연결과 따로라, Bitbucket·GitHub 저장소를 쓰면서 이슈는 Jira 에서 가져올 수 있다.
+ */
+export const jiraLinks = pgTable("jira_links", {
+  projectId: uuid("project_id").primaryKey().references(() => projects.id),
+  orgId: uuid("org_id").notNull().references(() => organizations.id),
+  /** 예: https://acme.atlassian.net */
+  baseUrl: text("base_url").notNull(),
+  /** API 토큰을 만든 Atlassian 계정 메일 (Basic 인증에 같이 쓴다) */
+  email: text("email").notNull(),
+  tokenSealed: text("token_sealed").notNull(),
+  /** Jira 프로젝트 키·이름. 예: ACME */
+  jiraProject: text("jira_project").notNull(),
+  jiraProjectName: text("jira_project_name").notNull(),
+  linkedBy: uuid("linked_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * 다른 곳(저장소 이슈·Jira)에서 가져온 티켓. 같은 이슈를 두 번 가져오지 않게 (프로젝트, 출처, 바깥 번호)가 하나뿐이다.
  * 가져온 뒤에는 따로 맞추지 않는다 (한 번 옮겨 오는 것).
  */

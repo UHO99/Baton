@@ -174,6 +174,18 @@ export interface IssueImportPreview {
   truncated: boolean;
   items: IssueImportItem[];
 }
+export type IssueFrom = "repo" | "jira";
+export interface IssueSources {
+  repo: IssueImportPreview["source"] | null;
+  jira: IssueImportPreview["source"] | null;
+}
+export interface JiraLink {
+  baseUrl: string;
+  email: string;
+  projectKey: string;
+  projectName: string;
+  createdAt: string;
+}
 export interface IssueImportResult {
   created: { id: string; key: string; title: string; assignee: string | null }[];
   skipped: number;
@@ -644,8 +656,13 @@ export function client(userId: string) {
     assign: (projectId: string, id: string, assigneeId: string) =>
       call<Ticket>("POST", `/projects/${projectId}/tickets/${id}/assign`, { assigneeId }),
     claim: (projectId: string, id: string) => call<Ticket>("POST", `/projects/${projectId}/tickets/${id}/claim`),
-    issuePreview: (projectId: string) => call<IssueImportPreview>("GET", `/projects/${projectId}/issue-import`),
-    importIssues: (projectId: string, ids: string[]) => call<IssueImportResult>("POST", `/projects/${projectId}/issue-import`, { ids }),
+    issueSources: (projectId: string) => call<IssueSources>("GET", `/projects/${projectId}/issue-import/sources`),
+    issuePreview: (projectId: string, source: IssueFrom) => call<IssueImportPreview>("GET", `/projects/${projectId}/issue-import?source=${source}`),
+    importIssues: (projectId: string, source: IssueFrom, ids: string[]) => call<IssueImportResult>("POST", `/projects/${projectId}/issue-import`, { source, ids }),
+    jira: (projectId: string) => call<{ link: JiraLink | null }>("GET", `/projects/${projectId}/jira`),
+    linkJira: (projectId: string, body: { baseUrl: string; email: string; token: string; projectKey: string }) =>
+      call<{ link: JiraLink | null }>("PUT", `/projects/${projectId}/jira`, body),
+    unlinkJira: (projectId: string) => call<{ link: null }>("DELETE", `/projects/${projectId}/jira`),
     /** 티켓 내용 고치기: 제목·설명·완료 조건 (팀장·담당자), 기획서 연결 (팀장) */
     editTicket: (
       projectId: string,
