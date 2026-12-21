@@ -1,4 +1,4 @@
-/** 프로젝트: 팀장이 사이드바 + 로 새 프로젝트를 만들고(바로 선택됨), 설정에서 이름을 바꾸고, 새로 고쳐도 그 프로젝트가 선택돼 있다 */
+/** 프로젝트: 팀장이 사이드바 + 로 새 프로젝트를 만들고(바로 선택됨), 시작하기가 열리고, 설정에서 이름을 바꾸고, 새로 고쳐도 그 프로젝트가 선택돼 있다 */
 import { expect, test } from "@playwright/test";
 
 test("새 프로젝트 만들기·이름 바꾸기·선택 기억", async ({ page }) => {
@@ -20,7 +20,9 @@ test("새 프로젝트 만들기·이름 바꾸기·선택 기억", async ({ pag
 
   const picker = page.getByLabel("프로젝트", { exact: true });
   await expect(picker.locator("option:checked")).toHaveText(`${key} · 시험 프로젝트`);
-  // 새 프로젝트의 설정이 열리고, 같은 키로는 다시 못 만든다
+  // 새 프로젝트는 시작하기(할 일 순서)가 열린다. 이름은 설정에서 바꾸고, 같은 키로는 다시 못 만든다
+  await expect(page.getByRole("region", { name: "시작하기" })).toBeVisible();
+  await page.getByRole("button", { name: "설정", exact: true }).click();
   const card = page.getByRole("region", { name: "프로젝트" });
   await card.getByLabel("프로젝트 이름").fill("시험 프로젝트 2");
   await card.getByRole("button", { name: "이름 저장" }).click();

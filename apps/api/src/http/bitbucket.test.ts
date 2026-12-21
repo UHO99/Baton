@@ -188,6 +188,16 @@ describe("기본 브랜치 보호 (브랜치 제한)", () => {
     expect((await call(LEAD, "GET", `/projects/${P}/bitbucket/protect`)).json.settings).toEqual({ approvals: 2, bypass: NO, checks: false });
   });
 
+  it("시작하기: Bitbucket 저장소로 연결·보호를 마치면 끝난 것으로 세고, GitHub App·배포 승인(GitHub 만) 단계는 없다", async () => {
+    const r = (await call(LEAD, "GET", `/projects/${P}/onboarding`)).json;
+    const by = Object.fromEntries(r.items.map((i: any) => [i.id, i]));
+    expect(by.github_app).toBeUndefined();
+    expect(by.approval).toBeUndefined();
+    expect(by.repo).toMatchObject({ done: true, card: "Bitbucket 저장소" });
+    expect(by.repo.detail).toMatch(/^Bitbucket · /);
+    expect(by.protection).toMatchObject({ done: true, card: "Bitbucket 저장소" });
+  });
+
   it("승인 0명이면 승인 조건을 지우고, bitbucket-pipelines.yml 이 있으면 빌드 통과 조건을 건다. 남이 넣은 push 예외 사용자는 그대로 둔다", async () => {
     bb.state.restrictions.find((x) => x.kind === "push")!.users = [{ uuid: "{deploy-bot}" }];
     await push("main", { "bitbucket-pipelines.yml": "# Control Plane 키트\npipelines: {}\n" });

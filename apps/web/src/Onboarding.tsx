@@ -3,17 +3,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { client, type Member, type OnboardingTab, type Project } from "./api";
 
-export function Onboarding({ project, me, go }: { project: Project; me: Member; go: (tab: OnboardingTab) => void }) {
+export function Onboarding({ project, me, go }: { project: Project; me: Member; go: (tab: OnboardingTab, card?: string) => void }) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const q = useQuery({ queryKey: ["onboarding", project.id, me.userId], queryFn: () => api.onboarding(project.id) });
   const herdr = useQuery({ queryKey: ["herdr-available"], queryFn: () => window.cp!.herdr!.available(), enabled: !!window.cp?.herdr });
   const required = q.data?.items.filter((i) => !i.optional) ?? [];
   const optional = q.data?.items.filter((i) => i.optional) ?? [];
-  const row = (i: { id: string; title: string; done: boolean; detail: string; tab?: OnboardingTab }) => (
+  const row = (i: { id: string; title: string; done: boolean; detail: string; tab?: OnboardingTab; card?: string }) => (
     <li key={i.id} className={i.done ? "ok" : ""}>
       <strong>{i.title}</strong> <span className="hint">{i.detail.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (d) => new Date(d).toLocaleString("ko-KR"))}</span>{" "}
       {!i.done && i.tab && (
-        <button className="link" onClick={() => go(i.tab!)}>
+        <button className="link" onClick={() => go(i.tab!, i.card)}>
           가기 →
         </button>
       )}

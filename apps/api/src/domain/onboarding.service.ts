@@ -4,7 +4,7 @@
  */
 import { and, count, eq, isNull, lt } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { auditLogs, dbSettings, deployTargets, memberships, repoLinks, schemaSnapshots, tickets } from "../db/schema.js";
+import { auditLogs, azureLinks, bitbucketLinks, dbSettings, deployTargets, gitlabLinks, memberships, repoLinks, schemaSnapshots, tickets } from "../db/schema.js";
 import type { Actor } from "./access.js";
 
 export type OnboardingTab = "settings" | "deploys" | "db" | "board" | "accounts";
@@ -16,7 +16,21 @@ export interface OnboardingItem {
   optional: boolean;
   detail: string;
   tab: OnboardingTab;
+  /** 그 탭에서 보여 줄 카드 (화면의 section aria-label) */
+  card?: string;
 }
+
+type Host = "github" | "gitlab" | "azure" | "bitbucket";
+const HOST_LABEL: Record<Host, string> = { github: "GitHub", gitlab: "GitLab", azure: "Azure DevOps", bitbucket: "Bitbucket" };
+/** 저장소 카드 이름 (설정 탭의 section aria-label) */
+const HOST_CARD: Record<Host, string> = { github: "GitHub 저장소", gitlab: "GitLab 저장소", azure: "Azure DevOps 저장소", bitbucket: "Bitbucket 저장소" };
+/** 호스트마다 DB 파이프라인을 처음 한 번 돌리는 곳 */
+const RUN_ONCE: Record<Host, string> = {
+  github: "Actions 에서 한 번 실행",
+  gitlab: "CI/CD → 파이프라인에서 한 번 실행",
+  azure: "Pipelines 에서 한 번 실행",
+  bitbucket: "머지 뒤 한 번 더 설치하면 일정이 생기고, Pipelines 에서 한 번 실행",
+};
 
 export class OnboardingService {
   constructor(
@@ -27,6 +41,20 @@ export class OnboardingService {
   async list(actor: Actor): Promise<{ items: OnboardingItem[]; remaining: number }> {
     const p = actor.projectId;
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, p));
+    // 한 프로젝트는 저장소 호스트 하나만 연결한다. 어느 쪽이든 연결과 보호를 같게 센다
+    const [gl] = link ? [] : await this.db.select({ fullName: gitlabLinks.fullName, protected: gitlabLinks.protected }).from(gitlabLinks).where(eq(gitlabLinks.projectId, p));
+    const [az] = link || gl ? [] : await this.db.select({ fullName: azureLinks.fullName, policyIds: azureLinks.policyIds }).from(azureLinks).where(eq(azureLinks.projectId, p));
+    const [bb] = link || gl || az ? [] : await this.db.select({ fullName: bitbucketLinks.fullName, restrictionIds: bitbucketLinks.restrictionIds }).from(bitbucketLinks).where(eq(bitbucketLinks.projectId, p));
+    const repo: { host: Host; fullName: string; protected: boolean } | null = link
+      ? { host: "github", fullName: link.fullName, protected: !!link.rulesetId }
+      : gl
+        ? { host: "gitlab", fullName: gl.fullName, protected: gl.protected }
+        : az
+          ? { host: "azure", fullName: az.fullName, protected: az.policyIds.length > 0 }
+          : bb
+            ? { host: "bitbucket", fullName: bb.fullName, protected: bb.restrictionIds.length > 0 }
+            : null;
+    const host = repo?.host;
     const [{ n: members } = { n: 0 }] = await this.db.select({ n: count() }).from(memberships).where(eq(memberships.projectId, p));
     const targets = await this.db.select({ lastError: deployTargets.lastError, lastSyncAt: deployTargets.lastSyncAt }).from(deployTargets).where(eq(deployTargets.projectId, p));
     const [dev] = await this.db
@@ -43,37 +71,52 @@ export class OnboardingService {
       .limit(1);
     const okTargets = targets.filter((t) => !t.lastError);
     const items: OnboardingItem[] = [
-      {
-        id: "github_app",
-        title: "GitHub App",
-        done: this.githubApp,
-        optional: false,
-        detail: this.githubApp ? "설정됨" : "설정 → GitHub App 만들기 (버튼 한 번)",
-        tab: "settings",
-      },
+      // GitHub App 은 GitHub 저장소를 쓸 때만 필요하다 (다른 호스트는 토큰으로 연결)
+      ...(!host || host === "github"
+        ? [
+            {
+              id: "github_app",
+              title: "GitHub App",
+              done: this.githubApp,
+              optional: false,
+              detail: this.githubApp ? "설정됨" : "GitHub 저장소를 쓸 때만: 설정 → GitHub 저장소 → GitHub App 만들기 (버튼 한 번). GitLab·Azure DevOps·Bitbucket 은 필요 없습니다",
+              tab: "settings" as const,
+              card: HOST_CARD.github,
+            },
+          ]
+        : []),
       {
         id: "repo",
         title: "저장소 연결",
-        done: !!link,
+        done: !!repo,
         optional: false,
-        detail: link ? link.fullName : "설정 → GitHub 저장소에서 App을 설치하고 저장소를 고르세요",
+        detail: repo
+          ? `${HOST_LABEL[repo.host]} · ${repo.fullName}`
+          : "설정에서 GitHub(App 설치 후 저장소 고르기)·GitLab·Azure DevOps·Bitbucket(주소·토큰) 중 하나를 연결하세요",
         tab: "settings",
+        card: host ? HOST_CARD[host] : this.githubApp ? HOST_CARD.github : undefined,
       },
       {
         id: "protection",
         title: "기본 브랜치 보호 (PR 거치기·승인 수)",
-        done: !!link?.rulesetId,
+        done: !!repo?.protected,
         optional: false,
-        detail: link?.rulesetId ? "보호 규칙 적용됨" : "설정 → GitHub 저장소 → 한 번에 설정",
+        detail: repo?.protected
+          ? "보호 규칙 적용됨"
+          : host === "github" || !host
+            ? "설정 → GitHub 저장소 → 한 번에 설정 (다른 호스트는 그 저장소 카드의 기본 브랜치 보호)"
+            : `설정 → ${HOST_CARD[host]} → 기본 브랜치 보호`,
         tab: "settings",
+        card: host ? HOST_CARD[host] : undefined,
       },
       {
         id: "members",
         title: "팀원 초대",
         done: members > 1,
         optional: false,
-        detail: members > 1 ? `${members}명` : "설정 → 멤버에서 GitHub 아이디로 초대",
+        detail: members > 1 ? `${members}명` : "설정 → 멤버에서 GitHub 아이디로 초대 (역할을 꼭 고르세요: 기획자·개발자·팀장)",
         tab: "settings",
+        card: "멤버",
       },
       {
         id: "first_ticket",
@@ -90,22 +133,30 @@ export class OnboardingService {
         optional: true,
         detail: !targets.length ? "설정 → 배포 대상: 키만 넣고 서비스를 고르세요" : okTargets.length ? `${okTargets.length}개 연결됨` : "연결했지만 배포를 읽지 못합니다 (토큰·ID 확인)",
         tab: "settings",
+        card: "배포 대상",
       },
-      {
-        id: "approval",
-        title: "운영 배포 승인",
-        done: !!link?.approvalEnv,
-        optional: true,
-        detail: link?.approvalEnv ? `${link.approvalEnv} 환경 승인 연결됨` : "설정 → 배포 승인 연결 (production 배포를 Control Plane에서 승인)",
-        tab: "settings",
-      },
+      // 배포 승인은 GitHub 환경(Environments)으로만 묻는다
+      ...(!host || host === "github"
+        ? [
+            {
+              id: "approval",
+              title: "운영 배포 승인",
+              done: !!link?.approvalEnv,
+              optional: true,
+              detail: link?.approvalEnv ? `${link.approvalEnv} 환경 승인 연결됨` : "GitHub 저장소만: 설정 → 배포 승인 연결 (production 배포를 Control Plane에서 승인)",
+              tab: "settings" as const,
+              card: "배포 승인 연결",
+            },
+          ]
+        : []),
       {
         id: "db_pipeline",
         title: "DB 파이프라인 (dev DB 구조가 올라옴)",
         done: !!dev,
         optional: true,
-        detail: dev ? `마지막 ${dev.createdAt.toISOString()}` : "DB 탭 → DB 파이프라인 설치 → PR 머지 → Actions에서 한 번 실행",
+        detail: dev ? `마지막 ${dev.createdAt.toISOString()}` : `DB 탭 → DB 파이프라인 설치 → PR 머지 → ${RUN_ONCE[host ?? "github"]}`,
         tab: "db",
+        card: "DB 파이프라인 설치",
       },
       {
         id: "claude_kit",
@@ -114,6 +165,7 @@ export class OnboardingService {
         optional: true,
         detail: kit ? "PR 을 열었습니다. 저장소에서 머지하면 들어갑니다" : "설정 → Claude 공통 키트에서 PR 로 넣거나, 내 PC 에서 cplane kit",
         tab: "settings",
+        card: "Claude 공통 키트",
       },
       {
         id: "mask_rules",
@@ -122,6 +174,7 @@ export class OnboardingService {
         optional: true,
         detail: rules && Object.keys(rules.maskRules).length ? `규칙 ${Object.keys(rules.maskRules).length}개` : "기본(칸 이름으로 자동)으로 가립니다. DB 탭에서 칸별로 정할 수 있습니다",
         tab: "db",
+        card: "마스킹 규칙",
       },
     ];
     return { items, remaining: items.filter((i) => !i.done && !i.optional).length };

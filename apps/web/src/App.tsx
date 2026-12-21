@@ -1,6 +1,6 @@
 ﻿import { can, canViewLogs, TICKET_STATUSES, type TicketStatus } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
   authConfig,
   client,
@@ -218,12 +218,17 @@ function Shell({
   );
   const project = projects.find((p) => p.id === projectId) ?? projects[0]!;
   const me = meFor(project);
-  // 알림에서 티켓을 누르면 보드로 가서 그 티켓 상세를 연다
-  const [openReq, setOpenReq] = useState<{ id: string; at: number }>();
-  const openTicket = (id: string) => {
-    setTab("board");
-    setOpenReq({ id, at: Date.now() });
-  };
+  // 티켓 상세 서랍은 어느 화면에서나 같은 것을 쓴다. 마인드맵·배포·알림에서 티켓을 눌러도 지금 화면에 머문 채 열리고,
+  // 서랍을 연 채 다른 화면으로 가도 그대로 남는다. 프로젝트나 사용자를 바꾸면 닫는다
+  const [ticketId, setTicketId] = useState<string>();
+  const openTicket = (id: string) => setTicketId(id);
+  const closeTicket = useCallback(() => setTicketId(undefined), []);
+  const panelErr = useErrorMessage();
+  useEffect(() => {
+    setTicketId(undefined);
+    panelErr.clear();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id, me.userId]);
   const toasts = useToasts(openTicket);
   // 티켓 상세의 "이후 로그" → 로그 탭
   const [logsPreset, setLogsPreset] = useState<LogsPreset>();
@@ -254,6 +259,37 @@ function Shell({
     setSpecsOpen(true);
   };
   type Tab = typeof tab;
+  /** 탭을 바꾼 뒤 그 카드가 그려지면 (불러오는 데 시간이 걸려도 3초까지 기다려) 화면 가운데로 옮기고 잠깐 강조한다 */
+  const showCard = (card: string) => {
+    const until = Date.now() + 3000;
+    const find = () => {
+      const el = [...document.querySelectorAll<HTMLElement>("main section[aria-label], main [role=group][aria-label]")].find((e) => e.getAttribute("aria-label") === card);
+      if (!el) {
+        if (Date.now() < until) window.setTimeout(find, 60);
+        return;
+      }
+      // 위에 붙은 머리줄(header) 아래로 오게 (card-flash 의 scroll-margin-top)
+      el.classList.remove("card-flash");
+      void el.offsetWidth;
+      el.classList.add("card-flash");
+      const want = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+      el.scrollIntoView({ block: "start", behavior: document.documentElement.dataset.motion === "reduce" ? "auto" : "smooth" });
+      // 위쪽 카드가 늦게 불러와져 높이가 바뀌면 카드가 밀린다. 잠깐 동안 자리가 어긋나면 다시 맞춘다
+      const settle = Date.now() + 1500;
+      let last = -1;
+      const align = () => {
+        const top = Math.round(el.getBoundingClientRect().top);
+        if (top !== last) {
+          last = top;
+          if (Math.abs(top - want) > 4) el.scrollIntoView({ block: "start" });
+        }
+        if (Date.now() < settle) window.setTimeout(align, 250);
+      };
+      window.setTimeout(align, 450);
+      window.setTimeout(() => el.classList.remove("card-flash"), 2200);
+    };
+    window.setTimeout(find, 0);
+  };
   const views: { id: Tab; label: string; icon: string; show: boolean }[] = [
     { id: "board", label: "티켓", icon: "board", show: true },
     { id: "mindmap", label: "마인드맵", icon: "tree", show: true },
@@ -269,7 +305,7 @@ function Shell({
   const title = tab === "start" ? "시작하기" : (views.find((v) => v.id === tab)?.label ?? "");
 
   return (
-    <div className="app shell">
+    <div className={`app shell${ticketId ? " drawer-open" : ""}`}>
       <aside className="sidebar" aria-label="메뉴">
         <div className="brand">
           <span className="brand-dot" aria-hidden="true" />
@@ -303,7 +339,8 @@ function Shell({
             onCreated={(id) => {
               setNewProject(false);
               setProjectId(id);
-              setTab("settings");
+              // 새 프로젝트는 할 일 순서가 보이는 시작하기로
+              setTab("start");
             }}
           />
         )}
@@ -355,7 +392,7 @@ function Shell({
       )}
       {window.cp && <EnvCheck />}
       {tab === "board" ? (
-        <Board key={me.userId + project.id} project={project} me={me} open={openReq} onSpecs={() => setSpecsOpen(true)} />
+        <Board key={me.userId + project.id} project={project} me={me} selected={ticketId} onSelect={openTicket} onSpecs={() => setSpecsOpen(true)} />
       ) : tab === "accounts" ? (
         <DevAccounts key={me.userId + project.id} project={project} me={me} />
       ) : tab === "mindmap" ? (
@@ -371,12 +408,26 @@ function Shell({
       ) : tab === "deploys" ? (
         <Deploys key={me.userId + project.id} project={project} me={me} onOpenTicket={openTicket} />
       ) : tab === "start" && can(me.role, "repo.manage") ? (
-        <Onboarding key={me.userId + project.id} project={project} me={me} go={(t) => setTab(t)} />
+        <Onboarding
+          key={me.userId + project.id}
+          project={project}
+          me={me}
+          go={(t, card) => {
+            setTab(t);
+            if (card) showCard(card);
+          }}
+        />
       ) : tab === "settings" && can(me.role, "topic.manage") ? (
         <Settings key={me.userId + project.id} project={project} me={me} />
       ) : (
-        <Board key={me.userId + project.id} project={project} me={me} open={openReq} onSpecs={() => setSpecsOpen(true)} />
+        <Board key={me.userId + project.id} project={project} me={me} selected={ticketId} onSelect={openTicket} onSpecs={() => setSpecsOpen(true)} />
       )}
+      {panelErr.message && (
+        <p className="error dismiss panel-error" role="alert" title="눌러서 닫기" onClick={panelErr.clear}>
+          {panelErr.message}
+        </p>
+      )}
+      <TicketPanel project={project} me={me} ticketId={ticketId} onClose={closeTicket} onError={panelErr.onError} onOk={panelErr.clear} />
       {specsOpen && <SpecsDialog key={`specs-${me.userId}${project.id}`} project={project} me={me} onClose={() => setSpecsOpen(false)} />}
       </div>
     </div>
@@ -443,16 +494,25 @@ function useErrorMessage() {
   return { message, onError: (e: Error) => setMessage(tidy(e.message)), clear: () => setMessage(undefined) };
 }
 
-function Board({ project, me, open, onSpecs }: { project: Project; me: Member; open?: { id: string; at: number }; onSpecs: () => void }) {
+function Board({
+  project,
+  me,
+  selected,
+  onSelect,
+  onSpecs,
+}: {
+  project: Project;
+  me: Member;
+  /** 서랍에 열린 티켓 (카드에 표시) */
+  selected?: string;
+  onSelect: (id: string) => void;
+  onSpecs: () => void;
+}) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const qc = useQueryClient();
   const [topic, setTopic] = useState("");
   const [mine, setMine] = useState(false);
   const [title, setTitle] = useState("");
-  const [selected, setSelected] = useState<string>();
-  useEffect(() => {
-    if (open) setSelected(open.id);
-  }, [open]);
   const err = useErrorMessage();
 
   const q: Record<string, string> = {};
@@ -479,7 +539,7 @@ function Board({ project, me, open, onSpecs }: { project: Project; me: Member; o
     onSuccess: (_r, t) => {
       void refresh();
       void qc.invalidateQueries({ queryKey: ["ticket"] });
-      setSelected(t.id);
+      onSelect(t.id);
     },
     onError: err.onError,
   });
@@ -552,12 +612,12 @@ function Board({ project, me, open, onSpecs }: { project: Project; me: Member; o
             {tickets.data
               ?.filter((t) => t.status === status)
               .map((t) => (
-                <article key={t.id} className={t.parentId ? "child" : ""}>
+                <article key={t.id} className={`${t.parentId ? "child" : ""}${selected === t.id ? " on" : ""}`.trim() || undefined} aria-current={selected === t.id || undefined}>
                   <small>
                     {t.key}
                     {t.parentId ? " · 하위" : ""}
                   </small>
-                  <button className="link" onClick={() => setSelected(t.id)}>
+                  <button className="link" onClick={() => onSelect(t.id)}>
                     {t.title}
                   </button>
                   <div className="chips">
@@ -597,7 +657,6 @@ function Board({ project, me, open, onSpecs }: { project: Project; me: Member; o
       <p className="hint">
         카드 제목을 누르면 상세(담당자·하위 티켓·위임·이력)가 열립니다. 보류·취소: {TICKET_STATUSES.filter((s) => !BOARD.includes(s)).map((s) => STATUS_LABEL[s]).join(" · ")}
       </p>
-      <TicketPanel project={project} me={me} ticketId={selected} onClose={() => setSelected(undefined)} onError={err.onError} onOk={err.clear} />
     </main>
   );
 }

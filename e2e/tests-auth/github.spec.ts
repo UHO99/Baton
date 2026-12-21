@@ -394,6 +394,10 @@ test("팀장: 배포 대상을 연결하면, PR 머지 커밋이 든 성공 배�
   const panel = page.getByRole("complementary", { name: "티켓 상세" });
   await expect(panel.getByRole("list", { name: "배포 상태" })).toContainText("web dev ✓");
   await expect(panel.locator(".events")).toContainText("배포됨 (web dev)");
+  // 배포 화면에 머문 채 서랍이 열리고, 티켓 화면으로 가도 서랍은 남는다. 카드에도 배포 칩
+  await expect(page.locator("header h1")).toHaveText("배포");
+  await page.getByRole("button", { name: "티켓", exact: true }).click();
+  await expect(panel).toBeVisible();
   await expect(page.locator("article", { hasText: "결제 시안 GitHub 연동" })).toContainText("web dev");
 });
 

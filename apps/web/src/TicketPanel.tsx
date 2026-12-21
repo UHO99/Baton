@@ -79,8 +79,30 @@ export function TicketPanel(props: Omit<Parameters<typeof TicketPanelBody>[0], "
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector(".modal, .select-pop, .palette")) props.onClose();
     };
+    // 서랍 밖의 빈 곳을 누르면 닫는다. 버튼·링크·입력처럼 할 일이 있는 곳(다른 카드, 사이드바 메뉴 등)은 닫지 않고 그 일을 한다.
+    // 서랍이 띄운 창(선택 목록·겹창)과 글을 고르려고 끈 경우도 닫지 않는다
+    const ACTIVE = "a, button, input, select, textarea, label, summary, [role=button], [role=option], [role=menuitem], [role=tab], [contenteditable=true], svg, canvas";
+    const LAYER = ".panel-wrap, .modal, .select-pop, .palette, .palette-back, .bell-list, .toast, [role=dialog], .term-overlay";
+    let downAt: EventTarget | null = null;
+    const onDown = (e: PointerEvent) => {
+      downAt = e.target;
+    };
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!t?.closest || e.button !== 0 || downAt !== e.target) return;
+      if (t.closest(LAYER) || t.closest(ACTIVE)) return;
+      if (!document.body.contains(t)) return;
+      if (window.getSelection()?.toString()) return;
+      props.onClose();
+    };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("click", onClick);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("click", onClick);
+    };
   }, [props.ticketId, props.onClose]);
   const id = props.ticketId ?? shown;
   if (!id) return null;

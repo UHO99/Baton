@@ -175,6 +175,16 @@ describe("기본 브랜치 보호", () => {
     });
   });
 
+  it("시작하기: GitLab 저장소로 연결·보호를 마치면 끝난 것으로 세고, GitHub App·배포 승인(GitHub 만) 단계는 없다", async () => {
+    const r = (await call(LEAD, "GET", `/projects/${P}/onboarding`)).json;
+    const by = Object.fromEntries(r.items.map((i: any) => [i.id, i]));
+    expect(by.github_app).toBeUndefined();
+    expect(by.approval).toBeUndefined();
+    expect(by.repo).toMatchObject({ done: true, card: "GitLab 저장소" });
+    expect(by.repo.detail).toMatch(/^GitLab · /);
+    expect(by.protection).toMatchObject({ done: true, card: "GitLab 저장소" });
+  });
+
   it("CI·배포 키·사람별 예외는 GitLab 에서 고르지 못한다고 알려 준다", async () => {
     const r = await protect({ approvals: 1, bypass: { admins: false, actions: true, deployKeys: false, users: [] } });
     expect(r.status).toBe(400);

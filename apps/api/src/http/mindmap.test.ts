@@ -158,7 +158,11 @@ describe("마인드맵", () => {
     expect(by.repo.done).toBe(false);
     expect(by.members.done).toBe(true);
     expect(by.first_ticket.done).toBe(true);
-    expect(by.db_pipeline).toMatchObject({ optional: true, tab: "db" });
+    expect(by.db_pipeline).toMatchObject({ optional: true, tab: "db", card: "DB 파이프라인 설치" });
+    // 아직 아무 저장소도 없으면: GitHub App 은 GitHub 를 쓸 때만이라고 알리고, 저장소 연결은 네 곳을 모두 안내
+    expect(by.github_app.detail).toContain("GitLab·Azure DevOps·Bitbucket 은 필요 없습니다");
+    expect(by.repo.detail).toContain("GitLab·Azure DevOps·Bitbucket");
+    expect(by.members.card).toBe("멤버");
     expect(r.remaining).toBe(3); // App·저장소·보호 규칙
   });
 

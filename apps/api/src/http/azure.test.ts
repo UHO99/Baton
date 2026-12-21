@@ -184,6 +184,16 @@ describe("기본 브랜치 보호 (브랜치 정책)", () => {
     expect((await call(LEAD, "GET", `/projects/${P}/azure/protect`)).json.settings).toEqual({ approvals: 2, bypass: NO, checks: false });
   });
 
+  it("시작하기: Azure DevOps 저장소로 연결·보호를 마치면 끝난 것으로 세고, GitHub App·배포 승인(GitHub 만) 단계는 없다", async () => {
+    const r = (await call(LEAD, "GET", `/projects/${P}/onboarding`)).json;
+    const by = Object.fromEntries(r.items.map((i: any) => [i.id, i]));
+    expect(by.github_app).toBeUndefined();
+    expect(by.approval).toBeUndefined();
+    expect(by.repo).toMatchObject({ done: true, card: "Azure DevOps 저장소" });
+    expect(by.repo.detail).toMatch(/^Azure DevOps · /);
+    expect(by.protection).toMatchObject({ done: true, card: "Azure DevOps 저장소" });
+  });
+
   it("승인 0명이면 병합 방식 정책으로 PR 만 받게 하고, 예전 정책은 지운다. azure-pipelines.yml 이 있으면 파이프라인을 등록해 PR 검사로 건다", async () => {
     await push("main", { "azure-pipelines.yml": "# Control Plane 키트\ntrigger: none\n" });
     const r = await protect({ approvals: 0, bypass: NO });

@@ -912,6 +912,8 @@ export interface OnboardingItem {
   optional: boolean;
   detail: string;
   tab: OnboardingTab;
+  /** 그 탭에서 보여 줄 카드 (section aria-label) */
+  card?: string;
 }
 
 /** 기본 브랜치 보호 설정 (승인 수와 규칙을 건너뛸 수 있는 쪽) */
