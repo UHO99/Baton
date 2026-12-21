@@ -7,6 +7,7 @@ import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readAuthConfig } from "../auth/config.js";
 import type { Db } from "../db/client.js";
@@ -114,5 +115,55 @@ describe("티켓 타임라인", () => {
     const r = await call(PLANNER, "GET", `/projects/${P}/tickets/${t.id}/timeline`);
     expect(r.json.items.map((i: any) => i.type)).toEqual(["created"]);
     expect((await call(LEAD, "GET", `/projects/${P}/tickets/00000000-0000-0000-0000-000000000000/timeline`)).status).toBe(404);
+  });
+});
+
+describe("티켓에 기획서 내용 채우기", () => {
+  it("«하위 추가»로 만든 하위 티켓은 상위의 기획서를 물려받는다 (예전에 연결 없이 만든 것도 상위를 따른다)", async () => {
+    const s = (await call(PLANNER, "POST", `/projects/${P}/specs`, { title: "포인트 적립 기획", body: "적립률은 1%. 쿠폰과 중복 적립 안 됨" })).json;
+    const d = (await call(PLANNER, "POST", `/projects/${P}/specs/${s.id}/drafts`, { output: draftOf(), generatedBy: "manual" })).json;
+    await call(LEAD, "POST", `/projects/${P}/drafts/${d.id}/decision`, { decision: "approved" });
+    const parent = ((await call(LEAD, "GET", `/projects/${P}/tickets`)).json as any[]).find((t) => t.sourceSpecId === s.id && !t.parentId);
+    const kid = (await call(LEAD, "POST", `/projects/${P}/tickets/${parent.id}/children`, { title: "적립 내역 화면" })).json;
+    expect(kid.sourceSpecId).toBe(s.id);
+    const view = (await call(LEAD, "GET", `/projects/${P}/tickets/${kid.id}`)).json;
+    expect(view.spec).toMatchObject({ hidden: false, title: "포인트 적립 기획", body: "적립률은 1%. 쿠폰과 중복 적립 안 됨" });
+    // 예전 하위 티켓: 연결이 비어 있어도 상위의 기획서를 보여 준다
+    await db.update(schema.tickets).set({ sourceSpecId: null }).where(eq(schema.tickets.id, kid.id));
+    expect((await call(LEAD, "GET", `/projects/${P}/tickets/${kid.id}`)).json.spec).toMatchObject({ title: "포인트 적립 기획" });
+  });
+
+  it("보드에서 만든 티켓: 팀장은 기획서를 연결하고, 팀장·담당자는 설명·완료 조건을 고친다. 다른 사람은 못 고친다", async () => {
+    const s = (await call(PLANNER, "POST", `/projects/${P}/specs`, { title: "Herdr 배지 기획", body: "상태 배지는 4가지" })).json;
+    const t = (await call(LEAD, "POST", `/projects/${P}/tickets`, { title: "Herdr 상태 배지 확인" })).json;
+    const edit = (user: string, body: Record<string, unknown>, version: number) => call(user, "PATCH", `/projects/${P}/tickets/${t.id}`, { ...body, version });
+
+    // 기획서 연결은 팀장만
+    expect((await edit(DEV, { sourceSpecId: s.id }, t.version)).status).toBe(403);
+    expect((await edit(LEAD, { sourceSpecId: "00000000-0000-0000-0000-000000000000" }, t.version)).status).toBe(404);
+    const linked = await edit(LEAD, { sourceSpecId: s.id }, t.version);
+    expect(linked.status).toBe(200);
+    expect(linked.json.sourceSpecId).toBe(s.id);
+    // 늦은 버전은 거부
+    expect((await edit(LEAD, { description: "x" }, t.version)).status).toBe(409);
+
+    // 담당자가 아니면 내용도 못 고친다 → 맡기면 고칠 수 있다
+    expect((await edit(DEV, { description: "배지 4종" }, linked.json.version)).status).toBe(403);
+    const assigned = (await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/assign`, { assigneeId: DEV })).json;
+    const r = await edit(DEV, { description: "배지 4종을 상태별로 보인다", acceptanceCriteria: [" 대기·진행·막힘·끝 ", "", "새로 고침 없이 바뀐다"] }, assigned.version);
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ description: "배지 4종을 상태별로 보인다", acceptanceCriteria: ["대기·진행·막힘·끝", "새로 고침 없이 바뀐다"] });
+    expect((await edit(DEV, { title: "  " }, r.json.version)).status).toBe(400);
+
+    const view = (await call(DEV, "GET", `/projects/${P}/tickets/${t.id}`)).json;
+    expect(view.spec).toMatchObject({ title: "Herdr 배지 기획", body: "상태 배지는 4가지" });
+    // 이력에는 무엇을 고쳤는지만 (원문 없이)
+    const ev = view.events.filter((e: any) => e.type === "edited" || e.type === "spec_linked");
+    expect(ev.map((e: any) => e.payload)).toEqual([{ specId: s.id, title: "Herdr 배지 기획" }, { fields: ["description", "acceptanceCriteria"] }]);
+    // 같은 내용이면 바꾸지 않는다
+    const same = await edit(DEV, { description: "배지 4종을 상태별로 보인다" }, r.json.version);
+    expect(same.json.version).toBe(r.json.version);
+    // 연결 풀기
+    expect((await edit(LEAD, { sourceSpecId: null }, r.json.version)).json.sourceSpecId).toBeNull();
   });
 });

@@ -456,6 +456,10 @@ article > button.link:hover:not(:disabled) { color: var(--fg); }
 .panel .children button.link { color: var(--fg); }
 .panel .events { font-size: 12px; color: var(--fg-2); padding-left: 18px; }
 .panel label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.panel form.ticket-edit { display: grid; gap: 10px; margin: 4px 0 8px; }
+.panel form.ticket-edit textarea, .panel form.ticket-edit input, .panel form.ticket-edit select { width: 100%; box-sizing: border-box; }
+.panel form.ticket-edit .row { display: flex; gap: 6px; }
+.panel .ticket-desc { white-space: pre-wrap; }
 .branch code { background: var(--raised); }
 .workspace { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 

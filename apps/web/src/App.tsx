@@ -431,7 +431,7 @@ function Shell({
           {panelErr.message}
         </p>
       )}
-      <TicketPanel project={project} me={me} ticketId={ticketId} onClose={closeTicket} onError={panelErr.onError} onOk={panelErr.clear} />
+      <TicketPanel project={project} me={me} ticketId={ticketId} onClose={closeTicket} onOpen={openTicket} onError={panelErr.onError} onOk={panelErr.clear} />
       {specsOpen && <SpecsDialog key={`specs-${me.userId}${project.id}`} project={project} me={me} onClose={() => setSpecsOpen(false)} />}
       </div>
     </div>

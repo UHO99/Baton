@@ -1,7 +1,7 @@
 import { can, canViewLogs, type TicketStatus } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { AGENT_LABEL, client, type Member, type Project, type Ticket, type TicketSpec } from "./api";
+import { AGENT_LABEL, client, type Member, type Project, type Spec, type Ticket, type TicketSpec } from "./api";
 import { ReportView } from "./Reports";
 import { Submissions } from "./Submissions";
 import { TicketTimeline } from "./TicketTimeline";
@@ -31,6 +31,8 @@ export const EVENT_LABEL: Record<string, string> = {
   agent_blocked: "AI가 입력을 기다림",
   agent_done: "AI 작업 끝남",
   moved: "옮김",
+  edited: "내용 고침",
+  spec_linked: "기획서 연결",
 };
 
 export const STATUS_LABEL: Record<TicketStatus, string> = {
@@ -120,6 +122,7 @@ function TicketPanelBody({
   me,
   ticketId,
   onClose,
+  onOpen,
   onError,
   onOk,
 }: {
@@ -127,6 +130,8 @@ function TicketPanelBody({
   me: Member;
   ticketId: string;
   onClose: () => void;
+  /** 하위·상위 티켓을 누르면 서랍을 그 티켓으로 바꾼다 */
+  onOpen?: (id: string) => void;
   onError: (e: Error) => void;
   /** 작업이 성공하면 이전 오류 표시를 지운다 */
   onOk?: () => void;
@@ -159,6 +164,19 @@ function TicketPanelBody({
     onSuccess: refresh,
     onError,
   });
+  const [editing, setEditing] = useState(false);
+  // 다른 티켓으로 바꾸면 고치던 것을 닫는다 (서랍은 그대로 남아 있다)
+  useEffect(() => setEditing(false), [ticketId]);
+  const edit = useMutation({
+    mutationFn: (body: Parameters<typeof api.editTicket>[2]) => api.editTicket(project.id, detail.data!.ticket, body),
+    onSuccess: () => {
+      setEditing(false);
+      refresh();
+    },
+    onError,
+  });
+  // 기획서 연결 후보: 팀장이 고치는 중일 때만 읽는다
+  const specList = useQuery({ queryKey: ["specs", project.id, me.userId], queryFn: () => api.specs(project.id), enabled: editing && me.role === "lead" });
   const addChild = useMutation({
     mutationFn: () => api.createChild(project.id, ticketId, { title: childTitle }),
     onSuccess: () => {
@@ -270,6 +288,8 @@ function TicketPanelBody({
     t.status !== "cancelled" &&
     (me.role === "lead" || (can(me.role, "ticket.createChild") && t.assigneeId === me.userId));
   const canDelegate = me.role === "lead" || (me.role === "developer" && t.assigneeId === me.userId);
+  // 내용 고치기: 팀장과 그 티켓의 담당자 (기획서 연결은 팀장만, API 도 같다)
+  const canEdit = me.role === "lead" || t.assigneeId === me.userId;
 
   return (
     <aside className="panel" aria-label="티켓 상세">
@@ -282,16 +302,52 @@ function TicketPanelBody({
         </button>
       </div>
       <h3>{t.title}</h3>
+      {parent.data && (
+        <p className="hint ticket-parent">
+          상위 티켓{" "}
+          {onOpen ? (
+            <button className="link" onClick={() => onOpen(parent.data!.ticket.id)}>
+              {parent.data.ticket.key} {parent.data.ticket.title}
+            </button>
+          ) : (
+            `${parent.data.ticket.key} ${parent.data.ticket.title}`
+          )}
+        </p>
+      )}
       {t.assigneeId === me.userId && (t.status === "assigned" || t.status === "in_progress") && <WorkGuide ticket={t} spec={spec ?? null} host={hostLabel} />}
-      {t.description && <p>{t.description}</p>}
-      {t.acceptanceCriteria.length > 0 && (
+      {editing ? (
+        <ContentForm
+          key={`${t.id}:${t.version}`}
+          ticket={t}
+          specs={me.role === "lead" ? (specList.data ?? []) : null}
+          saving={edit.isPending}
+          onCancel={() => setEditing(false)}
+          onSave={(body) => edit.mutate(body)}
+        />
+      ) : (
         <>
-          <h4>완료 조건</h4>
-          <ul aria-label="완료 조건">
-            {t.acceptanceCriteria.map((c) => (
-              <li key={c}>{c}</li>
-            ))}
-          </ul>
+          {t.description && <p className="ticket-desc">{t.description}</p>}
+          {t.acceptanceCriteria.length > 0 && (
+            <>
+              <h4>완료 조건</h4>
+              <ul aria-label="완료 조건">
+                {t.acceptanceCriteria.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {!t.description && !t.acceptanceCriteria.length && !spec && (
+            <p className="hint">
+              설명·완료 조건·기획서가 없는 티켓입니다.
+              {canEdit ? (me.role === "lead" ? " «내용 고치기»로 설명을 쓰거나 기획서를 연결하세요." : " «내용 고치기»로 설명을 쓰세요.") : " 팀장에게 내용을 채워 달라고 하세요."}
+            </p>
+          )}
+          {canEdit && (
+            <button className="link" onClick={() => setEditing(true)}>
+              {me.role === "lead" ? "내용 고치기·기획서 연결" : "내용 고치기"}
+            </button>
+          )}
         </>
       )}
       {spec && <SpecSource key={spec.id} spec={spec} />}
@@ -336,7 +392,16 @@ function TicketPanelBody({
             {children.map((c) => (
               <li key={c.id}>
                 <span>
-                  {c.key} {c.title} · {STATUS_LABEL[c.status]}
+                  {onOpen ? (
+                    <button className="link" onClick={() => onOpen(c.id)}>
+                      {c.key} {c.title}
+                    </button>
+                  ) : (
+                    <>
+                      {c.key} {c.title}
+                    </>
+                  )}{" "}
+                  · {STATUS_LABEL[c.status]}
                 </span>
                 {canDelegate ? (
                   <select
@@ -567,6 +632,76 @@ function BranchHealth(props: {
 }
 
 /** 티켓을 만든 기획서 원문. 길면 접어 두고 펼쳐 본다 */
+/** 티켓 내용 고치기: 제목·설명·완료 조건(한 줄에 하나). 팀장이면 기획서 연결도 */
+function ContentForm({
+  ticket: t,
+  specs,
+  saving,
+  onSave,
+  onCancel,
+}: {
+  ticket: Ticket & { acceptanceCriteria: string[]; sourceSpecId?: string | null };
+  specs: Spec[] | null;
+  saving: boolean;
+  onSave: (body: { title?: string; description?: string; acceptanceCriteria?: string[]; sourceSpecId?: string | null }) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState(t.title);
+  const [desc, setDesc] = useState(t.description ?? "");
+  const [crit, setCrit] = useState(t.acceptanceCriteria.join("\n"));
+  const [specId, setSpecId] = useState(t.sourceSpecId ?? "");
+  return (
+    <form
+      className="ticket-edit"
+      aria-label="티켓 내용 고치기"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({
+          title,
+          description: desc,
+          acceptanceCriteria: crit.split("\n").map((c) => c.trim()).filter(Boolean),
+          ...(specs ? { sourceSpecId: specId || null } : {}),
+        });
+      }}
+    >
+      <label>
+        제목
+        <input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={300} />
+      </label>
+      <label>
+        설명
+        <textarea value={desc} onChange={(e) => setDesc(e.target.value)} rows={5} maxLength={20000} placeholder="무엇을 왜 하는지. 기획서의 핵심을 옮겨 적어도 됩니다" />
+      </label>
+      <label>
+        완료 조건 (한 줄에 하나)
+        <textarea value={crit} onChange={(e) => setCrit(e.target.value)} rows={4} placeholder={"예: 상태 배지 4종이 보인다\n새로 고침 없이 바뀐다"} />
+      </label>
+      {specs && (
+        <label>
+          기획서 연결
+          <select value={specId} onChange={(e) => setSpecId(e.target.value)}>
+            <option value="">연결 안 함</option>
+            {specs.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
+          <span className="hint">연결하면 담당자가 서랍에서 기획서 원문을 함께 봅니다. 하위 티켓도 이 기획서를 따릅니다.</span>
+        </label>
+      )}
+      <div className="row">
+        <button className="primary" type="submit" disabled={saving}>
+          {saving ? "저장하는 중…" : "저장"}
+        </button>
+        <button type="button" onClick={onCancel} disabled={saving}>
+          취소
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function SpecSource({ spec }: { spec: TicketSpec }) {
   const [open, setOpen] = useState(false);
   if (spec.hidden)

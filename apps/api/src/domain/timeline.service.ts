@@ -24,6 +24,8 @@ const GROUP: Record<string, TimelineItem["group"]> = {
   assigned: "plan",
   claimed: "plan",
   status_changed: "plan",
+  edited: "plan",
+  spec_linked: "plan",
   deployed: "deploy",
 };
 

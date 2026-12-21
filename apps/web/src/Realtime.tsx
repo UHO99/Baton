@@ -50,6 +50,10 @@ export function notificationText(n: AppNotification): string {
       return `${k}의 AI가 입력을 기다립니다 (Herdr)`;
     case "agent_done":
       return `${k}의 AI가 작업을 마쳤습니다 (Herdr)`;
+    case "edited":
+      return `${who}님이 ${k}의 내용을 고쳤습니다`;
+    case "spec_linked":
+      return p.specId ? `${who}님이 ${k}에 기획서 "${String(p.title ?? "")}"를 연결했습니다` : `${who}님이 ${k}의 기획서 연결을 풀었습니다`;
     default:
       return `${k}: ${n.type}`;
   }

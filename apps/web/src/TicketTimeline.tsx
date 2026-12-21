@@ -68,6 +68,12 @@ function line(i: TimelineItem, nameOf: (id: string | null) => string): { what: s
       return p.via === "gitlab"
         ? { what: `${EVENT_LABEL[i.type]!.replace("PR", "MR")}${p.number ? ` !${String(p.number)}` : ""}` }
         : { what: `${EVENT_LABEL[i.type]}${p.number ? ` #${String(p.number)}` : ""}` };
+    case "edited": {
+      const NAME: Record<string, string> = { title: "제목", description: "설명", acceptanceCriteria: "완료 조건" };
+      return { what: EVENT_LABEL.edited!, detail: ((p.fields as string[]) ?? []).map((f) => NAME[f] ?? f).join("·") };
+    }
+    case "spec_linked":
+      return p.specId ? { what: EVENT_LABEL.spec_linked!, detail: String(p.title ?? "") } : { what: "기획서 연결 풂" };
     default:
       return { what: EVENT_LABEL[i.type] ?? i.type };
   }

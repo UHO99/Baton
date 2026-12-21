@@ -66,6 +66,8 @@ const RULES: Record<string, Rule> = {
   "GET /projects/:projectId/deploy/targets/:id/logs": { action: "logs.view", query: ["since", "until", "level", "q"], skip: (q) => q.follow === "1" },
   "POST /projects/:projectId/tickets/:id/logs": { action: "logs.attach", body: ["targetId", "note"] },
   "PATCH /projects/:projectId/tickets/:id/structure": { action: "ticket.move", body: ["parentId", "topic"] },
+  // 설명·완료 조건 원문은 남기지 않는다
+  "PATCH /projects/:projectId/tickets/:id": { action: "ticket.edit", body: ["title", "sourceSpecId"] },
   "PUT /projects/:projectId/db/rules": { action: "db.rules_update" },
   "POST /projects/:projectId/db/snapshots": { action: "db.snapshot", body: ["source", "label"] },
   "POST /projects/:projectId/new-project": { action: "project.create", body: ["key", "name"] },

@@ -274,6 +274,23 @@ class TicketsController {
     return this.tickets.assign(actor, id, assigneeId);
   }
 
+  /** 티켓 내용 고치기 (제목·설명·완료 조건, 팀장은 기획서 연결도) */
+  @Patch("tickets/:id")
+  async edit(@UserId() userId: string, @Param("projectId") projectId: string, @Param("id") id: string, @Body() body: unknown) {
+    const actor = await resolveActor(this.db, userId, projectId);
+    const b = parse(
+      z.object({
+        title: z.string().max(300).optional(),
+        description: z.string().max(20_000).optional(),
+        acceptanceCriteria: z.array(z.string().max(1000)).max(50).optional(),
+        sourceSpecId: z.uuid().nullable().optional(),
+        version: z.number().int(),
+      }),
+      body,
+    );
+    return this.tickets.edit(actor, id, b);
+  }
+
   @Patch("tickets/:id/status")
   async status(
     @UserId() userId: string,

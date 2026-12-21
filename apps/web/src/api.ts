@@ -618,6 +618,12 @@ export function client(userId: string) {
     assign: (projectId: string, id: string, assigneeId: string) =>
       call<Ticket>("POST", `/projects/${projectId}/tickets/${id}/assign`, { assigneeId }),
     claim: (projectId: string, id: string) => call<Ticket>("POST", `/projects/${projectId}/tickets/${id}/claim`),
+    /** 티켓 내용 고치기: 제목·설명·완료 조건 (팀장·담당자), 기획서 연결 (팀장) */
+    editTicket: (
+      projectId: string,
+      t: Ticket,
+      body: { title?: string; description?: string; acceptanceCriteria?: string[]; sourceSpecId?: string | null },
+    ) => call<Ticket>("PATCH", `/projects/${projectId}/tickets/${t.id}`, { ...body, version: t.version }),
     setStatus: (projectId: string, t: Ticket, status: TicketStatus) =>
       call<Ticket>("PATCH", `/projects/${projectId}/tickets/${t.id}/status`, { status, version: t.version }),
     template: (projectId: string) => call<{ template: TicketTemplate }>("GET", `/projects/${projectId}/ticket-template`),

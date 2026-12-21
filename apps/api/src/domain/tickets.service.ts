@@ -64,12 +64,18 @@ export class TicketsService {
    * 하위 티켓도 상위와 같은 기획서를 가리킨다.
    */
   async sourceSpec(actor: Actor, t: Ticket): Promise<TicketSpec | null> {
-    if (!t.sourceSpecId) return null;
+    // 예전에 «하위 추가»로 만든 하위 티켓은 연결이 비어 있다: 상위 티켓의 기획서를 따른다
+    let specId = t.sourceSpecId;
+    if (!specId && t.parentId) {
+      const [p] = await this.db.select({ s: tickets.sourceSpecId }).from(tickets).where(eq(tickets.id, t.parentId));
+      specId = p?.s ?? null;
+    }
+    if (!specId) return null;
     const [s] = await this.db
       .select({ id: specs.id, title: specs.title, body: specs.body, authorId: specs.authorId, author: users.name, createdAt: specs.createdAt })
       .from(specs)
       .innerJoin(users, eq(users.id, specs.authorId))
-      .where(and(eq(specs.id, t.sourceSpecId), eq(specs.projectId, actor.projectId)));
+      .where(and(eq(specs.id, specId), eq(specs.projectId, actor.projectId)));
     if (!s) return null;
     const visible = actor.role !== "planner" || s.authorId === actor.userId || t.assigneeId === actor.userId;
     if (!visible) return { id: s.id, hidden: true };
@@ -93,7 +99,57 @@ export class TicketsService {
     if (parent.status === "done" || parent.status === "cancelled") {
       throw conflict("완료되거나 취소된 티켓에는 하위 티켓을 만들 수 없습니다");
     }
-    return this.createInternal(this.db, actor, { ...input, parentId });
+    // 하위 티켓은 상위 티켓의 기획서를 물려받는다 (서랍에서 원문을 같이 본다)
+    return this.createInternal(this.db, actor, { ...input, parentId, sourceSpecId: parent.sourceSpecId });
+  }
+
+  /**
+   * 티켓 내용 고치기. 제목·설명·완료 조건은 팀장과 그 티켓의 담당자, 기획서 연결은 팀장만.
+   * 보드에서 제목만으로 만든 티켓이나 다른 곳에서 가져온 티켓에 기획서 내용을 채우는 길이다.
+   */
+  async edit(
+    actor: Actor,
+    id: string,
+    input: { title?: string; description?: string; acceptanceCriteria?: string[]; sourceSpecId?: string | null; version: number },
+  ): Promise<Ticket> {
+    const t = await this.get(actor, id);
+    const lead = actor.role === "lead";
+    const touchesContent = input.title !== undefined || input.description !== undefined || input.acceptanceCriteria !== undefined;
+    if (touchesContent && !lead && t.assigneeId !== actor.userId) throw forbidden("티켓 내용은 팀장이나 그 티켓의 담당자만 고칠 수 있습니다");
+    if (input.sourceSpecId !== undefined && !lead) throw forbidden("기획서 연결은 팀장만 할 수 있습니다");
+    const title = input.title?.trim();
+    if (input.title !== undefined && !title) throw invalid("제목이 비어 있습니다");
+    const criteria = input.acceptanceCriteria?.map((c) => c.trim()).filter(Boolean);
+    let spec: { id: string; title: string } | null | undefined;
+    if (input.sourceSpecId) {
+      assertId(input.sourceSpecId, "기획서");
+      const [s] = await this.db
+        .select({ id: specs.id, title: specs.title })
+        .from(specs)
+        .where(and(eq(specs.id, input.sourceSpecId), eq(specs.projectId, actor.projectId)));
+      if (!s) throw notFound("이 프로젝트에 그 기획서가 없습니다");
+      spec = s;
+    } else if (input.sourceSpecId === null) spec = null;
+
+    const set: Partial<typeof tickets.$inferInsert> = {};
+    const fields: string[] = [];
+    if (title !== undefined && title !== t.title) (set.title = title), fields.push("title");
+    if (input.description !== undefined && input.description !== t.description) (set.description = input.description), fields.push("description");
+    if (criteria !== undefined && JSON.stringify(criteria) !== JSON.stringify(t.acceptanceCriteria)) (set.acceptanceCriteria = criteria), fields.push("acceptanceCriteria");
+    const specChanged = spec !== undefined && (spec?.id ?? null) !== t.sourceSpecId;
+    if (specChanged) set.sourceSpecId = spec?.id ?? null;
+    if (!fields.length && !specChanged) return t;
+
+    const [updated] = await this.db
+      .update(tickets)
+      .set({ ...set, version: sql`${tickets.version} + 1` })
+      .where(and(eq(tickets.id, id), eq(tickets.version, input.version)))
+      .returning();
+    if (!updated) throw conflict("다른 사람이 먼저 수정했습니다. 새로고침 후 다시 시도하세요");
+    // 이력에는 무엇을 고쳤는지만 남긴다 (설명 원문은 남기지 않는다)
+    if (fields.length) await this.event(actor, id, "edited", { fields });
+    if (specChanged) await this.event(actor, id, "spec_linked", spec ? { specId: spec.id, title: spec.title } : { specId: null });
+    return updated;
   }
 
   async createInternal(db: Db, actor: Actor, input: NewTicketInput): Promise<Ticket> {
