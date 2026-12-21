@@ -293,6 +293,7 @@ cplane db drift --project PRJ
 - 복원은 한 트랜잭션입니다. 중간에 실패하면 사본은 그대로입니다. 사본은 기본적으로 이 PC(localhost)의 DB에만 넣습니다 (`--force`로 해제).
 - 덤프에 쓰는 소금(`--salt`)을 같게 주면 덤프끼리 같은 가짜 값이 나옵니다. 주지 않으면 덤프마다 새로 정합니다.
 - **매일 자동으로 (고객 저장소의 GitHub Actions)**: DB 탭(팀장) → 사용 방법 → **워크플로 내려받기**로 `control-plane-db.yml`(원본: `docs/db-pipeline-workflow.yml`)을 받아 고객 저장소의 `.github/workflows/`에 넣는다. 매일·마이그레이션 머지 때마다 dev 구조를 올리고(데이터 없음), 가린 덤프는 그 저장소의 Actions 아티팩트로만 3일 남긴다. 러너는 API의 `/tools/cplane.cjs`(cplane 한 파일, `pnpm --filter @cp/cli build`가 만든다)를 받아 쓰고, 토큰은 `CPLANE_TOKEN` 환경변수로 준다. 러너가 dev DB와 Control Plane API에 닿아야 한다 (사내망이면 자체 호스팅 러너, 변수 `CP_RUNNER`).
+- **GitLab 저장소면**: 같은 버튼이 CI/CD 변수(`CPLANE_TOKEN`·`DEV_DB_URL` 은 가림·보호), 파이프라인 일정 "Control Plane DB"(매일 03:17 한국 시간, `CP_DB_PIPELINE=1`)를 넣고, `.gitlab/control-plane-db.yml`(원본: `docs/db-pipeline-gitlab.yml`)과 `.gitlab-ci.yml` 의 `include` 를 MR 로 올린다. 연결 토큰은 Maintainer 여야 한다. 보호 변수라 기본 브랜치를 보호해 두어야 하고, 가린 덤프는 작업 아티팩트(3일, Developer 이상)로만 남는다. 자체 러너는 변수 `CP_RUNNER` 에 그 러너의 태그를 적는다.
 - 시험용: `docker compose up -d customer-pg copy-pg` — 원본 5433, 빈 사본 5434 (사용자·비밀번호·DB 모두 app).
 
 ## 9단계: ERD · 마인드맵 · 티켓 타임라인 · 로그 뷰어

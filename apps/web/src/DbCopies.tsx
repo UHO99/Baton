@@ -219,7 +219,7 @@ function MaskRulesCard({ project, me }: { project: Project; me: Member }) {
   );
 }
 
-const STEP_LABEL = { variables: "변수", dev_db_url: "dev DB 주소", ci_token: "CI 토큰", workflow: "워크플로" } as const;
+const STEP_LABEL = { variables: "변수", dev_db_url: "dev DB 주소", ci_token: "CI 토큰", schedule: "파이프라인 일정", workflow: "워크플로" } as const;
 const WORKFLOW_LABEL = { installed: "설치됨", outdated: "예전 버전 (다시 설치하면 갱신 PR)", missing: "아직 없음", unknown: "확인 못함" } as const;
 
 /** 팀장: 고객 저장소에 DB 파이프라인을 버튼 한 번으로 (변수·비밀·CI 토큰·워크플로 PR) */
@@ -247,29 +247,45 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
   const s = st.data;
   const hasDb = s?.secrets?.includes("DEV_DB_URL");
   const local = /\/\/(localhost|127\.0\.0\.1)/.test(apiUrl);
+  const gitlab = s?.host === "gitlab";
+  const prLabel = (n: number) => (gitlab ? `MR !${n}` : `PR #${n}`);
   return (
     <section className="card" aria-label="DB 파이프라인 설치">
       <h3>매일 자동으로: DB 파이프라인 설치</h3>
-      <p className="hint">
-        버튼 한 번으로 연결된 저장소에 Actions 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>), 비밀(<code>CPLANE_TOKEN</code>·<code>DEV_DB_URL</code>)을 넣고
-        워크플로 파일을 PR로 올립니다. PR을 머지하면 매일 dev DB 구조가 올라오고 가린 덤프가 그 저장소에만 남습니다. dev DB 주소는 저장소 공개 키로 봉인해 GitHub에만
-        보내고, Control Plane에는 저장하지 않습니다.
-      </p>
+      {gitlab ? (
+        <p className="hint">
+          버튼 한 번으로 연결된 GitLab 프로젝트에 CI/CD 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>), 가림·보호 변수(<code>CPLANE_TOKEN</code>·
+          <code>DEV_DB_URL</code>), 매일 03:17 파이프라인 일정을 넣고 파이프라인 파일을 MR로 올립니다. MR을 머지하면 매일 dev DB 구조가 올라오고 가린 덤프가 그 프로젝트에만
+          남습니다. dev DB 주소는 GitLab 변수로만 보내고 Control Plane에는 저장하지 않습니다.
+        </p>
+      ) : (
+        <p className="hint">
+          버튼 한 번으로 연결된 저장소에 Actions 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>), 비밀(<code>CPLANE_TOKEN</code>·<code>DEV_DB_URL</code>)을 넣고
+          워크플로 파일을 PR로 올립니다. PR을 머지하면 매일 dev DB 구조가 올라오고 가린 덤프가 그 저장소에만 남습니다. dev DB 주소는 저장소 공개 키로 봉인해 GitHub에만
+          보내고, Control Plane에는 저장하지 않습니다.
+        </p>
+      )}
       {st.isError && <p className="error">{(st.error as Error).message}</p>}
       {s && (
         <ul className="checks" aria-label="설치 상태">
           <li className={s.workflow === "installed" ? "ok" : ""}>
-            워크플로: {WORKFLOW_LABEL[s.workflow]}
+            {gitlab ? "파이프라인 파일" : "워크플로"}: {WORKFLOW_LABEL[s.workflow]}
             {s.pull && (
               <>
                 {" "}
                 · 머지 대기{" "}
                 <a href={s.pull.url} target="_blank" rel="noreferrer">
-                  PR #{s.pull.number}
+                  {prLabel(s.pull.number)}
                 </a>
               </>
             )}
           </li>
+          {gitlab && (
+            <li className={s.schedule?.active ? "ok" : ""}>
+              파이프라인 일정:{" "}
+              {s.schedule ? `${s.schedule.cron} (${s.schedule.timezone})${s.schedule.active ? "" : " · 꺼짐"}${s.schedule.nextRunAt ? ` · 다음 ${new Date(s.schedule.nextRunAt).toLocaleString()}` : ""}` : "없음"}
+            </li>
+          )}
           <li className={s.variables?.CPLANE_API_URL && s.variables?.CPLANE_PROJECT ? "ok" : ""}>
             변수: {s.variables ? (s.variables.CPLANE_API_URL ? `${s.variables.CPLANE_API_URL} · ${s.variables.CPLANE_PROJECT ?? "?"}` : "없음") : "확인 못함"}
             {s.variables?.CP_RUNNER ? ` · 러너 ${s.variables.CP_RUNNER}` : ""}
@@ -296,13 +312,13 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
       >
         <div className="form-rows">
           <label className="lbl" htmlFor="pl-api">
-            Control Plane 주소<small>GitHub Actions 러너에서 닿는 주소</small>
+            Control Plane 주소<small>{gitlab ? "GitLab 러너" : "GitHub Actions 러너"}에서 닿는 주소</small>
           </label>
           <div className="ctl">
             <input id="pl-api" aria-label="Control Plane 주소" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://cp.example.com" />
           </div>
           <label className="lbl" htmlFor="pl-db">
-            dev DB 주소<small>GitHub에만 봉인해 보냄 · 저장 안 함</small>
+            dev DB 주소<small>{gitlab ? "GitLab 가림·보호 변수로만 보냄" : "GitHub에만 봉인해 보냄"} · 저장 안 함</small>
           </label>
           <div className="ctl">
             <input
@@ -319,14 +335,22 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
             러너<small>dev DB에 닿는 PC</small>
           </label>
           <div className="ctl">
-            <select id="pl-runner" aria-label="러너" value={runner} onChange={(e) => setRunner(e.target.value)}>
-              <option value="">GitHub 러너 (ubuntu-latest)</option>
-              <option value="self-hosted">자체 호스팅 (self-hosted)</option>
-              {runner && runner !== "self-hosted" && <option value={runner}>{runner}</option>}
-            </select>
+            {gitlab ? (
+              <input id="pl-runner" aria-label="러너 태그" value={runner} onChange={(e) => setRunner(e.target.value)} placeholder="비우면 GitLab 러너 · 자체 러너면 그 태그 (예: dev-db)" />
+            ) : (
+              <select id="pl-runner" aria-label="러너" value={runner} onChange={(e) => setRunner(e.target.value)}>
+                <option value="">GitHub 러너 (ubuntu-latest)</option>
+                <option value="self-hosted">자체 호스팅 (self-hosted)</option>
+                {runner && runner !== "self-hosted" && <option value={runner}>{runner}</option>}
+              </select>
+            )}
           </div>
           {local && !runner && (
-            <p className="hint full">주소가 localhost이면 GitHub 러너에서는 닿지 않습니다. 이 PC에 자체 호스팅 러너를 두었다면 "자체 호스팅"을 고르세요.</p>
+            <p className="hint full">
+              {gitlab
+                ? "주소가 localhost이면 GitLab 러너에서는 닿지 않습니다. 이 PC에 자체 러너를 두었다면 그 러너의 태그를 적으세요."
+                : '주소가 localhost이면 GitHub 러너에서는 닿지 않습니다. 이 PC에 자체 호스팅 러너를 두었다면 "자체 호스팅"을 고르세요.'}
+            </p>
           )}
           <span className="lbl">CI 토큰</span>
           <div className="ctl">
@@ -346,13 +370,13 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
         <ul className="checks" aria-label="설치 결과" aria-live="polite">
           {install.data.steps.map((x) => (
             <li key={x.step} className={x.ok ? "ok" : "error"}>
-              {STEP_LABEL[x.step]}: {x.detail}
+              {gitlab && x.step === "workflow" ? "파이프라인 파일" : STEP_LABEL[x.step]}: {x.detail}
             </li>
           ))}
           {install.data.pull && (
             <li>
               <a href={install.data.pull.url} target="_blank" rel="noreferrer">
-                PR #{install.data.pull.number} 열기
+                {prLabel(install.data.pull.number)} 열기
               </a>{" "}
               - 머지하면 설치가 끝납니다
             </li>
@@ -391,6 +415,10 @@ function HowTo({ project, me }: { project: Project; me: Member }) {
           <p>
             <a href={`${API_BASE}/tools/db-workflow.yml?project=${encodeURIComponent(project.key)}`} download="control-plane-db.yml">
               워크플로 내려받기 (control-plane-db.yml)
+            </a>{" "}
+            ·{" "}
+            <a href={`${API_BASE}/tools/db-workflow-gitlab.yml?project=${encodeURIComponent(project.key)}`} download="control-plane-db.yml">
+              GitLab 판 (.gitlab/control-plane-db.yml 로 넣고 .gitlab-ci.yml 에서 include)
             </a>{" "}
             ·{" "}
             <a href={`${API_BASE}/tools/cplane.cjs`} download="cplane.cjs">

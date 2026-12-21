@@ -836,6 +836,7 @@ export const AGENT_LABEL: Record<AgentState, string> = {
 
 /** DB 파이프라인 원클릭 설치 */
 export interface DbPipelineStatus {
+  host: "github" | "gitlab";
   repo: string;
   project: string;
   workflow: "installed" | "outdated" | "missing" | "unknown";
@@ -843,11 +844,13 @@ export interface DbPipelineStatus {
   variables: Record<string, string> | null;
   secrets: string[] | null;
   ciToken: { createdAt: string; expiresAt: string; lastUsedAt: string | null } | null;
+  /** GitLab: 파이프라인 일정 */
+  schedule?: { cron: string; timezone: string; nextRunAt: string | null; active: boolean } | null;
   problems: string[];
 }
 export interface DbPipelineResult {
   ok: boolean;
-  steps: { step: "variables" | "dev_db_url" | "ci_token" | "workflow"; ok: boolean; detail: string }[];
+  steps: { step: "variables" | "dev_db_url" | "ci_token" | "schedule" | "workflow"; ok: boolean; detail: string }[];
   pull: { number: number; url: string } | null;
   repo: string;
 }

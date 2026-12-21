@@ -4,7 +4,7 @@
  * control-plane/claude-kit 브랜치에 커밋 하나로 올리고 PR 을 연다. 머지는 사람이 한다.
  * 권한: 보기·넣기 모두 repo.manage (팀장).
  */
-import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, modulesFor, plan, PROJECT_FILE, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
+import { changes, detect, GITLAB_DB_FILE, installedVersion, KIT_VERSION, type KitModule, MODULES, modulesFor, plan, PROJECT_FILE, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import type { GithubAppClient } from "../github/app-client.js";
@@ -78,7 +78,7 @@ export class KitService {
     const head = await gh.branchSha(link.defaultBranch);
     const all = { ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] };
     // 두 곳(GitHub·GitLab)의 키트 파일과, GitLab 이 CODEOWNERS 를 찾는 곳
-    const want = new Set([...PROBE, ...plan(all, () => null).map((f) => f.path), ...plan(all, () => null, undefined, "gitlab").map((f) => f.path), "CODEOWNERS", "docs/CODEOWNERS"]);
+    const want = new Set([...PROBE, ...plan(all, () => null).map((f) => f.path), ...plan(all, () => null, undefined, "gitlab").map((f) => f.path), "CODEOWNERS", "docs/CODEOWNERS", GITLAB_DB_FILE]);
     const first = await gh.treeOf(head, { paths: want, dirs: LIST_DIRS });
     const files = new Map(first.files);
     const dirs = new Set(first.dirs);

@@ -80,4 +80,29 @@ test("GitLab 연결 → 보호 브랜치 → 키트 MR 버튼 → 티켓 draft �
   const branches = Object.keys(gl.state.projects.find((p) => p.id === 42)!.branches);
   expect(branches.some((b) => b.startsWith(`draft/${key}-1`))).toBe(true);
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/gitlab-ticket.png`, fullPage: false });
+
+  // DB 탭: GitLab 이면 CI/CD 변수·파이프라인 일정·MR 로 설치
+  await page.getByRole("button", { name: "DB", exact: true }).click();
+  const pipe = page.getByRole("region", { name: "DB 파이프라인 설치" });
+  await expect(pipe).toContainText("CI/CD 변수");
+  await expect(pipe.getByRole("list", { name: "설치 상태" })).toContainText("파이프라인 파일: 아직 없음");
+  await expect(pipe.getByRole("list", { name: "설치 상태" })).toContainText("파이프라인 일정: 없음");
+  await expect(pipe).toContainText("GitLab 러너에서 닿는 주소");
+  await pipe.getByLabel("Control Plane 주소").fill("https://cp.example.test");
+  await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eSecretPw@db.internal:5432/app");
+  await pipe.getByLabel("러너 태그").fill("dev-db");
+  await pipe.getByRole("button", { name: "설치", exact: true }).click();
+  const result = pipe.getByRole("list", { name: "설치 결과" });
+  await expect(result).toContainText("파이프라인 일정: \"Control Plane DB\" 일정을 만들었습니다");
+  await expect(result.getByRole("link", { name: /^MR !\d+ 열기$/ })).toBeVisible();
+  await expect(result).toContainText(/파이프라인 파일: MR !\d+을 열었습니다/);
+  await expect(pipe.getByRole("list", { name: "설치 상태" })).toContainText("17 3 * * * (Asia/Seoul)");
+  await expect(page.locator("body")).not.toContainText("E2eSecretPw");
+  const shop = gl.state.projects.find((p) => p.id === 42)!;
+  expect(shop.variables.find((v) => v.key === "DEV_DB_URL")).toMatchObject({ masked: true, protected: true });
+  expect(shop.variables.find((v) => v.key === "CP_RUNNER")?.value).toBe("dev-db");
+  if (process.env.SHOT_DIR) {
+    await pipe.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/gitlab-db-pipeline.png`, fullPage: false });
+  }
 });

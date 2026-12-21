@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { changes, ciWorkflow, detect, gitlabCi, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
+import { changes, ciWorkflow, detect, GITLAB_DB_INCLUDE, gitlabCi, withDbInclude, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 /** 파일 묶음 → [읽기, 목록(하위 폴더는 끝에 /)] */
@@ -308,11 +308,15 @@ describe("짐작과 계획", () => {
     const ci = files.find((f) => f.path === ".gitlab-ci.yml")!.text;
     expect(ci).toContain('    - if: $CI_PIPELINE_SOURCE == "merge_request_event"');
     expect(ci).toContain("    on_new_commit: interruptible");
-    expect(ci).toMatch(/^typecheck:\n  # 타입 검사\n  image: "node:22"\n[\s\S]*?    - "npm install -g corepack && corepack enable"\n    - "pnpm install --frozen-lockfile"\n  script:\n    - "pnpm run typecheck"/m);
+    expect(ci).toMatch(/^typecheck:\n  # 타입 검사\n  extends: \.cp-check\n  image: "node:22"\n[\s\S]*?    - "npm install -g corepack && corepack enable"\n    - "pnpm install --frozen-lockfile"\n  script:\n    - "pnpm run typecheck"/m);
     expect(ci).toMatch(/^test:\n[\s\S]*?    TZ: "Asia\/Seoul"/m);
     // 폴더별: infra 는 Terraform 이미지(entrypoint 비움)에서 cd 하고
-    expect(ci).toMatch(/^infra-lint:\n  # infra 린트\n  image:\n    name: "hashicorp\/terraform:latest"\n    entrypoint: \[""\]\n[\s\S]*?    - cd "infra"/m);
+    expect(ci).toMatch(/^infra-lint:\n  # infra 린트\n  extends: \.cp-check\n  image:\n    name: "hashicorp\/terraform:latest"\n    entrypoint: \[""\]\n[\s\S]*?    - cd "infra"/m);
     expect(ci).toContain('    - "hadolint --failure-threshold error Dockerfile"');
+    // 일정·기본 브랜치 push 파이프라인은 열어 두고, 검사 작업은 MR·손으로 돌릴 때만
+    expect(ci).toContain('    - if: $CI_PIPELINE_SOURCE == "schedule"');
+    expect(ci).toContain('.cp-check:\n  rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n    - if: $CI_PIPELINE_SOURCE == "web" && $CP_DB_PIPELINE != "1"');
+    expect(ci).not.toContain("include:");
     expect(modulesFor("gitlab").ci.label).toBe("GitLab CI");
     expect(modulesFor("github").ci.label).toBe("GitHub Actions CI");
 
@@ -325,6 +329,11 @@ describe("짐작과 계획", () => {
     // 키트가 넣은 것은 고친다
     const [r3, l3] = tree({ ...repo, ".gitlab-ci.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
     expect(plan({ ...o, modules: ["ci"] }, r3, l3, "gitlab").find((f) => f.path === ".gitlab-ci.yml")).toMatchObject({ action: "update" });
+    // DB 파이프라인이 키트 .gitlab-ci.yml 끝에 include 를 붙였으면, 키트를 다시 넣어도 그대로 (같은 글)
+    const kitCi = gitlabCi(o);
+    const [r4, l4] = tree({ ...repo, ".gitlab-ci.yml": withDbInclude(kitCi), ".gitlab/control-plane-db.yml": "x" });
+    expect(plan({ ...o, modules: ["ci"] }, r4, l4, "gitlab").find((f) => f.path === ".gitlab-ci.yml")).toMatchObject({ action: "same" });
+    expect(withDbInclude(kitCi).endsWith(`\n\n${GITLAB_DB_INCLUDE}`)).toBe(true);
   });
 
   it("GitLab CI: 언어마다 이미지와 준비 명령, Xcode 는 macOS 러너 태그", () => {

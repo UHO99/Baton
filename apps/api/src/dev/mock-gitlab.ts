@@ -35,6 +35,8 @@ interface Project {
   approvalRules: { id: number; name: string; approvals_required: number; protected_branch_ids: number[] }[];
   hooks: { id: number; url: string; token: string; push_events: boolean; merge_requests_events: boolean }[];
   deployTokens: { id: number; username: string; token: string; scopes: string[]; expires_at: string }[];
+  variables: { key: string; value: string; masked: boolean; hidden: boolean; protected: boolean; raw: boolean }[];
+  schedules: { id: number; description: string; ref: string; cron: string; cron_timezone: string; active: boolean; next_run_at: string; variables: { key: string; value: string }[] }[];
 }
 export interface MockGitlabState {
   projects: Project[];
@@ -48,12 +50,14 @@ export interface MockGitlabState {
   treePageSize: number;
   /** 받은 요청 (방법 경로) */
   log: string[];
+  /** 예전 GitLab 처럼 가릴 수 있는 글자를 좁힌다 (Base64·@:.~ 만, 8자 이상) */
+  strictMask: boolean;
 }
 
 export async function startMockGitlab(port = 0): Promise<{ url: string; close: () => Promise<void>; server: Server; state: MockGitlabState }> {
   const sha = () => randomBytes(20).toString("hex");
   const blobSha = (b64: string) => createHash("sha1").update(`blob:${b64}`).digest("hex");
-  const state: MockGitlabState = { projects: [], commits: {}, blobs: {}, premium: false, rejectLocalHooks: false, treePageSize: 100, log: [] };
+  const state: MockGitlabState = { projects: [], commits: {}, blobs: {}, premium: false, rejectLocalHooks: false, treePageSize: 100, log: [], strictMask: false };
   let ids = 100;
   let url = "";
 
@@ -74,8 +78,8 @@ export async function startMockGitlab(port = 0): Promise<{ url: string; close: (
   };
   const init = commit(textFiles({ "README.md": "# shop\n", "screens/cart.md": "장바구니\n", "package.json": '{"name":"shop","scripts":{"test":"vitest"}}\n' }), [], "init");
   state.projects.push(
-    { id: 42, path: "team/shop", branches: { main: init }, defaultBranch: "main", mrs: [], protected: { main: { id: 1, push: 40, merge: 40, allow_force_push: false } }, approvalRules: [], hooks: [], deployTokens: [] },
-    { id: 43, path: "team/empty", branches: {}, defaultBranch: null, mrs: [], protected: {}, approvalRules: [], hooks: [], deployTokens: [] },
+    { id: 42, path: "team/shop", branches: { main: init }, defaultBranch: "main", mrs: [], protected: { main: { id: 1, push: 40, merge: 40, allow_force_push: false } }, approvalRules: [], hooks: [], deployTokens: [], variables: [], schedules: [] },
+    { id: 43, path: "team/empty", branches: {}, defaultBranch: null, mrs: [], protected: {}, approvalRules: [], hooks: [], deployTokens: [], variables: [], schedules: [] },
   );
 
   const ancestors = (c: string) => {
@@ -345,6 +349,64 @@ export async function startMockGitlab(port = 0): Promise<{ url: string; close: (
         if (!maintainer) return forbid();
         p.hooks = p.hooks.filter((h) => h.id !== Number(r![1]));
         return send(res, 204);
+      }
+
+      // 파일 글
+      r = /^\/repository\/files\/([^/]+)\/raw$/.exec(rest);
+      if (r && M === "GET") {
+        const c = resolve(p, u.searchParams.get("ref") ?? "");
+        const f = c ? state.commits[c]!.files[decodeURIComponent(r[1]!)] : undefined;
+        if (!f) return send(res, 404, { message: "404 File Not Found" });
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+        return res.end(Buffer.from(state.blobs[f.blob]!, "base64"));
+      }
+
+      // CI/CD 변수 (Maintainer 만)
+      const varView = (v: Project["variables"][number]) => ({ key: v.key, value: v.hidden ? null : v.value, masked: v.masked, hidden: v.hidden, protected: v.protected, raw: v.raw, variable_type: "env_var", environment_scope: "*" });
+      const maskOk = (v: string) => !state.strictMask || (v.length >= 8 && /^[A-Za-z0-9+/=@:.~_-]+$/.test(v));
+      if (rest === "/variables" && (M === "GET" || M === "POST")) {
+        if (!maintainer) return forbid();
+        if (M === "GET") return send(res, 200, p.variables.map(varView));
+        const b = await body(req);
+        if (p.variables.some((v) => v.key === b.key)) return send(res, 400, { message: { key: [`(${b.key}) has already been taken`] } });
+        const masked = !!b.masked || !!b.masked_and_hidden;
+        if (masked && !maskOk(b.value)) return send(res, 400, { message: { value: ["is invalid"] } });
+        const v = { key: b.key, value: b.value, masked, hidden: !!b.masked_and_hidden, protected: !!b.protected, raw: b.raw !== false };
+        p.variables.push(v);
+        return send(res, 201, varView(v));
+      }
+      r = /^\/variables\/([A-Za-z0-9_]+)$/.exec(rest);
+      if (r && (M === "PUT" || M === "DELETE")) {
+        if (!maintainer) return forbid();
+        const v = p.variables.find((x) => x.key === r![1]);
+        if (!v) return send(res, 404, { message: "404 Variable Not Found" });
+        if (M === "DELETE") {
+          p.variables = p.variables.filter((x) => x !== v);
+          return send(res, 204);
+        }
+        const b = await body(req);
+        if ((b.masked ?? v.masked) && !maskOk(b.value)) return send(res, 400, { message: { value: ["is invalid"] } });
+        Object.assign(v, { value: b.value, ...(b.masked !== undefined ? { masked: !!b.masked } : {}), ...(b.protected !== undefined ? { protected: !!b.protected } : {}), ...(b.raw !== undefined ? { raw: !!b.raw } : {}) });
+        return send(res, 200, varView(v));
+      }
+
+      // 파이프라인 일정
+      if (rest === "/pipeline_schedules" && M === "GET") return send(res, 200, p.schedules.map(({ variables: _v, ...s }) => s));
+      if (rest === "/pipeline_schedules" && M === "POST") {
+        if (!maintainer) return forbid();
+        const b = await body(req);
+        const s = { id: ++ids, description: b.description, ref: b.ref, cron: b.cron, cron_timezone: b.cron_timezone ?? "UTC", active: b.active !== false, next_run_at: new Date(Date.now() + 86_400_000).toISOString(), variables: [] };
+        p.schedules.push(s);
+        return send(res, 201, s);
+      }
+      r = /^\/pipeline_schedules\/(\d+)\/variables$/.exec(rest);
+      if (r && M === "POST") {
+        if (!maintainer) return forbid();
+        const s = p.schedules.find((x) => x.id === Number(r![1]));
+        if (!s) return send(res, 404, { message: "404 Not found" });
+        const b = await body(req);
+        s.variables.push({ key: b.key, value: b.value });
+        return send(res, 201, { key: b.key, value: b.value, variable_type: "env_var" });
       }
 
       // 배포 토큰

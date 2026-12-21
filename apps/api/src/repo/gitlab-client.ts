@@ -331,4 +331,79 @@ export class GitlabClient {
       expires_at: expiresAt.toISOString(),
     });
   }
+
+  /** 브랜치의 파일 글 (없으면 null) */
+  async fileAt(pid: number, path: string, ref: string): Promise<string | null> {
+    try {
+      const res = await this.raw("GET", `${this.p(pid)}/repository/files/${enc(path)}/raw?ref=${enc(ref)}`);
+      return await res.text();
+    } catch (e) {
+      if (e instanceof GitlabError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  /** CI/CD 변수: 이름 → 값 (가린·숨긴 변수는 값을 쓰지 않는다) */
+  async variables(pid: number): Promise<{ key: string; value: string | null; masked: boolean; protected: boolean }[]> {
+    const out: { key: string; value: string | null; masked: boolean; protected: boolean }[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const r = await this.req<{ key: string; value?: string | null; masked?: boolean; hidden?: boolean; protected?: boolean }[]>("GET", `${this.p(pid)}/variables?per_page=100&page=${page}`);
+      for (const v of r) out.push({ key: v.key, value: v.masked || v.hidden ? null : (v.value ?? null), masked: !!v.masked, protected: !!v.protected });
+      if (r.length < 100) break;
+    }
+    return out;
+  }
+
+  /**
+   * 변수를 넣거나 고친다. secret 이면 가리고(숨기고) 보호한다.
+   * 예전 GitLab 은 가릴 수 있는 글자가 정해져 있어 가리기를 거절하면, 가리지 않고 보호만 해서 넣고 masked:false 를 돌려준다
+   */
+  async putVariable(pid: number, key: string, value: string, opts: { secret?: boolean } = {}): Promise<{ masked: boolean }> {
+    const exists = (await this.variables(pid)).find((v) => v.key === key);
+    const base = { value, raw: true, protected: !!opts.secret };
+    const send = (masked: boolean) =>
+      exists
+        ? this.req("PUT", `${this.p(pid)}/variables/${enc(key)}`, { ...base, masked })
+        : this.req("POST", `${this.p(pid)}/variables`, { key, ...base, masked, ...(masked ? { masked_and_hidden: true } : {}) });
+    if (!opts.secret) {
+      await send(false);
+      return { masked: false };
+    }
+    try {
+      await send(true);
+      return { masked: true };
+    } catch (e) {
+      if (!(e instanceof GitlabError) || e.status !== 400 || !/mask|invalid/i.test(e.message)) throw e;
+      await send(false);
+      return { masked: false };
+    }
+  }
+
+  async deleteVariable(pid: number, key: string) {
+    try {
+      await this.req("DELETE", `${this.p(pid)}/variables/${enc(key)}`);
+    } catch (e) {
+      if (!(e instanceof GitlabError) || e.status !== 404) throw e;
+    }
+  }
+
+  schedules(pid: number) {
+    return this.req<{ id: number; description: string; ref: string; cron: string; cron_timezone: string; next_run_at: string | null; active: boolean }[]>(
+      "GET",
+      `${this.p(pid)}/pipeline_schedules?per_page=100`,
+    );
+  }
+
+  /** 파이프라인 일정을 만들고 변수를 붙인다 */
+  async createSchedule(pid: number, input: { description: string; ref: string; cron: string; timezone: string; variables: Record<string, string> }) {
+    const s = await this.req<{ id: number; next_run_at: string | null }>("POST", `${this.p(pid)}/pipeline_schedules`, {
+      description: input.description,
+      ref: input.ref,
+      cron: input.cron,
+      cron_timezone: input.timezone,
+      active: true,
+    });
+    for (const [key, value] of Object.entries(input.variables)) await this.req("POST", `${this.p(pid)}/pipeline_schedules/${s.id}/variables`, { key, value });
+    return s;
+  }
 }

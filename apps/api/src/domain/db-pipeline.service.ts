@@ -6,6 +6,12 @@
  *   3) 워크플로 파일 .github/workflows/control-plane-db.yml 을 새 브랜치에 넣고 PR을 연다
  *      (기본 브랜치는 보호 규칙상 PR·승인을 거쳐야 하므로 직접 넣지 않는다. 팀장이 PR을 머지하면 끝)
  * 를 넣는다. GitHub App에 권한이 모자라면 무엇을 켜야 하는지 알려 준다.
+ *
+ * GitLab 저장소면 (액세스 토큰으로):
+ *   1) CI/CD 변수 CPLANE_API_URL · CPLANE_PROJECT · (선택) CP_RUNNER(러너 태그)
+ *   2) 가림·보호 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
+ *   3) 파이프라인 일정 "Control Plane DB" (매일 03:17 한국 시간, CP_DB_PIPELINE=1)
+ *   4) .gitlab/control-plane-db.yml 과 .gitlab-ci.yml 의 include 를 새 브랜치에 넣고 MR
  */
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -13,8 +19,11 @@ import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { AuthService } from "../auth/auth.service.js";
 import type { Db } from "../db/client.js";
-import { apiTokens, projects, repoLinks } from "../db/schema.js";
+import { GITLAB_DB_FILE, GITLAB_DB_INCLUDE, withDbInclude } from "@cp/kit";
+import { apiTokens, gitlabLinks, projects, repoLinks } from "../db/schema.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
+import { GitlabError } from "../repo/gitlab-client.js";
+import { gitlabClientOf, gitlabHost } from "../repo/host.js";
 import { type Actor, require } from "./access.js";
 import { invalid, notFound } from "./errors.js";
 
@@ -25,11 +34,18 @@ export const CI_TOKEN_NAME = "ci-db (Control Plane 자동)";
 /** App에 있어야 하는 권한 (설치 화면에서 수락해야 쓸 수 있다) */
 export const PIPELINE_PERMISSIONS = "Contents·Pull requests·Workflows·Secrets·Variables (모두 Read and write)";
 
-export function workflowTemplate(projectKey: string): string {
-  const p = process.env.CP_DB_WORKFLOW_PATH ?? fileURLToPath(new URL("../../../../docs/db-pipeline-workflow.yml", import.meta.url));
+export function workflowTemplate(projectKey: string, host: "github" | "gitlab" = "github"): string {
+  const p =
+    host === "gitlab"
+      ? (process.env.CP_DB_GITLAB_PATH ?? fileURLToPath(new URL("../../../../docs/db-pipeline-gitlab.yml", import.meta.url)))
+      : (process.env.CP_DB_WORKFLOW_PATH ?? fileURLToPath(new URL("../../../../docs/db-pipeline-workflow.yml", import.meta.url)));
   if (!existsSync(p)) throw notFound("워크플로 예시 파일이 없습니다");
   return readFileSync(p, "utf8").replaceAll("__PROJECT__", projectKey);
 }
+
+export const SCHEDULE_NAME = "Control Plane DB";
+/** 비밀로 넣는 변수 (가림·보호) */
+const SECRET_KEYS = ["CPLANE_TOKEN", "DEV_DB_URL"];
 
 export const InstallBody = z.object({
   apiUrl: z
@@ -43,7 +59,7 @@ export const InstallBody = z.object({
     .string()
     .trim()
     .max(2000)
-    .refine((u) => !/^sqlite:/i.test(u), "SQLite 파일은 GitHub Actions 에서 닿지 않습니다. 내 PC 에서 cplane db snapshot --url sqlite:… 로 올리세요")
+    .refine((u) => !/^sqlite:/i.test(u), "SQLite 파일은 CI(GitHub Actions·GitLab CI) 에서 닿지 않습니다. 내 PC 에서 cplane db snapshot --url sqlite:… 로 올리세요")
     .refine((u) => u === "" || /^sqlite:/i.test(u) || /^(postgres(ql)?|mysql|mariadb):\/\//.test(u), "dev DB 주소는 postgres:// 또는 mysql:// 로 시작해야 합니다")
     .optional(),
   /** 자체 호스팅 러너 라벨. 빈 문자열이면 변수를 지워 GitHub 러너(ubuntu-latest)를 쓴다. 생략하면 그대로 */
@@ -57,7 +73,20 @@ export const InstallBody = z.object({
   rotateToken: z.boolean().default(false),
 });
 
-type Step = { step: "variables" | "dev_db_url" | "ci_token" | "workflow"; ok: boolean; detail: string };
+type Step = { step: "variables" | "dev_db_url" | "ci_token" | "schedule" | "workflow"; ok: boolean; detail: string };
+type Status = {
+  host: "github" | "gitlab";
+  repo: string;
+  project: string;
+  workflow: "installed" | "outdated" | "missing" | "unknown";
+  pull: { number: number; url: string } | null;
+  variables: Record<string, string> | null;
+  secrets: string[] | null;
+  ciToken: { createdAt: string; expiresAt: string; lastUsedAt: string | null } | null;
+  /** GitLab: 파이프라인 일정 */
+  schedule?: { cron: string; timezone: string; nextRunAt: string | null; active: boolean } | null;
+  problems: string[];
+};
 
 export class DbPipelineService {
   constructor(
@@ -66,16 +95,25 @@ export class DbPipelineService {
     private readonly auth: AuthService,
   ) {}
 
+  private async gitlabLink(actor: Actor) {
+    const [gl] = await this.db.select().from(gitlabLinks).where(eq(gitlabLinks.projectId, actor.projectId));
+    return gl ?? null;
+  }
+
   private async ctx(actor: Actor) {
-    if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
-    if (!link) throw invalid("먼저 설정 → GitHub 저장소에서 저장소를 연결하세요");
+    if (!link) throw invalid("먼저 설정 → 저장소에서 GitHub 또는 GitLab 저장소를 연결하세요");
+    if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
     const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, actor.projectId));
     return { gh: this.gh, link, key: p!.key, ids: [link.installationId, link.repoId, link.fullName] as const };
   }
 
   /** GitHub 오류를 사람이 할 일로 */
   private why(e: unknown): string {
+    if (e instanceof GitlabError) {
+      if (e.status === 401 || e.status === 403) return `GitLab 이 거부했습니다 (${e.message}). 액세스 토큰의 역할이 Maintainer 이상이고 범위가 api 인지 확인하세요 (CI/CD 변수·파이프라인 일정은 Maintainer 가 필요합니다)`;
+      return `GitLab 오류 ${e.status}: ${e.message}`;
+    }
     if (e instanceof GithubError) {
       if (e.status === 422 && /not granted/i.test(e.message)) return `GitHub App에 권한이 없습니다. App 설정 → Permissions에서 ${PIPELINE_PERMISSIONS}를 켜고, 설치 화면에서 새 권한을 수락하세요`;
       if (e.status === 403) return `GitHub이 거부했습니다 (${e.message}). App 권한(${PIPELINE_PERMISSIONS})과 설치 수락을 확인하세요`;
@@ -85,19 +123,12 @@ export class DbPipelineService {
   }
 
   /** 지금 상태: 워크플로가 기본 브랜치에 있는지, PR, 변수, 비밀 이름 (값은 볼 수 없다) */
-  async status(actor: Actor) {
+  async status(actor: Actor): Promise<Status> {
     require(actor, "repo.manage");
+    const gl = await this.gitlabLink(actor);
+    if (gl) return this.statusGitlab(actor, gl);
     const { gh, link, key, ids } = await this.ctx(actor);
-    const out: {
-      repo: string;
-      project: string;
-      workflow: "installed" | "outdated" | "missing" | "unknown";
-      pull: { number: number; url: string } | null;
-      variables: Record<string, string> | null;
-      secrets: string[] | null;
-      ciToken: { createdAt: string; expiresAt: string; lastUsedAt: string | null } | null;
-      problems: string[];
-    } = { repo: link.fullName, project: key, workflow: "unknown", pull: null, variables: null, secrets: null, ciToken: null, problems: [] };
+    const out: Status = { host: "github", repo: link.fullName, project: key, workflow: "unknown", pull: null, variables: null, secrets: null, ciToken: null, problems: [] };
     const want = workflowTemplate(key);
     try {
       const f = await gh.fileAt(...ids, WORKFLOW_PATH, link.defaultBranch);
@@ -120,16 +151,197 @@ export class DbPipelineService {
     } catch (e) {
       out.problems.push(`비밀: ${this.why(e)}`);
     }
+    out.ciToken = await this.ciTokenInfo(actor, link.fullName);
+    return out;
+  }
+
+  private async ciTokenInfo(actor: Actor, repo: string) {
     const [tok] = await this.db
       .select({ createdAt: apiTokens.createdAt, expiresAt: apiTokens.expiresAt, lastUsedAt: apiTokens.lastUsedAt })
       .from(apiTokens)
-      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, `${CI_TOKEN_NAME} ${link.fullName}`), isNull(apiTokens.revokedAt)));
-    if (tok) out.ciToken = { createdAt: tok.createdAt.toISOString(), expiresAt: tok.expiresAt.toISOString(), lastUsedAt: tok.lastUsedAt?.toISOString() ?? null };
+      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, `${CI_TOKEN_NAME} ${repo}`), isNull(apiTokens.revokedAt)));
+    return tok ? { createdAt: tok.createdAt.toISOString(), expiresAt: tok.expiresAt.toISOString(), lastUsedAt: tok.lastUsedAt?.toISOString() ?? null } : null;
+  }
+
+  private async projectKey(actor: Actor) {
+    const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, actor.projectId));
+    return p!.key;
+  }
+
+  /** GitLab: .gitlab-ci.yml 이 DB 파이프라인 파일을 불러오는지 */
+  private static includes(ci: string | null) {
+    return !!ci && new RegExp(`^\\s*-\\s*(local:\\s*)?["']?/?${GITLAB_DB_FILE.replace(/[.]/g, "\\.")}["']?\\s*$`, "m").test(ci);
+  }
+
+  private async statusGitlab(actor: Actor, link: typeof gitlabLinks.$inferSelect): Promise<Status> {
+    const gl = gitlabClientOf(link);
+    const pid = link.glProjectId;
+    const key = await this.projectKey(actor);
+    const out: Status = { host: "gitlab", repo: link.fullName, project: key, workflow: "unknown", pull: null, variables: null, secrets: null, ciToken: null, schedule: null, problems: [] };
+    try {
+      const [f, ci] = await Promise.all([gl.fileAt(pid, GITLAB_DB_FILE, link.defaultBranch), gl.fileAt(pid, ".gitlab-ci.yml", link.defaultBranch)]);
+      out.workflow = !f ? "missing" : f === workflowTemplate(key, "gitlab") && DbPipelineService.includes(ci) ? "installed" : "outdated";
+      if (f && !DbPipelineService.includes(ci)) out.problems.push(`.gitlab-ci.yml 이 ${GITLAB_DB_FILE} 를 불러오지 않습니다 (include 가 필요합니다)`);
+    } catch (e) {
+      out.problems.push(`파이프라인 파일: ${this.why(e)}`);
+    }
+    try {
+      out.pull = await gitlabHost(link, gl).findPull(PIPELINE_BRANCH, link.defaultBranch);
+    } catch {
+      /* MR 을 못 읽어도 나머지는 보여 준다 */
+    }
+    try {
+      const vars = await gl.variables(pid);
+      out.variables = Object.fromEntries(vars.filter((v) => !SECRET_KEYS.includes(v.key) && v.value !== null).map((v) => [v.key, v.value!]));
+      out.secrets = vars.filter((v) => SECRET_KEYS.includes(v.key)).map((v) => v.key);
+      const plain = vars.filter((v) => SECRET_KEYS.includes(v.key) && !v.masked).map((v) => v.key);
+      if (plain.length) out.problems.push(`${plain.join("·")} 가 가려지지 않았습니다 (이 GitLab 이 그 값을 가리지 못함). 작업 기록에 나오지 않게 cplane 은 값을 출력하지 않습니다`);
+    } catch (e) {
+      out.problems.push(`변수: ${this.why(e)}`);
+    }
+    try {
+      const s = (await gl.schedules(pid)).find((x) => x.description === SCHEDULE_NAME);
+      out.schedule = s ? { cron: s.cron, timezone: s.cron_timezone, nextRunAt: s.next_run_at, active: s.active } : null;
+    } catch (e) {
+      out.problems.push(`파이프라인 일정: ${this.why(e)}`);
+    }
+    out.ciToken = await this.ciTokenInfo(actor, link.fullName);
     return out;
+  }
+
+  private async installGitlab(actor: Actor, link: typeof gitlabLinks.$inferSelect, input: z.infer<typeof InstallBody>) {
+    const gl = gitlabClientOf(link);
+    const host = gitlabHost(link, gl);
+    const pid = link.glProjectId;
+    const key = await this.projectKey(actor);
+    const steps: Step[] = [];
+    let pull: { number: number; url: string; created: boolean } | null = null;
+
+    // 1) 변수
+    try {
+      await gl.putVariable(pid, "CPLANE_API_URL", input.apiUrl);
+      await gl.putVariable(pid, "CPLANE_PROJECT", key);
+      if (input.runner) await gl.putVariable(pid, "CP_RUNNER", input.runner);
+      else if (input.runner === "") await gl.deleteVariable(pid, "CP_RUNNER");
+      steps.push({ step: "variables", ok: true, detail: `CPLANE_API_URL=${input.apiUrl} · CPLANE_PROJECT=${key}${input.runner ? ` · CP_RUNNER=${input.runner}` : input.runner === "" ? " · CP_RUNNER 지움(GitLab 러너)" : ""}` });
+    } catch (e) {
+      steps.push({ step: "variables", ok: false, detail: this.why(e) });
+    }
+    const maskNote = (m: { masked: boolean }) => (m.masked ? "가림·보호 변수" : "보호 변수. 이 GitLab 이 값을 가리지 못해 가림은 못 켬");
+
+    // 2) DEV_DB_URL (받은 값은 저장하지 않는다)
+    if (input.devDbUrl) {
+      try {
+        const m = await gl.putVariable(pid, "DEV_DB_URL", input.devDbUrl, { secret: true });
+        steps.push({ step: "dev_db_url", ok: true, detail: `DEV_DB_URL 을 넣었습니다 (${maskNote(m)}, Control Plane에는 저장하지 않음)` });
+      } catch (e) {
+        steps.push({ step: "dev_db_url", ok: false, detail: this.why(e) });
+      }
+    }
+
+    // 3) CI 토큰
+    const tokenName = `${CI_TOKEN_NAME} ${link.fullName}`;
+    const old = await this.db
+      .select({ id: apiTokens.id })
+      .from(apiTokens)
+      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, tokenName), isNull(apiTokens.revokedAt)));
+    let hasSecret = false;
+    try {
+      hasSecret = (await gl.variables(pid)).some((v) => v.key === "CPLANE_TOKEN");
+    } catch {
+      /* 권한이 없으면 아래 넣기에서 알려 준다 */
+    }
+    if (input.rotateToken || !hasSecret || !old.length) {
+      const t = await this.auth.createApiToken(actor.userId, tokenName, 180);
+      try {
+        const m = await gl.putVariable(pid, "CPLANE_TOKEN", t.token, { secret: true });
+        for (const o of old) await this.auth.revokeApiToken(actor.userId, { id: o.id }).catch(() => undefined);
+        steps.push({ step: "ci_token", ok: true, detail: `CPLANE_TOKEN 을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일, ${maskNote(m)}${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
+      } catch (e) {
+        await this.auth.revokeApiToken(actor.userId, { id: t.id }).catch(() => undefined);
+        steps.push({ step: "ci_token", ok: false, detail: this.why(e) });
+      }
+    } else {
+      steps.push({ step: "ci_token", ok: true, detail: "CPLANE_TOKEN 이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
+    }
+
+    // 4) 파이프라인 일정
+    try {
+      const s = (await gl.schedules(pid)).find((x) => x.description === SCHEDULE_NAME);
+      if (s) steps.push({ step: "schedule", ok: true, detail: `"${SCHEDULE_NAME}" 일정이 이미 있습니다 (${s.cron} ${s.cron_timezone})` });
+      else {
+        await gl.createSchedule(pid, { description: SCHEDULE_NAME, ref: link.defaultBranch, cron: "17 3 * * *", timezone: "Asia/Seoul", variables: { CP_DB_PIPELINE: "1" } });
+        steps.push({ step: "schedule", ok: true, detail: `"${SCHEDULE_NAME}" 일정을 만들었습니다 (매일 03:17 한국 시간, ${link.defaultBranch})` });
+      }
+    } catch (e) {
+      steps.push({ step: "schedule", ok: false, detail: this.why(e) });
+    }
+
+    // 5) 파이프라인 파일과 include: 새 브랜치에 넣고 MR
+    try {
+      const want = workflowTemplate(key, "gitlab");
+      const [cur, ci] = await Promise.all([gl.fileAt(pid, GITLAB_DB_FILE, link.defaultBranch), gl.fileAt(pid, ".gitlab-ci.yml", link.defaultBranch)]);
+      const included = DbPipelineService.includes(ci);
+      // include 를 붙일 수 없는 .gitlab-ci.yml (이미 include: 가 있음) 은 손대지 않고 알린다
+      const manualInclude = !included && ci !== null && /^include\s*:/m.test(ci);
+      const nextCi = included || manualInclude ? null : ci === null ? GITLAB_DB_INCLUDE : withDbInclude(ci);
+      const blocked = ci !== null && !ci.includes("Control Plane 키트") && /^workflow\s*:/m.test(ci) && !/schedule/.test(ci);
+      if (cur === want && !nextCi) {
+        steps.push({
+          step: "workflow",
+          ok: !manualInclude,
+          detail: manualInclude ? `${GITLAB_DB_FILE} 는 있지만 .gitlab-ci.yml 의 include: 아래에 "- local: ${GITLAB_DB_FILE}" 를 직접 더해야 합니다` : `${GITLAB_DB_FILE} 가 이미 ${link.defaultBranch}에 있습니다`,
+        });
+      } else {
+        const base = await host.branchSha(link.defaultBranch);
+        await host.createBranch(PIPELINE_BRANCH, base);
+        const head = await host.branchSha(PIPELINE_BRANCH);
+        const [onBranch, ciOnBranch] = await Promise.all([gl.fileAt(pid, GITLAB_DB_FILE, PIPELINE_BRANCH), gl.fileAt(pid, ".gitlab-ci.yml", PIPELINE_BRANCH)]);
+        const changes = [
+          ...(onBranch !== want ? [{ path: GITLAB_DB_FILE, contentBase64: Buffer.from(want).toString("base64") }] : []),
+          ...(nextCi && !DbPipelineService.includes(ciOnBranch) ? [{ path: ".gitlab-ci.yml", contentBase64: Buffer.from(ciOnBranch === null ? GITLAB_DB_INCLUDE : withDbInclude(ciOnBranch)).toString("base64") }] : []),
+        ];
+        if (changes.length)
+          await host.commitChanges({
+            branch: PIPELINE_BRANCH,
+            baseSha: head,
+            base: await host.treeOf(head),
+            message: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+            author: { name: "Control Plane", email: "control-plane@users.noreply.gitlab.com" },
+            changes,
+          });
+        pull = await host.openPull({
+          head: PIPELINE_BRANCH,
+          base: link.defaultBranch,
+          title: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+          body: [
+            "Control Plane이 만든 MR입니다. 머지하면 매일 03:17(한국 시간, 파이프라인 일정)과 기본 브랜치의 마이그레이션 변경 때:",
+            "1. dev DB 구조(데이터 없음)를 Control Plane에 올리고 (ERD·드리프트 기준)",
+            "2. 개인정보를 가린 덤프를 이 프로젝트의 작업 아티팩트로만 3일 남깁니다 (Developer 이상만 받음).",
+            "",
+            "필요한 CI/CD 변수(CPLANE_API_URL, CPLANE_PROJECT, CPLANE_TOKEN, DEV_DB_URL)와 파이프라인 일정은 Control Plane이 넣었습니다.",
+            "CPLANE_TOKEN·DEV_DB_URL 은 보호 변수라 보호된 브랜치(기본 브랜치)의 파이프라인에서만 보입니다.",
+            `머지 뒤 Build → Pipeline schedules 에서 "${SCHEDULE_NAME}" 의 ▶ 로 바로 돌려 볼 수 있습니다.`,
+            ...(manualInclude ? ["", `⚠ .gitlab-ci.yml 에 이미 include: 가 있어 손대지 않았습니다. 그 아래에 \`- local: ${GITLAB_DB_FILE}\` 를 더해 주세요.`] : []),
+            ...(blocked ? ["", "⚠ .gitlab-ci.yml 의 workflow:rules 가 일정(schedule) 파이프라인을 막을 수 있습니다. `$CI_PIPELINE_SOURCE == \"schedule\"` 을 허용해 주세요."] : []),
+          ].join("\n"),
+        });
+        steps.push({
+          step: "workflow",
+          ok: !manualInclude,
+          detail: `MR !${pull.number}${pull.created ? "을 열었습니다" : "이 이미 열려 있습니다"}. ${manualInclude ? `.gitlab-ci.yml 의 include: 아래에 "- local: ${GITLAB_DB_FILE}" 를 직접 더한 뒤 머지하세요` : "머지하면 설치가 끝납니다"}${blocked ? ". .gitlab-ci.yml 의 workflow:rules 가 일정 파이프라인을 막지 않는지 확인하세요" : ""}`,
+        });
+      }
+    } catch (e) {
+      steps.push({ step: "workflow", ok: false, detail: this.why(e) });
+    }
+    return { ok: steps.every((s) => s.ok), steps, pull: pull && { number: pull.number, url: pull.url }, repo: link.fullName };
   }
 
   async install(actor: Actor, input: z.infer<typeof InstallBody>) {
     require(actor, "repo.manage");
+    const gitlab = await this.gitlabLink(actor);
+    if (gitlab) return this.installGitlab(actor, gitlab, input);
     const { gh, link, key, ids } = await this.ctx(actor);
     const steps: Step[] = [];
     let pull: { number: number; url: string; created: boolean } | null = null;

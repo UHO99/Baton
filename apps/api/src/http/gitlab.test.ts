@@ -16,6 +16,8 @@ import type { Db } from "../db/client.js";
 import { seedDemo } from "../db/demo-data.js";
 import * as schema from "../db/schema.js";
 import { GL_DEVELOPER, GL_MAINTAINER, startMockGitlab } from "../dev/mock-gitlab.js";
+import { GITLAB_DB_FILE, GITLAB_DB_INCLUDE } from "@cp/kit";
+import { workflowTemplate } from "../domain/db-pipeline.service.js";
 import { GitlabService } from "../domain/gitlab.service.js";
 import { normalizeBaseUrl } from "../repo/gitlab-client.js";
 import { gitlabHost } from "../repo/host.js";
@@ -367,6 +369,85 @@ describe("읽기 토큰 · 키트 · 끊기", () => {
     expect(fileAt("control-plane/claude-kit", ".gitlab-ci.yml")?.text).toContain('$CI_PIPELINE_SOURCE == "merge_request_event"');
     expect(fileAt("control-plane/claude-kit", ".gitlab/merge_request_templates/Default.md")).toBeDefined();
     expect((await call(LEAD, "GET", `/projects/${P}/kit`)).json.pull).toMatchObject({ number: m.iid });
+  });
+
+  it("DB 파이프라인: 변수(가림·보호)·일정·파이프라인 파일 MR 을 넣고, dev DB 주소는 어디에도 남기지 않는다", async () => {
+    const DEV_DB = "postgres://ro:Sup3rSecretPw@db.internal:5432/app";
+    const before = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
+    expect(before).toMatchObject({ host: "gitlab", repo: "team/shop", workflow: "missing", schedule: null, variables: {}, secrets: [] });
+
+    const r = await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test/", devDbUrl: DEV_DB, runner: "" });
+    expect(r.status).toBe(201);
+    expect(r.json.steps.map((s: any) => [s.step, s.ok])).toEqual([["variables", true], ["dev_db_url", true], ["ci_token", true], ["schedule", true], ["workflow", true]]);
+    expect(r.json.pull).toMatchObject({ number: expect.any(Number) });
+    expect(JSON.stringify(r.json)).not.toContain("Sup3rSecretPw");
+    // 변수: 보통 변수는 값 그대로, 비밀은 가림·숨김·보호
+    const vars = Object.fromEntries(shop().variables.map((v) => [v.key, v]));
+    expect(vars.CPLANE_API_URL).toMatchObject({ value: "https://cp.example.test", masked: false, protected: false });
+    expect(vars.CPLANE_PROJECT!.value).toBe(before.project);
+    expect(vars.DEV_DB_URL).toMatchObject({ value: DEV_DB, masked: true, hidden: true, protected: true, raw: true });
+    expect(vars.CPLANE_TOKEN).toMatchObject({ masked: true, hidden: true, protected: true });
+    expect(vars.CPLANE_TOKEN!.value).toMatch(/^cpat_/);
+    // 일정: 매일 03:17 한국 시간, CP_DB_PIPELINE=1
+    expect(shop().schedules).toEqual([expect.objectContaining({ description: "Control Plane DB", ref: "main", cron: "17 3 * * *", cron_timezone: "Asia/Seoul", variables: [{ key: "CP_DB_PIPELINE", value: "1" }] })]);
+    // MR 브랜치: 파이프라인 파일 + .gitlab-ci.yml(없었으므로 include 만)
+    const mr = shop().mrs.find((m) => m.source_branch === "control-plane/db-pipeline")!;
+    expect(mr.description).toContain("Control Plane이 만든 MR");
+    expect(fileAt("control-plane/db-pipeline", GITLAB_DB_FILE)?.text).toBe(workflowTemplate(before.project, "gitlab"));
+    expect(fileAt("control-plane/db-pipeline", ".gitlab-ci.yml")?.text).toBe(GITLAB_DB_INCLUDE);
+    // dev DB 주소는 Control Plane DB(감사 로그 포함)에 없다
+    const dump = JSON.stringify(await db.select().from(schema.auditLogs)) + JSON.stringify(await db.select().from(schema.gitlabLinks));
+    expect(dump).not.toContain("Sup3rSecretPw");
+
+    // 머지 전: 아직 없음 · MR 대기, 머지 뒤: 설치됨
+    const mid = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
+    expect(mid).toMatchObject({ workflow: "missing", pull: { number: mr.iid }, secrets: expect.arrayContaining(["DEV_DB_URL", "CPLANE_TOKEN"]), schedule: { cron: "17 3 * * *", active: true } });
+    expect(mid.variables).toEqual({ CPLANE_API_URL: "https://cp.example.test", CPLANE_PROJECT: before.project });
+    await fetch(`${gl.url}/_mock/merge`, { method: "POST", body: JSON.stringify({ project: 42, iid: mr.iid }) });
+    const after = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
+    expect(after).toMatchObject({ workflow: "installed", problems: [] });
+
+    // 다시 설치: 일정·파일은 그대로, 새 MR 없음. 러너 태그를 주면 CP_RUNNER
+    const again = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test", runner: "dev-db" })).json;
+    expect(again.ok).toBe(true);
+    expect(again.pull).toBeNull();
+    expect(again.steps.find((s: any) => s.step === "schedule").detail).toContain("이미 있습니다");
+    expect(shop().schedules).toHaveLength(1);
+    expect(shop().variables.find((v) => v.key === "CP_RUNNER")?.value).toBe("dev-db");
+  });
+
+  it("DB 파이프라인: 예전 GitLab 이 가리기를 거절하면 보호만 하고 알린다. include: 가 이미 있는 .gitlab-ci.yml 은 손대지 않는다. Developer 토큰은 무엇을 켤지 알려 준다", async () => {
+    gl.state.strictMask = true;
+    try {
+      const r = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test", devDbUrl: "postgres://ro:pw@db:5432/app?sslmode=require" })).json;
+      expect(r.steps.find((s: any) => s.step === "dev_db_url")).toMatchObject({ ok: true, detail: expect.stringContaining("가림은 못 켬") });
+      expect(shop().variables.find((v) => v.key === "DEV_DB_URL")).toMatchObject({ masked: false, protected: true });
+      const st = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
+      expect(st.problems.join(" ")).toContain("DEV_DB_URL 가 가려지지 않았습니다");
+      expect(st.variables.DEV_DB_URL).toBeUndefined();
+    } finally {
+      gl.state.strictMask = false;
+    }
+
+    // 사용자의 .gitlab-ci.yml 에 이미 include: 가 있으면 파일만 두고 include 는 직접 더하라고
+    await fetch(`${gl.url}/_mock/push`, { method: "POST", body: JSON.stringify({ project: 42, branch: "main", files: { ".gitlab-ci.yml": "include:\n  - local: ci/build.yml\n" } }) });
+    const st = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
+    expect(st.workflow).toBe("outdated");
+    expect(st.problems.join(" ")).toContain("include 가 필요합니다");
+    const r = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test" })).json;
+    expect(r.ok).toBe(false);
+    expect(r.steps.find((s: any) => s.step === "workflow")).toMatchObject({ ok: false, detail: expect.stringContaining(`- local: ${GITLAB_DB_FILE}`) });
+
+    // 연결 토큰이 Developer 면 변수·일정에서 무엇이 모자란지
+    const [link] = await db.select().from(schema.gitlabLinks).where(eq(schema.gitlabLinks.projectId, P));
+    const { seal } = await import("../deploy/secrets.js");
+    await db.update(schema.gitlabLinks).set({ tokenSealed: seal(GL_DEVELOPER) }).where(eq(schema.gitlabLinks.projectId, P));
+    try {
+      const d = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test" })).json;
+      expect(d.steps.find((s: any) => s.step === "variables")).toMatchObject({ ok: false, detail: expect.stringContaining("Maintainer") });
+    } finally {
+      await db.update(schema.gitlabLinks).set({ tokenSealed: link!.tokenSealed }).where(eq(schema.gitlabLinks.projectId, P));
+    }
   });
 
   it("끊으면 웹훅을 지우고 연결을 없앤다", async () => {

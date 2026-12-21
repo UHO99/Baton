@@ -39,6 +39,11 @@ export function modulesFor(host: Host = "github"): Record<KitModule, { label: st
   };
 }
 const KIT_MARK = "Control Plane 키트";
+/** GitLab DB 파이프라인 (Control Plane 이 MR 로 넣는다). .gitlab-ci.yml 끝의 include 로 불러온다 */
+export const GITLAB_DB_FILE = ".gitlab/control-plane-db.yml";
+export const GITLAB_DB_INCLUDE = `# Control Plane DB 파이프라인 (설정 → DB 에서 넣음)\ninclude:\n  - local: ${GITLAB_DB_FILE}\n`;
+/** .gitlab-ci.yml 끝에 DB 파이프라인 include 를 붙인다 (키트가 다시 만들어도 같은 글이 되게) */
+export const withDbInclude = (text: string) => `${text.replace(/\s*$/, "")}\n\n${GITLAB_DB_INCLUDE}`;
 /** GitLab: 키트가 넣지 않은 .gitlab-ci.yml 이 있는지 */
 const otherGitlabCi = (read: Read) => {
   const cur = read(".gitlab-ci.yml");
@@ -760,7 +765,7 @@ function gitlabSetup(o: Omit<KitPart, "dir">, cmd: string): { image: string; ent
 }
 
 /** .gitlab-ci.yml: MR 마다 타입 검사·린트·시험을 따로 (폴더별 검사·Dockerfile 린트 포함) */
-export function gitlabCi(o: KitOptions): string {
+export function gitlabCi(o: KitOptions, opts: { dbPipeline?: boolean } = {}): string {
   const s = (v: string) => JSON.stringify(v);
   const job = (p: Omit<KitPart, "dir">, dir: string, id: string, name: string, cmd: string, env: Record<string, string> = {}) => {
     if (!cmd) return [];
@@ -770,6 +775,7 @@ export function gitlabCi(o: KitOptions): string {
       "",
       `${dir ? `${dir.replace(/[^A-Za-z0-9_-]/g, "-")}-` : ""}${id}:`,
       `  # ${dir ? `${dir} ` : ""}${name}`,
+      "  extends: .cp-check",
       ...(g.image ? (g.entrypoint ? [`  image:`, `    name: ${s(g.image)}`, `    entrypoint: [""]`] : [`  image: ${s(g.image)}`]) : []),
       ...(g.tags ? ["  tags:", ...g.tags.map((t) => `    - ${t}`)] : []),
       `  timeout: ${p.runner === "macos-latest" || p.android ? 40 : 20} minutes`,
@@ -789,6 +795,7 @@ export function gitlabCi(o: KitOptions): string {
         "",
         "dockerfile-lint:",
         "  # Dockerfile 린트 (오류만 실패, 경고는 표시만)",
+        "  extends: .cp-check",
         "  image: hadolint/hadolint:latest-debian",
         "  timeout: 10 minutes",
         "  script:",
@@ -796,21 +803,30 @@ export function gitlabCi(o: KitOptions): string {
       ]
     : [];
   const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker];
-  return [
+  const text = [
     `# ${KIT_MARK}가 넣은 CI. MR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).`,
     "# 명령은 .claude/kit.json 과 같게 두세요. 같은 MR 에 새 커밋이 오면 앞의 파이프라인은 멈춥니다.",
+    "# 일정·기본 브랜치 push 파이프라인은 DB 파이프라인처럼 그때 도는 작업만 돌고, 아래 검사는 돌지 않습니다.",
     "workflow:",
     "  auto_cancel:",
     "    on_new_commit: interruptible",
     "  rules:",
     '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
     '    - if: $CI_PIPELINE_SOURCE == "web"',
+    '    - if: $CI_PIPELINE_SOURCE == "schedule"',
+    '    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"',
     "",
     "default:",
     "  interruptible: true",
-    ...(jobs.length ? jobs : ["", "noop:", "  script:", `    - ${s("echo .claude/kit.json 에 검사 명령을 적고 이 파일을 다시 만드세요")}`]),
+    "",
+    ".cp-check:",
+    "  rules:",
+    '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
+    '    - if: $CI_PIPELINE_SOURCE == "web" && $CP_DB_PIPELINE != "1"',
+    ...(jobs.length ? jobs : ["", "noop:", "  extends: .cp-check", "  script:", `    - ${s("echo .claude/kit.json 에 검사 명령을 적고 이 파일을 다시 만드세요")}`]),
     "",
   ].join("\n");
+  return opts.dbPipeline ? withDbInclude(text) : text;
 }
 
 const CLAUDE_IMPORT = "@.claude/KIT.md";
@@ -898,7 +914,7 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
   if (has("ci") && host === "gitlab") {
     const p = ".gitlab-ci.yml";
     if (otherGitlabCi(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 .gitlab-ci.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일에 같은 일을 더하세요" });
-    else put(p, gitlabCi(o));
+    else put(p, gitlabCi(o, { dbPipeline: read(GITLAB_DB_FILE) !== null }));
   } else if (has("ci")) {
     const p = ".github/workflows/ci.yml";
     const cur = read(p);
