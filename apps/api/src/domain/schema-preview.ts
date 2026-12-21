@@ -37,6 +37,7 @@ const MAX_SQL = 300_000;
 
 export async function previewMigrations(base: SchemaSnapshot, files: { path: string; action: string; patch: string }[]): Promise<PreviewResult> {
   const migs = files.filter((f) => isMigration(f.path) && f.action !== "delete").sort((a, b) => a.path.localeCompare(b.path));
+  if (base.dialect === "mysql") throw new PreviewError("MySQL 마이그레이션은 아직 미리 보지 못합니다 (Postgres 만). 리뷰에서 SQL 을 직접 확인하세요");
   const total = migs.reduce((n, f) => n + f.patch.length, 0);
   if (total > MAX_SQL) throw new PreviewError("마이그레이션이 너무 커서 미리 볼 수 없습니다 (300KB까지)");
   const db = new PGlite();

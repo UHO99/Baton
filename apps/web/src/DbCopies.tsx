@@ -310,7 +310,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
               aria-label="dev DB 주소"
               type="password"
               autoComplete="off"
-              placeholder={hasDb ? "비워 두면 그대로" : "postgres://읽기전용계정:비밀번호@호스트:5432/DB"}
+              placeholder={hasDb ? "비워 두면 그대로" : "postgres://… 또는 mysql://읽기전용계정:비밀번호@호스트:3306/DB"}
               value={devDbUrl}
               onChange={(e) => setDevDbUrl(e.target.value)}
             />
@@ -369,6 +369,7 @@ function HowTo({ project, me }: { project: Project; me: Member }) {
     lead && `# 팀 dev DB 구조 올리기 (구조만, 데이터 없음)\ncplane db snapshot --url postgres://…@localhost:5433/app --project ${project.key} --source dev --label customer-pg`,
     `# 가린 사본을 내 PC DB에 만들고 사본 구조를 올리기\ncplane db copy --from postgres://…@localhost:5433/app --to postgres://…@localhost:5434/app --clean --project ${project.key}`,
     `# 파일로 덤프만 / 파일을 사본에 넣기\ncplane db dump --from postgres://…@localhost:5433/app --out dev-copy.sql --project ${project.key}\ncplane db restore --to postgres://…@localhost:5434/app dev-copy.sql --clean`,
+    `# MySQL·MariaDB 도 같은 명령 (주소만 mysql://). 사본 계정에 CREATE·DROP DATABASE 권한이 필요합니다\ncplane db copy --from mysql://…@localhost:3306/app --to mysql://…@localhost:3307/app --clean --project ${project.key}`,
     `# 드리프트를 터미널에서\ncplane db drift --project ${project.key}`,
   ].filter(Boolean);
   return (

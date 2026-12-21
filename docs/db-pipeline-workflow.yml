@@ -11,7 +11,7 @@
 #   ※ 공개 저장소에 자체 호스팅 러너를 붙이면 남이 보낸 PR의 워크플로도 그 PC에서 돌 수 있다. 이 워크플로는 PR에서 돌지 않지만,
 #     저장소 Settings → Actions → "Fork pull request workflows" 승인 필수를 켜 두고, 시험이 끝나면 러너를 지운다.
 #   비밀 CPLANE_TOKEN   : 팀장 계정의 API 토큰 (cpat_…). 팀장 PC에서 `cplane token create --name ci-db` (클립보드로 복사됨)
-#   비밀 DEV_DB_URL     : dev DB 접속 주소 postgres://사용자:비밀번호@호스트:포트/DB (읽기 전용 계정 권장)
+#   비밀 DEV_DB_URL     : dev DB 접속 주소 postgres:// 또는 mysql://사용자:비밀번호@호스트:포트/DB (읽기 전용 계정 권장)
 #
 # 개발자가 가린 덤프를 받아 내 PC 사본에 넣기:
 #   gh run download --name masked-dev-dump

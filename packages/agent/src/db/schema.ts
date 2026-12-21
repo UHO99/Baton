@@ -1,9 +1,13 @@
+import { readSchemaMysql, toDDLMysql } from "./mysql.js";
+
 /**
  * DB 구조(스키마)만 읽는다. 데이터 행은 읽지 않는다.
  * pg 클라이언트와 PGlite 모두 query(text, params) → { rows }를 가지므로 둘 다 받는다.
  */
 export interface Sql {
   query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
+  /** 없으면 Postgres (PGlite 포함) */
+  dialect?: "postgres" | "mysql";
 }
 
 export interface Column {
@@ -30,6 +34,8 @@ export interface Table {
 }
 export interface SchemaSnapshot {
   version: 1;
+  /** 없으면 Postgres */
+  dialect?: "postgres" | "mysql";
   schema: string;
   enums: { name: string; values: string[] }[];
   sequences: { name: string; ownedBy: string | null }[];
@@ -47,7 +53,12 @@ export type Change =
 
 const ACTION: Record<string, string> = { a: "NO ACTION", r: "RESTRICT", c: "CASCADE", n: "SET NULL", d: "SET DEFAULT" };
 
-export async function readSchema(sql: Sql, schema = "public"): Promise<SchemaSnapshot> {
+export async function readSchema(sql: Sql, schema?: string): Promise<SchemaSnapshot> {
+  if (sql.dialect === "mysql") return readSchemaMysql(sql, schema);
+  return readSchemaPg(sql, schema ?? "public");
+}
+
+async function readSchemaPg(sql: Sql, schema: string): Promise<SchemaSnapshot> {
   const enums = await sql.query(
     `select t.typname as name, array_agg(e.enumlabel order by e.enumsortorder)::text[] as values
        from pg_type t join pg_enum e on e.enumtypid = t.oid join pg_namespace n on n.oid = t.typnamespace
@@ -126,6 +137,7 @@ export const quoteIdent = q;
 
 /** 스냅샷 → 빈 DB에 같은 구조를 만드는 SQL. 제약·인덱스는 데이터를 넣은 뒤 걸도록 따로 돌려준다 */
 export function toDDL(s: SchemaSnapshot): { before: string[]; after: string[] } {
+  if (s.dialect === "mysql") return toDDLMysql(s);
   const before: string[] = [];
   const after: string[] = [];
   for (const e of s.enums) before.push(`CREATE TYPE ${q(e.name)} AS ENUM (${e.values.map((v) => `'${v.replace(/'/g, "''")}'`).join(", ")})`);

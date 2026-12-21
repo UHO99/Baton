@@ -43,7 +43,7 @@ export const InstallBody = z.object({
     .string()
     .trim()
     .max(2000)
-    .refine((u) => u === "" || /^postgres(ql)?:\/\//.test(u), "dev DB 주소는 postgres:// 로 시작해야 합니다")
+    .refine((u) => u === "" || /^(postgres(ql)?|mysql|mariadb):\/\//.test(u), "dev DB 주소는 postgres:// 또는 mysql:// 로 시작해야 합니다")
     .optional(),
   /** 자체 호스팅 러너 라벨. 빈 문자열이면 변수를 지워 GitHub 러너(ubuntu-latest)를 쓴다. 생략하면 그대로 */
   runner: z

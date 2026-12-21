@@ -186,6 +186,52 @@ describe("DB 사본", () => {
     expect((await call(DEV, "GET", `${base()}/submissions/00000000-0000-0000-0000-000000000000/schema-preview`)).status).toBe(404);
   });
 
+  it("MySQL dev 구조도 받아 ERD 로 보여 주고, 마이그레이션 미리 보기는 Postgres 만이라고 알린다", async () => {
+    const mysqlSnap = {
+      version: 1,
+      dialect: "mysql",
+      schema: "shop",
+      enums: [],
+      sequences: [],
+      tables: [
+        {
+          name: "users",
+          columns: [
+            { name: "id", type: "int", nullable: false, default: "auto_increment" },
+            { name: "status", type: "enum('active','blocked')", nullable: false, default: "'active'" },
+          ],
+          primaryKey: ["id"],
+          uniques: [],
+          foreignKeys: [],
+          indexes: [{ name: "users_status", def: "CREATE INDEX `users_status` ON `users` (`status`)" }],
+        },
+      ],
+    };
+    expect((await call(LEAD, "POST", `${base()}/snapshots`, { source: "dev", label: "customer-mysql", snapshot: { ...mysqlSnap, dialect: "oracle" } })).status).toBe(400);
+    expect((await call(LEAD, "POST", `${base()}/snapshots`, { source: "dev", label: "customer-mysql", snapshot: mysqlSnap })).status).toBe(201);
+    expect((await call(PLANNER, "GET", `${base()}/schema`)).json.snapshot).toMatchObject({ dialect: "mysql", tables: [{ name: "users" }] });
+
+    const t = (await call(LEAD, "POST", `/projects/${P}/tickets`, { title: "MySQL 칸 추가" })).json;
+    const [proj] = await db.select().from(schema.projects);
+    const [sub] = await db
+      .insert(schema.submissions)
+      .values({
+        orgId: proj!.orgId,
+        projectId: P,
+        ticketId: t.id,
+        number: 1,
+        authorId: DEV,
+        branch: "draft/y",
+        baseSha: "a".repeat(40),
+        message: "m",
+        files: [{ path: "db/migrate/001.sql", action: "add", additions: 1, deletions: 0, binary: false, patch: createTwoFilesPatch("/dev/null", "b/db/migrate/001.sql", "", "ALTER TABLE users ADD COLUMN age INT;") }],
+      })
+      .returning();
+    const r = (await call(DEV, "GET", `${base()}/submissions/${sub!.id}/schema-preview`)).json;
+    expect(r).toMatchObject({ hasMigrations: true });
+    expect(r.error).toContain("MySQL 마이그레이션은 아직 미리 보지 못합니다");
+  });
+
   it("규칙 변경·스냅샷 업로드는 감사 로그에 남는다", async () => {
     await settle();
     const a = await call(LEAD, "GET", `/projects/${P}/audit?limit=50`);

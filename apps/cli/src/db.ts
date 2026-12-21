@@ -18,7 +18,8 @@ export const DB_HELP = `DB 사본 (데이터는 서버를 거치지 않습니다
   db snapshot --url URL --project KEY [--source dev|copy]          DB 구조(데이터 없음)를 올려 드리프트 비교
   db drift --project KEY                                           dev DB 구조 변경과 사본들과의 차이
   공통: [--schema public] [--max-rows N(테이블마다)]
-  URL 예: postgres://app:비밀번호@localhost:5433/app  (주소는 화면·서버에 남기지 않습니다)
+  URL 예: postgres://app:비밀번호@localhost:5433/app · mysql://app:비밀번호@localhost:3306/app  (주소는 화면·서버에 남기지 않습니다)
+  MySQL·MariaDB: 사본은 옆 DB(<이름>__cp_restore)에 먼저 넣고 다 되면 옮깁니다 (사본 계정에 CREATE·DROP DATABASE 권한 필요)
   CI에서는 --url/--from 대신 환경변수 DEV_DB_URL, --project 대신 CPLANE_PROJECT 를 쓸 수 있습니다`;
 
 type Flags = Record<string, string | true>;
