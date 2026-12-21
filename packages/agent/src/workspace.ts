@@ -28,6 +28,8 @@ export interface SyncInput {
   branch: string;
   /** 읽기 전용 설치 토큰. 없으면(공개 저장소·로컬 테스트) 인증 없이 받는다. */
   token?: string;
+  /** 토큰과 함께 보낼 사용자 이름 (GitHub: x-access-token, GitLab 배포 토큰: gitlab+deploy-token-N) */
+  username?: string;
   timeoutMs?: number;
 }
 
@@ -44,10 +46,11 @@ export interface SyncResult {
 export class SyncBlocked extends Error {}
 
 function repoSlug(fullName: string): string {
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName) || fullName.split("/").some((p) => p === "." || p === "..")) {
+  // owner/repo, GitLab 은 group/sub/repo 처럼 여러 단계
+  if (!/^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+){1,10}$/.test(fullName) || fullName.split("/").some((p) => p === "." || p === "..")) {
     throw new Error(`저장소 이름이 올바르지 않습니다: ${fullName}`);
   }
-  return fullName.replace("/", "__");
+  return fullName.replaceAll("/", "__");
 }
 
 function inside(root: string, name: string): string {
@@ -132,11 +135,11 @@ export function assertBranchName(branch: string) {
 }
 
 /** 토큰을 담은 git 환경변수. 이미 있는 GIT_CONFIG_* 설정(예: QA의 insteadOf)은 유지하고 뒤에 덧붙인다. */
-export function gitEnv(token: string | undefined, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function gitEnv(token: string | undefined, base: NodeJS.ProcessEnv = process.env, username = "x-access-token"): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
   if (!token) return env;
   const n = Number(base.GIT_CONFIG_COUNT ?? 0);
-  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  const basic = Buffer.from(`${username}:${token}`).toString("base64");
   env.GIT_CONFIG_COUNT = String(n + 1);
   env[`GIT_CONFIG_KEY_${n}`] = "http.extraHeader";
   env[`GIT_CONFIG_VALUE_${n}`] = `Authorization: Basic ${basic}`;
@@ -162,7 +165,7 @@ export async function syncWorkspace(input: SyncInput): Promise<SyncResult> {
   assertBranchName(input.branch);
   const dir = ticketDir(input.root, input.fullName, input.branch);
   const store = repoStore(input.root, input.fullName);
-  const env = gitEnv(input.token);
+  const env = gitEnv(input.token, process.env, input.username);
   const timeoutMs = input.timeoutMs ?? 5 * 60_000;
   const run = (args: string[], cwd: string | undefined = dir) => git(args, { cwd, env, timeoutMs });
   const remote = `origin/${input.branch}`;

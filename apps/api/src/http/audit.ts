@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { auditLogs, devAccounts, repoLinks, tickets } from "../db/schema.js";
+import { auditLogs, devAccounts, gitlabLinks, repoLinks, tickets } from "../db/schema.js";
 
 interface Rule {
   action: string;
@@ -40,6 +40,10 @@ const RULES: Record<string, Rule> = {
   "POST /projects/:projectId/tickets/:ticketId/branch": { action: "github.branch_create", body: ["existing"] },
   "POST /projects/:projectId/tickets/:ticketId/catch-up": { action: "github.catch_up" },
   "POST /github/webhook": { action: "github.webhook" },
+  "POST /projects/:projectId/gitlab/link": { action: "gitlab.link", body: ["baseUrl", "project"] },
+  "DELETE /projects/:projectId/gitlab": { action: "gitlab.unlink" },
+  "POST /projects/:projectId/gitlab/protect": { action: "gitlab.protect", body: ["approvals", "bypass"] },
+  "POST /gitlab/webhook": { action: "gitlab.webhook" },
   "POST /projects/:projectId/deploy/targets": { action: "deploy.target_add", body: ["name", "environment", "provider", "externalId"] },
   "DELETE /projects/:projectId/deploy/targets/:id": { action: "deploy.target_remove" },
   "PUT /projects/:projectId/vercel/integration": { action: "vercel.integration_save", body: ["slug", "clientId"] },
@@ -162,6 +166,20 @@ export function installAudit(fastify: FastifyInstance, db: Db) {
         if (Number.isSafeInteger(repoId)) {
           const [l] = await db.select({ projectId: repoLinks.projectId }).from(repoLinks).where(eq(repoLinks.repoId, repoId));
           projectId = l?.projectId ?? null;
+        }
+      }
+      if (rule.action === "gitlab.webhook") {
+        const b = (req.body ?? {}) as Record<string, any>;
+        detail.event = String(req.headers["x-gitlab-event"] ?? "");
+        if (typeof b.object_attributes?.action === "string") detail.webhookAction = b.object_attributes.action;
+        if (b.project?.path_with_namespace) detail.repo = String(b.project.path_with_namespace);
+        if (b.object_kind === "merge_request" && b.object_attributes?.iid) detail.mr = b.object_attributes.iid;
+        if (typeof b.ref === "string") detail.ref = b.ref;
+        const pid = Number(b.project?.id);
+        if (Number.isSafeInteger(pid)) {
+          const ls = await db.select({ projectId: gitlabLinks.projectId }).from(gitlabLinks).where(eq(gitlabLinks.glProjectId, pid));
+          // 같은 번호가 다른 GitLab 에도 있으면 어느 프로젝트인지 적지 않는다
+          projectId = ls.length === 1 ? ls[0]!.projectId : null;
         }
       }
     } catch {

@@ -8,6 +8,7 @@ import type { Db } from "../db/client.js";
 import { resolveActor } from "../domain/access.js";
 import { DomainError } from "../domain/errors.js";
 import { DEFAULT_PROTECTION, GithubService, ProtectInput } from "../domain/github.service.js";
+import { GitlabService } from "../domain/gitlab.service.js";
 import { SubmissionsService } from "../domain/submissions.service.js";
 import { AUTH_CONFIG, currentUserId, DB_TOKEN } from "./auth.controller.js";
 
@@ -18,6 +19,7 @@ export class GithubController {
     @Inject(AUTH_CONFIG) private readonly cfg: AuthConfig,
     @Inject(GithubService) private readonly github: GithubService,
     @Inject(SubmissionsService) private readonly subs: SubmissionsService,
+    @Inject(GitlabService) private readonly gitlab: GitlabService,
   ) {}
 
   @Post("projects/:projectId/tickets/:ticketId/submissions")
@@ -140,7 +142,9 @@ export class GithubController {
 
   @Post("projects/:projectId/github/read-token")
   async readToken(@Req() req: FastifyRequest, @Param("projectId") projectId: string) {
-    return this.github.readToken(await this.actor(req, projectId));
+    const actor = await this.actor(req, projectId);
+    // GitLab 저장소면 GitLab 배포 토큰 (읽기 전용)
+    return (await this.gitlab.readTokenIfLinked(actor)) ?? this.github.readToken(actor);
   }
 
   @Post("projects/:projectId/tickets/:ticketId/branch")

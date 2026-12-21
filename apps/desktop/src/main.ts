@@ -314,6 +314,7 @@ async function syncTicket(args: { projectId: string; ticketId: string; userId?: 
     token: string;
     cloneUrl: string;
     fullName: string;
+    username?: string;
   };
   try {
     return await syncWorkspace({
@@ -322,6 +323,7 @@ async function syncTicket(args: { projectId: string; ticketId: string; userId?: 
       cloneUrl: t.cloneUrl,
       branch: detail.ticket.branch,
       token: t.token,
+      username: t.username,
     });
   } catch (err) {
     // 로컬 변경 보호로 멈춘 것은 사용자가 바로 이해할 수 있게 그대로 보여 준다.
@@ -489,8 +491,10 @@ async function submitTarget(args: { projectId: string; ticketId: string; userId?
   };
   if (!detail.ticket.branch) throw new Error("이 티켓에는 아직 draft 브랜치가 없습니다");
   const gh = (await apiFetch(`/projects/${args.projectId}/github`, args.userId)) as { link?: { fullName: string } | null };
-  if (!gh.link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
-  return { branch: detail.ticket.branch, fullName: gh.link.fullName };
+  // GitHub 저장소가 없으면 GitLab 저장소
+  const link = gh.link ?? ((await apiFetch(`/projects/${args.projectId}/gitlab`, args.userId)) as { link?: { fullName: string } | null }).link;
+  if (!link) throw new Error("프로젝트에 연결된 저장소가 없습니다");
+  return { branch: detail.ticket.branch, fullName: link.fullName };
 }
 
 const blocked = (err: unknown): never => {

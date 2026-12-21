@@ -901,3 +901,25 @@ describe("웹훅이 오지 않는 설치: GitHub 을 직접 확인해 티켓 상
     expect((await getTicket(x.id)).ticket.prNumber).toBe(900);
   });
 });
+
+describe("한 프로젝트에 저장소 하나", () => {
+  it("GitLab 저장소가 연결된 프로젝트에는 GitHub 저장소를 연결하지 못한다", async () => {
+    const np = await call(LEAD, "POST", `/projects/${P}/new-project`, { key: "GHGL", name: "GitLab 쓰는 프로젝트" });
+    expect(np.status).toBe(201);
+    const [p] = await db.select().from(schema.projects).where(eq(schema.projects.id, np.json.id));
+    await db.insert(schema.gitlabLinks).values({
+      projectId: p!.id,
+      orgId: p!.orgId,
+      baseUrl: "https://gitlab.example.com",
+      tokenSealed: "x",
+      glProjectId: 1,
+      fullName: "g/r",
+      webUrl: "https://gitlab.example.com/g/r",
+      cloneUrl: "https://gitlab.example.com/g/r.git",
+      defaultBranch: "main",
+    });
+    const r = await call(LEAD, "POST", `/projects/${p!.id}/github/link`, { installationId: 777, repoId: 9002 });
+    expect(r.status).toBe(409);
+    expect(r.json.message).toContain("GitLab");
+  });
+});

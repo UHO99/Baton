@@ -148,7 +148,12 @@ function TicketPanelBody({
 
   // 저장소가 연결된 프로젝트에서만 브랜치를 만들 수 있다. (설정 화면과 같은 캐시를 쓴다)
   const github = useQuery({ queryKey: ["github", project.id, me.userId], queryFn: () => api.github(project.id) });
-  const linkedRepo = github.data?.configured ? github.data.link?.fullName : undefined;
+  const gitlab = useQuery({ queryKey: ["gitlab", project.id, me.userId], queryFn: () => api.gitlab(project.id) });
+  // GitHub 이나 GitLab 중 연결된 저장소
+  const githubRepo = github.data?.configured ? github.data.link?.fullName : undefined;
+  const linkedRepo = githubRepo ?? gitlab.data?.link?.fullName;
+  /** 저장소 칸 이름 (GitLab 저장소면 GitLab) */
+  const hostLabel = !githubRepo && gitlab.data?.link ? "GitLab" : "GitHub";
   const repoLinked = !!linkedRepo;
   const branch = useMutation({
     mutationFn: () => api.createBranch(project.id, ticketId),
@@ -253,7 +258,7 @@ function TicketPanelBody({
         </button>
       </div>
       <h3>{t.title}</h3>
-      {t.assigneeId === me.userId && (t.status === "assigned" || t.status === "in_progress") && <WorkGuide ticket={t} spec={spec ?? null} />}
+      {t.assigneeId === me.userId && (t.status === "assigned" || t.status === "in_progress") && <WorkGuide ticket={t} spec={spec ?? null} host={hostLabel} />}
       {t.description && <p>{t.description}</p>}
       {t.acceptanceCriteria.length > 0 && (
         <>
@@ -343,14 +348,14 @@ function TicketPanelBody({
       )}
 
       <TicketNotionRow project={project} me={me} ticketId={t.id} />
-      <h4>GitHub</h4>
+      <h4>{hostLabel}</h4>
       {t.branch ? (
         <p className="branch">
           브랜치 <code>{t.branch}</code>
           {t.prUrl && (
             <>
               {" "}
-              · <a href={t.prUrl} target="_blank" rel="noreferrer">PR #{t.prNumber}</a>
+              · <a href={t.prUrl} target="_blank" rel="noreferrer">{t.prUrl.includes("/-/merge_requests/") ? `MR !${t.prNumber}` : `PR #${t.prNumber}`}</a>
             </>
           )}
         </p>
@@ -361,7 +366,7 @@ function TicketPanelBody({
       ) : repoLinked ? (
         <p className="hint">아직 브랜치가 없습니다.</p>
       ) : (
-        <p className="hint">프로젝트에 GitHub 저장소가 연결되지 않았습니다. 팀장이 설정에서 연결하면 브랜치를 만들 수 있습니다.</p>
+        <p className="hint">프로젝트에 저장소(GitHub·GitLab)가 연결되지 않았습니다. 팀장이 설정에서 연결하면 브랜치를 만들 수 있습니다.</p>
       )}
       {repoLinked &&
         !t.branch &&
@@ -395,7 +400,7 @@ function TicketPanelBody({
       {t.branch && repoLinked && branchStatus.data && (
         <BranchHealth
           s={branchStatus.data}
-          canCatchUp={(me.role !== "planner" || t.assigneeId === me.userId) && t.status !== "done" && t.status !== "cancelled"}
+          canCatchUp={hostLabel === "GitHub" && (me.role !== "planner" || t.assigneeId === me.userId) && t.status !== "done" && t.status !== "cancelled"}
           pending={catchUp.isPending}
           onCatchUp={() => catchUp.mutate()}
           done={caughtUp}
@@ -514,7 +519,7 @@ function BranchHealth(props: {
       )}
       {s.overlap.length > 0 && (
         <p className="error" role="alert">
-          충돌 주의: {s.defaultBranch}와 이 티켓이 같은 파일을 고쳤습니다: {fileList(s.overlap)}. 자동으로 합칠 수 없으면 개발자가 GitHub에서 정리해야 합니다.
+          충돌 주의: {s.defaultBranch}와 이 티켓이 같은 파일을 고쳤습니다: {fileList(s.overlap)}. 자동으로 합칠 수 없으면 개발자가 GitHub·GitLab 에서 직접 정리해야 합니다.
         </p>
       )}
       {s.others.length > 0 && (
@@ -570,7 +575,7 @@ function SpecSource({ spec }: { spec: TicketSpec }) {
 }
 
 /** 내가 맡은 티켓을 열면 맨 위에: 무엇을 먼저 보고 어떻게 시작하는지 */
-function WorkGuide({ ticket: t, spec }: { ticket: Ticket & { acceptanceCriteria: string[] }; spec: TicketSpec | null }) {
+function WorkGuide({ ticket: t, spec, host }: { ticket: Ticket & { acceptanceCriteria: string[] }; spec: TicketSpec | null; host: string }) {
   const [copied, setCopied] = useState(false);
   const cmd = `cplane start ${t.key}`;
   const readable = spec && !spec.hidden ? spec : null;
@@ -597,7 +602,7 @@ function WorkGuide({ ticket: t, spec }: { ticket: Ticket & { acceptanceCriteria:
         {t.acceptanceCriteria.length > 0 && <li>완료 조건 {t.acceptanceCriteria.length}개를 모두 채우면 끝입니다.</li>}
         <li>
           {!t.branch ? (
-            <>아래 GitHub 칸에서 draft 브랜치를 만든 뒤 시작합니다.</>
+            <>아래 {host} 칸에서 draft 브랜치를 만든 뒤 시작합니다.</>
           ) : window.cp ? (
             <>아래 «내 PC로 가져오기» 또는 «Herdr에서 작업 시작»으로 시작합니다.</>
           ) : (

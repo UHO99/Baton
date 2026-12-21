@@ -8,10 +8,12 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { createTwoFilesPatch, structuredPatch } from "diff";
 import type { Db } from "../db/client.js";
-import { repoLinks, submissionFiles, submissions, ticketEvents, tickets, users } from "../db/schema.js";
-import { type GithubAppClient, GithubError } from "../github/app-client.js";
+import { gitlabLinks, repoLinks, submissionFiles, submissions, ticketEvents, tickets, users } from "../db/schema.js";
+import type { GithubAppClient } from "../github/app-client.js";
+import { HostError } from "../repo/errors.js";
+import { hostFor, hostMessage, type Tree } from "../repo/host.js";
 import { type Actor, require } from "./access.js";
-import { assertId, conflict, DomainError, forbidden, invalid, notFound } from "./errors.js";
+import { assertId, conflict, forbidden, invalid, notFound } from "./errors.js";
 
 /** 제출 한도. lockfile(pnpm-lock.yaml 등)이 수 MB 라 파일 하나 5MB, 한 번에 20MB·500개까지 (요청 본문 한도 BODY_LIMIT 와 맞춘다) */
 export const LIMITS = { files: 500, fileBytes: 5 << 20, totalBytes: 20 << 20, message: 500, path: 300 };
@@ -46,11 +48,6 @@ export class SubmissionsService {
     private readonly gh: GithubAppClient | null,
   ) {}
 
-  private client() {
-    if (!this.gh) throw new DomainError("not_found", "GitHub App이 설정되지 않았습니다");
-    return this.gh;
-  }
-
   private async ticketAndLink(actor: Actor, ticketId: string) {
     assertId(ticketId, "티켓");
     const [t] = await this.db
@@ -58,14 +55,27 @@ export class SubmissionsService {
       .from(tickets)
       .where(and(eq(tickets.id, ticketId), eq(tickets.projectId, actor.projectId)));
     if (!t) throw notFound("티켓이 없습니다");
-    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    const link = await hostFor(this.db, this.gh, actor.projectId);
     if (!link) throw notFound("이 프로젝트에 연결된 저장소가 없습니다");
     return { t, link };
   }
 
+  /** 목록 보기는 저장소 서버를 부르지 않는다 (연결만 확인) */
+  private async ticketLinked(actor: Actor, ticketId: string) {
+    assertId(ticketId, "티켓");
+    const [t] = await this.db
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(and(eq(tickets.id, ticketId), eq(tickets.projectId, actor.projectId)));
+    if (!t) throw notFound("티켓이 없습니다");
+    const [gh] = await this.db.select({ p: repoLinks.projectId }).from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
+    const [gl] = gh ? [gh] : await this.db.select({ p: gitlabLinks.projectId }).from(gitlabLinks).where(eq(gitlabLinks.projectId, actor.projectId));
+    if (!gl) throw notFound("이 프로젝트에 연결된 저장소가 없습니다");
+  }
+
   private gh404(e: unknown, what: string): never {
-    if (e instanceof GithubError && e.status === 404) throw invalid(`${what}을(를) GitHub에서 찾을 수 없습니다. 다시 동기화한 뒤 제출하세요`);
-    if (e instanceof GithubError) throw invalid(`GitHub 오류: ${e.message}`);
+    if (e instanceof HostError && e.status === 404) throw invalid(`${what}을(를) ${e.host}에서 찾을 수 없습니다. 다시 동기화한 뒤 제출하세요`);
+    if (e instanceof HostError) throw invalid(hostMessage(e));
     throw e;
   }
 
@@ -106,11 +116,10 @@ export class SubmissionsService {
     if (total > LIMITS.totalBytes) errors.push({ path: "(전체)", message: `한 번에 ${LIMITS.totalBytes >> 20}MB까지 제출할 수 있습니다. 나눠서 제출하세요` });
     if (errors.length) throw invalid("제출할 수 없는 파일이 있습니다", errors);
 
-    // GitHub의 원본과 비교해 diff를 만든다.
-    const gh = this.client();
-    let base: Awaited<ReturnType<GithubAppClient["treeOf"]>>;
+    // 저장소 서버의 원본과 비교해 diff를 만든다.
+    let base: Tree;
     try {
-      base = await gh.treeOf(link.installationId, link.repoId, link.fullName, input.baseSha, { paths: decoded.map((c) => c.path) });
+      base = await link.treeOf(input.baseSha, { paths: decoded.map((c) => c.path) });
     } catch (e) {
       this.gh404(e, "제출 기준 커밋");
     }
@@ -121,7 +130,7 @@ export class SubmissionsService {
       if (c.action === "add" && blobSha) errors.push({ path: c.path, message: "이미 있는 파일입니다 (수정으로 보내야 합니다)" });
       if (c.action !== "add" && !blobSha) errors.push({ path: c.path, message: "원본에 없는 파일입니다" });
       if (errors.length) continue;
-      const before = blobSha ? await gh.blob(link.installationId, link.repoId, link.fullName, blobSha) : Buffer.alloc(0);
+      const before = blobSha ? await link.blob(blobSha) : Buffer.alloc(0);
       const after = c.content ?? Buffer.alloc(0);
       const modeFrom = base.modes.get(c.path);
       const mode = c.action === "delete" ? undefined : (c.mode ?? (c.action === "modify" ? modeFrom : undefined) ?? "100644");
@@ -215,7 +224,7 @@ export class SubmissionsService {
   }
 
   async list(actor: Actor, ticketId: string) {
-    await this.ticketAndLink(actor, ticketId);
+    await this.ticketLinked(actor, ticketId);
     return this.db
       .select()
       .from(submissions)
@@ -266,17 +275,16 @@ export class SubmissionsService {
       .returning();
     if (!claimed) throw conflict("이미 검토한 제출입니다");
     try {
-      const gh = this.client();
       const fileRows = await this.db.select().from(submissionFiles).where(eq(submissionFiles.submissionId, s.id)).orderBy(asc(submissionFiles.path));
-      const base = await gh.treeOf(link.installationId, link.repoId, link.fullName, s.baseSha, { paths: fileRows.map((f) => f.path) });
+      const base = await link.treeOf(s.baseSha, { paths: fileRows.map((f) => f.path) });
       const [author] = await this.db.select().from(users).where(eq(users.id, s.authorId));
       const email = author!.githubId
         ? `${author!.githubId}+${author!.githubLogin}@users.noreply.github.com`
         : `${author!.githubLogin}@users.noreply.github.com`;
-      const commitSha = await gh.commitChanges(link.installationId, link.repoId, link.fullName, {
+      const commitSha = await link.commitChanges({
         branch: s.branch,
         baseSha: s.baseSha,
-        baseTree: base.tree,
+        base,
         message: `${t.key}: ${s.message}\n\n제출 #${s.number} (Control Plane), 검토: ${actor.userId}`,
         author: { name: author!.name, email },
         // 모드: 제출에 적힌 것, 없으면(예전 제출) 원본 모드를 지킨다 (실행 파일이 일반 파일이 되지 않게)
@@ -297,10 +305,10 @@ export class SubmissionsService {
       return { ...claimed, commitSha };
     } catch (e) {
       await this.db.update(submissions).set({ status: "pending", reviewedBy: null, reviewNote: null }).where(eq(submissions.id, s.id));
-      if (e instanceof GithubError && e.status === 422 && /fast forward/i.test(e.message)) {
+      if (e instanceof HostError && e.status === 422 && /fast forward/i.test(e.message)) {
         throw conflict("제출한 뒤 브랜치에 다른 커밋이 올라갔습니다. 기획자가 다시 동기화한 뒤 다시 제출해야 합니다");
       }
-      if (e instanceof GithubError) throw invalid(`GitHub 오류: ${e.message}`);
+      if (e instanceof HostError) throw invalid(hostMessage(e));
       throw e;
     }
   }

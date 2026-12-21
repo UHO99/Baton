@@ -16,6 +16,8 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["kit", project.id, me.userId], queryFn: () => api.kit(project.id), retry: false });
   const s = q.data;
+  /** GitLab 이면 MR, GitHub 이면 PR */
+  const pr = s?.host === "gitlab" ? "MR" : "PR";
   const [mods, setMods] = useState<KitModule[]>(ORDER);
   const [check, setCheck] = useState("");
   const [lint, setLint] = useState("");
@@ -59,7 +61,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
       <h3>Claude 공통 키트</h3>
       <p className="hint">
         Claude Code 로 일할 때 어느 프로젝트에나 도움이 되는 것들을 저장소에 넣습니다. 검증은 실행한 증거로만 하는 규칙, QA·기획 스킬과 에이전트, .env 출력·보호 브랜치 push·DB 쓰기·민감 정보
-        로그를 막는 훅, push 전 검사와 CI 가 들어 있습니다. PR 로 열리므로 머지 전에 확인할 수 있습니다. 내 PC 폴더에 바로 넣으려면 <code>cplane kit</code>.
+        로그를 막는 훅, push 전 검사와 CI 가 들어 있습니다. PR(GitLab 은 MR)로 열리므로 머지 전에 확인할 수 있습니다. 내 PC 폴더에 바로 넣으려면 <code>cplane kit</code>.
       </p>
       {q.error && <p className="hint">{(q.error as Error).message}</p>}
       {msg && (
@@ -67,7 +69,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
           {msg.text}{" "}
           {msg.url && (
             <a href={msg.url} target="_blank" rel="noreferrer">
-              PR 열기
+              {pr} 열기
             </a>
           )}
         </p>
@@ -79,7 +81,8 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
             <span className={`pill ${s.installed === s.latest ? "pill-ok" : s.installed ? "pill-warn" : ""}`}>{s.installed ? `${s.branch} 에 v${s.installed}` : `${s.branch} 에 아직 없음`}</span>
             {s.pull && (
               <a href={s.pull.url} target="_blank" rel="noreferrer">
-                열린 PR #{s.pull.number}
+                열린 {pr} {pr === "MR" ? "!" : "#"}
+                {s.pull.number}
               </a>
             )}
           </div>
@@ -150,7 +153,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
             </button>
             <span className="erd-bar-push" />
             <button className="primary" onClick={() => go.mutate()} disabled={!mods.length || go.isPending}>
-              {go.isPending ? "PR 만드는 중…" : s.pull ? "PR 갱신" : "PR 열기"}
+              {go.isPending ? `${pr} 만드는 중…` : s.pull ? `${pr} 갱신` : `${pr} 열기`}
             </button>
           </div>
           {showFiles && (

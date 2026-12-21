@@ -348,6 +348,40 @@ export const repoLinks = pgTable("repo_links", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * 프로젝트에 연결한 GitLab 저장소 (gitlab.com 또는 사내 GitLab). 한 프로젝트는 GitHub·GitLab 중 하나만 연결한다.
+ * 토큰(프로젝트·그룹 액세스 토큰, 범위 api, Maintainer)·웹훅 비밀·읽기용 배포 토큰은 봉투 암호화(deploy/secrets.ts)로만 둔다.
+ */
+export const gitlabLinks = pgTable(
+  "gitlab_links",
+  {
+    projectId: uuid("project_id").primaryKey().references(() => projects.id),
+    orgId: uuid("org_id").notNull().references(() => organizations.id),
+    /** 예: https://gitlab.com, https://git.example.co.kr */
+    baseUrl: text("base_url").notNull(),
+    tokenSealed: text("token_sealed").notNull(),
+    /** GitLab 프로젝트 번호 */
+    glProjectId: bigint("gl_project_id", { mode: "number" }).notNull(),
+    /** 예: group/sub/repo */
+    fullName: text("full_name").notNull(),
+    webUrl: text("web_url").notNull(),
+    cloneUrl: text("clone_url").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    hookId: bigint("hook_id", { mode: "number" }),
+    hookSecretSealed: text("hook_secret_sealed"),
+    /** 우리가 기본 브랜치를 보호했는지 */
+    protected: boolean("protected").notNull().default(false),
+    /** clone 용 읽기 배포 토큰 (만료 전까지 다시 쓴다) */
+    readTokenSealed: text("read_token_sealed"),
+    readTokenUser: text("read_token_user"),
+    readTokenExpiresAt: timestamp("read_token_expires_at", { withTimezone: true }),
+    lastWebhookAt: timestamp("last_webhook_at", { withTimezone: true }),
+    linkedBy: uuid("linked_by").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("gitlab_links_project").on(t.baseUrl, t.glProjectId)],
+);
+
 /** 팀장이 시작한 App 설치 요청. 설치 후 돌아올 때 어느 프로젝트·사용자의 요청인지 확인한다. */
 export const githubInstallStates = pgTable("github_install_states", {
   stateHash: text("state_hash").primaryKey(),

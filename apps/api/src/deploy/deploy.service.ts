@@ -11,6 +11,8 @@ import { deployTargets, deployments, repoLinks, ticketDeployments, ticketEvents,
 import { type Actor, require } from "../domain/access.js";
 import { assertId, conflict, invalid, notFound } from "../domain/errors.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
+import { HostError } from "../repo/errors.js";
+import { hostFor, type RepoHost } from "../repo/host.js";
 import { type DeployBases, DeployError, discover, listDeployments, PROVIDERS, type RemoteDeploy, runStatus, TOKENLESS } from "./adapters.js";
 import { open, seal } from "./secrets.js";
 import type { VercelIntegrationService } from "./vercel-integration.js";
@@ -305,7 +307,8 @@ export class DeployService {
         .where(and(eq(tickets.projectId, t.projectId), isNotNull(tickets.mergeSha), notInArray(tickets.id, done)))
         .orderBy(asc(tickets.createdAt))
         .limit(MAX_CANDIDATES);
-      const [repo] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, t.projectId));
+      // GitHub·GitLab 어느 쪽이든 (App 이 없는 GitHub 연결이면 비교하지 않는다)
+      const repo = candidates.length ? await hostFor(this.db, this.gh, t.projectId).catch(() => null) : null;
       for (const c of candidates) {
         if (!(await this.contains(repo, c.mergeSha!, d.commitSha))) continue;
         await this.db.insert(ticketDeployments).values({ ticketId: c.id, targetId: t.id, deploymentId: d.id }).onConflictDoNothing();
@@ -324,14 +327,14 @@ export class DeployService {
   }
 
   /** 배포 커밋에 머지 커밋이 들어 있나 */
-  private async contains(repo: typeof repoLinks.$inferSelect | undefined, mergeSha: string, deploySha: string): Promise<boolean> {
+  private async contains(repo: RepoHost | null, mergeSha: string, deploySha: string): Promise<boolean> {
     if (mergeSha === deploySha) return true;
-    if (!repo || !this.gh) return false;
+    if (!repo) return false;
     try {
-      const r = await this.gh.compare(repo.installationId, repo.repoId, repo.fullName, mergeSha, deploySha);
+      const r = await repo.compare(mergeSha, deploySha);
       return r.behindBy === 0;
     } catch (e) {
-      if (e instanceof GithubError && (e.status === 404 || e.status === 422)) return false; // 모르는 커밋
+      if (e instanceof HostError && (e.status === 404 || e.status === 422 || e.status === 400)) return false; // 모르는 커밋
       throw e;
     }
   }

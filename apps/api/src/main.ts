@@ -7,6 +7,7 @@ import { seedIfEmpty } from "./db/demo-data.js";
 import { BODY_LIMIT, buildAppModule, configureApp } from "./http/app.module.js";
 import { startRelay } from "./github/relay.js";
 import { GithubService } from "./domain/github.service.js";
+import { GitlabService } from "./domain/gitlab.service.js";
 import { applyAdmin, applyStoredSetup, setupCode } from "./setup/store.js";
 
 // 화면에서 자동으로 만든 GitHub App 설정을 .env에 없는 칸에 채운다 (.env가 우선)
@@ -76,14 +77,17 @@ if (process.env.CP_RELAY_URL) startRelay(process.env.CP_RELAY_URL, `http://local
 const pollSeconds = Number(process.env.CP_POLL_SECONDS ?? 60);
 if (pollSeconds > 0) {
   const github = app.get(GithubService);
+  const gitlab = app.get(GitlabService);
   let busy = false;
   setInterval(() => {
     if (busy) return;
     busy = true;
-    github
-      .pollWithoutWebhooks()
-      .then((r) => r.moved.length && console.log(`[GitHub 확인] 웹훅 없이 티켓 ${r.moved.length}개를 맞췄습니다`))
-      .catch((e: Error) => console.error(`[GitHub 확인] 실패: ${e.message}`))
+    const run = (name: string, p: () => Promise<{ moved: unknown[] }>) =>
+      p()
+        .then((r) => r.moved.length && console.log(`[${name} 확인] 웹훅 없이 티켓 ${r.moved.length}개를 맞췄습니다`))
+        .catch((e: Error) => console.error(`[${name} 확인] 실패: ${e.message}`));
+    void run("GitHub", () => github.pollWithoutWebhooks())
+      .then(() => run("GitLab", () => gitlab.pollWithoutWebhooks()))
       .finally(() => (busy = false));
   }, pollSeconds * 1000).unref();
 }

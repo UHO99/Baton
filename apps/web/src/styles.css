@@ -1041,3 +1041,9 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .nt-spec-opts select { min-width: 120px; }
 .nt-spec-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .nt-spec-form input:not([type="checkbox"]) { flex: 1 1 320px; min-width: 220px; }
+
+/* GitLab 연결 폼 */
+.gitlab-form { display: grid; gap: 10px; max-width: 640px; }
+.gitlab-form label { display: grid; gap: 4px; font-size: 13px; }
+.gitlab-form > p { margin: 0; }
+.gitlab-form .row .error { margin: 0; }

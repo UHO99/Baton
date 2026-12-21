@@ -186,6 +186,26 @@ GitHub은 내 PC의 localhost로 직접 보낼 수 없어서 smee.io 채널을 �
 
 설치 토큰은 작업마다 필요한 권한과 저장소 하나로 좁혀서 받는다. 테스트는 가짜 GitHub(`apps/api/src/dev/mock-github.ts`)로 돌아간다.
 
+## GitLab 저장소 (gitlab.com · 사내 GitLab)
+
+GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab 중 저장소 하나만 연결합니다.
+
+1. GitLab 프로젝트(또는 그룹) → 설정 → **액세스 토큰**: 역할 **Maintainer**, 범위 **api** 로 만든다.
+2. 팀장: **설정 → GitLab 저장소**에 GitLab 주소(`https://gitlab.com` 또는 사내 주소), 프로젝트 경로(`group/repo`, 하위 그룹도 됨), 토큰을 넣고 **GitLab 연결**.
+   토큰은 `deploy/secrets.ts` 로 봉인해 두고 화면·감사 로그에 다시 나오지 않는다.
+3. 연결할 때 프로젝트 웹훅(`<API_PUBLIC_URL>/gitlab/webhook`, 비밀 토큰 확인)을 만든다. GitLab 이 이 서버에 닿지 않으면(내 PC 등) 1분마다 GitLab 을 직접 확인한다.
+
+| 기능 | 내용 |
+|---|---|
+| 기본 브랜치 보호 | 보호 브랜치: 직접 push 금지(관리자 예외를 켜면 Maintainer 만), 머지는 Maintainer, 강제 push 금지. MR 승인 수는 GitLab Premium 이상에서만 |
+| draft 브랜치·제출 | GitHub 과 같다. 제출 수락은 커밋 API 한 번 (브랜치가 그 사이 움직였으면 거부). 심볼릭 링크는 못 올린다 |
+| MR → 티켓 | 브랜치 첫 푸시 → 진행 중, MR 열림 → 리뷰, 머지 → 완료(머지 커밋 기록), 닫힘 → 진행 중. 같은 전달(Idempotency-Key)은 한 번만 |
+| 읽기 토큰 | 데스크톱·`cplane` clone 용 배포 토큰(read_repository, 8시간, 1시간 넘게 남으면 다시 씀) |
+| 키트 | MR 로 넣는다. GitHub Actions 파일(`.github/`)은 넣지 않는다 |
+| 아직 안 됨 (다음 단계) | 티켓에서 main 합치기(MR 화면의 Rebase 를 쓴다), GitLab CI DB 파이프라인, 배포 승인, GitLab 로그인 |
+
+주소는 https 만 받는다 (사내 GitLab 이 http 면 `GITLAB_ALLOW_HTTP=1`). 테스트는 가짜 GitLab(`apps/api/src/dev/mock-gitlab.ts`)으로 돌아간다.
+
 ## 실시간 갱신과 알림
 
 - 화면(웹·데스크톱)은 `GET /projects/:id/stream`(text/event-stream)으로 서버와 연결해 둡니다. 다른 사람이나 GitHub 웹훅이 티켓을 바꾸면 **새로 고침 없이** 보드·열린 상세·제출 목록이 바뀝니다. 연결이 끊기면 머리말에 "실시간 끊김"이 보이고 자동으로 다시 연결합니다.

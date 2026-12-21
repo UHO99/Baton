@@ -80,6 +80,16 @@ export type GithubStatus =
       installations: { id: number; account: string; lastWebhookAt: string | null }[];
       link: { fullName: string; defaultBranch: string; protected: boolean } | null;
     };
+/** 연결한 GitLab 저장소 (토큰은 서버에만 봉인되어 있고 여기에는 오지 않는다) */
+export interface GitlabLink {
+  baseUrl: string;
+  fullName: string;
+  webUrl: string;
+  defaultBranch: string;
+  protected: boolean;
+  webhook: boolean;
+  lastWebhookAt: string | null;
+}
 /** draft 브랜치와 기본 브랜치 비교 (main 따라잡기·충돌 경고) */
 export interface BranchStatus {
   branch: string;
@@ -494,6 +504,7 @@ export interface KitOptions {
   parts?: { dir: string; stack?: string; checkCommand: string; lintCommand: string; testCommand: string }[];
 }
 export interface KitStatus {
+  host: "github" | "gitlab";
   repo: string;
   branch: string;
   installed: string | null;
@@ -594,6 +605,13 @@ export function client(userId: string) {
     githubProtection: (projectId: string) => call<{ settings: Protection | null }>("GET", `/projects/${projectId}/github/protect`),
     githubProtect: (projectId: string, settings: Protection) =>
       call<{ protected: boolean; created: boolean }>("POST", `/projects/${projectId}/github/protect`, settings),
+    gitlab: (projectId: string) => call<{ link: GitlabLink | null }>("GET", `/projects/${projectId}/gitlab`),
+    gitlabLink: (projectId: string, body: { baseUrl: string; project: string; token: string }) =>
+      call<{ link: GitlabLink; note: string | null }>("POST", `/projects/${projectId}/gitlab/link`, body),
+    gitlabUnlink: (projectId: string) => call<{ ok: true }>("DELETE", `/projects/${projectId}/gitlab`),
+    gitlabProtection: (projectId: string) => call<{ settings: Protection | null }>("GET", `/projects/${projectId}/gitlab/protect`),
+    gitlabProtect: (projectId: string, settings: Protection) =>
+      call<{ protected: boolean; created: boolean; note: string | null }>("POST", `/projects/${projectId}/gitlab/protect`, settings),
     approvals: (projectId: string) => call<ApprovalList>("GET", `/projects/${projectId}/approvals`),
     enableApprovals: (projectId: string, environment: string) =>
       call<{ environment: string; enabled: boolean }>("POST", `/projects/${projectId}/approvals/enable`, { environment }),

@@ -65,7 +65,9 @@ function line(i: TimelineItem, nameOf: (id: string | null) => string): { what: s
     case "pr_merged":
     case "pr_closed":
     case "pr_draft_opened":
-      return { what: `${EVENT_LABEL[i.type]}${p.number ? ` #${String(p.number)}` : ""}` };
+      return p.via === "gitlab"
+        ? { what: `${EVENT_LABEL[i.type]!.replace("PR", "MR")}${p.number ? ` !${String(p.number)}` : ""}` }
+        : { what: `${EVENT_LABEL[i.type]}${p.number ? ` #${String(p.number)}` : ""}` };
     default:
       return { what: EVENT_LABEL[i.type] ?? i.type };
   }
@@ -116,7 +118,7 @@ export function TicketTimeline({
           const l = line(i, nameOf);
           return (
             <li key={`${i.type}-${i.at}-${n}`} className={`tl-${i.group}`}>
-              {new Date(i.at).toLocaleString("ko-KR")} · {i.actor?.name ?? ((i.payload as { via?: string }).via === "notion" ? "Notion" : i.type === "draft" || i.type === "child" ? "Control Plane" : "GitHub")} · {l.what}
+              {new Date(i.at).toLocaleString("ko-KR")} · {i.actor?.name ?? ((i.payload as { via?: string }).via === "notion" ? "Notion" : (i.payload as { via?: string }).via === "gitlab" ? "GitLab" : i.type === "draft" || i.type === "child" ? "Control Plane" : "GitHub")} · {l.what}
               {l.detail && <div className="hint">{l.detail}</div>}
               {i.type === "log_attached" && (
                 <details>

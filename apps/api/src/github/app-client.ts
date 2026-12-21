@@ -3,15 +3,13 @@
  * - App JWT(RS256, 9분)로 설치 토큰을 받고, 설치 토큰으로 저장소 API를 부른다.
  * - 설치 토큰은 필요한 권한·저장소로 좁혀서 받고, 만료 5분 전까지 재사용한다.
  */
+import { HostError } from "../repo/errors.js";
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
 import type { GithubAppConfig } from "./config.js";
 
-export class GithubError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
+export class GithubError extends HostError {
+  constructor(status: number, message: string) {
+    super(status, message, "GitHub");
   }
 }
 

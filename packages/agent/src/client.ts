@@ -125,8 +125,16 @@ export class CpClient {
   github(projectId: string) {
     return this.call<{ configured: boolean; link?: { fullName: string; defaultBranch: string } | null }>("GET", `/projects/${projectId}/github`);
   }
+  /** 연결된 저장소 (GitHub, 없으면 GitLab). 없으면 link 가 null */
+  async repo(projectId: string): Promise<{ link: { fullName: string; defaultBranch: string } | null }> {
+    const gh = await this.github(projectId).catch(() => null);
+    if (gh?.link) return { link: gh.link };
+    const gl = await this.call<{ link: { fullName: string; defaultBranch: string } | null }>("GET", `/projects/${projectId}/gitlab`).catch(() => null);
+    return { link: gl?.link ?? null };
+  }
+  /** clone 용 읽기 토큰. username 은 git 에 함께 보낼 이름 (GitLab 배포 토큰) */
   readToken(projectId: string) {
-    return this.call<{ token: string; cloneUrl: string; fullName: string; expiresAt: string }>("POST", `/projects/${projectId}/github/read-token`);
+    return this.call<{ token: string; cloneUrl: string; fullName: string; expiresAt: string; username?: string }>("POST", `/projects/${projectId}/github/read-token`);
   }
   createBranch(projectId: string, ticketId: string) {
     return this.call<{ branch: string; created: boolean }>("POST", `/projects/${projectId}/tickets/${ticketId}/branch`);

@@ -133,8 +133,8 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
   const target = async (c: CpClient) => {
     const found = await c.findTicket(keyArg());
     if (!found.ticket.branch) throw new ApiError(400, `${found.ticket.key}에는 아직 draft 브랜치가 없습니다 (웹 화면의 티켓 상세에서 만드세요)`);
-    const gh = await c.github(found.project.id);
-    if (!gh.link) throw new ApiError(400, "프로젝트에 연결된 GitHub 저장소가 없습니다");
+    const gh = await c.repo(found.project.id);
+    if (!gh.link) throw new ApiError(400, "프로젝트에 연결된 저장소(GitHub·GitLab)가 없습니다");
     return { ...found, fullName: gh.link.fullName, branch: found.ticket.branch };
   };
 
@@ -256,7 +256,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         const tg = await target(c);
         const t = await c.readToken(tg.project.id);
         const syncIt = () =>
-          syncWorkspace({ root: workspaceRoot(io.env), fullName: t.fullName, cloneUrl: t.cloneUrl, branch: tg.branch, token: t.token });
+          syncWorkspace({ root: workspaceRoot(io.env), fullName: t.fullName, cloneUrl: t.cloneUrl, branch: tg.branch, token: t.token, username: t.username });
         if (cmd === "sync") {
           const r = await syncIt();
           const label = { clone: "처음 받음", updated: "새 커밋을 받음", unchanged: "이미 최신" }[r.action];
@@ -305,7 +305,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         const me = await c.me();
         const done: { key: string; dir: string; removed: boolean; reason?: string }[] = [];
         for (const p of me.projects) {
-          const gh = await c.github(p.id).catch(() => null);
+          const gh = await c.repo(p.id).catch(() => null);
           if (!gh?.link) continue;
           for (const t of await c.tickets(p.id, { assigneeId: me.user.id })) {
             if (!t.branch || !["done", "cancelled"].includes(t.status)) continue;

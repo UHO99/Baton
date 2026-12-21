@@ -44,7 +44,10 @@ describe("경로·이름 검사", () => {
   it("작업 폴더 밖으로 나가는 저장소 이름은 거부한다", () => {
     expect(() => workspaceDir("/w", "../etc")).toThrow();
     expect(() => workspaceDir("/w", "a/..")).toThrow();
-    expect(() => workspaceDir("/w", "a/b/c")).toThrow();
+    expect(() => workspaceDir("/w", "a/../c")).toThrow();
+    expect(() => workspaceDir("/w", "a")).toThrow();
+    // GitLab 하위 그룹(group/sub/repo)은 폴더 안에 머문다
+    expect(workspaceDir("/w", "a/b/c")).toBe(resolve("/w", "a__b__c"));
     // 드라이브 문자가 붙는 Windows에서도 맞도록 resolve로 비교한다
     expect(workspaceDir("/w", "demo-org/shop")).toBe(resolve("/w", "demo-org__shop"));
   });
@@ -76,6 +79,19 @@ describe("토큰 취급", () => {
     expect(env.GIT_CONFIG_KEY_1).toBe("http.extraHeader");
     expect(Buffer.from(env.GIT_CONFIG_VALUE_1!.split(" ").pop()!, "base64").toString()).toBe("x-access-token:ghs_secret");
     expect(env.GIT_TERMINAL_PROMPT).toBe("0"); // 비밀번호 입력 창을 띄우지 않는다
+  });
+  it("GitLab 배포 토큰은 그 사용자 이름과 함께 보낸다", () => {
+    const env = gitEnv("gldt-secret", {}, "gitlab+deploy-token-7");
+    expect(Buffer.from(env.GIT_CONFIG_VALUE_0!.split(" ").pop()!, "base64").toString()).toBe("gitlab+deploy-token-7:gldt-secret");
+  });
+});
+
+describe("GitLab 하위 그룹 저장소", () => {
+  it("group/sub/repo 도 작업 폴더 이름이 되고, 상위 폴더 이동은 막는다", () => {
+    const root = resolve("ws-root");
+    expect(ticketDir(root, "team/web/shop", "draft/PRJ-3-kim")).toBe(join(root, "team__web__shop__PRJ-3"));
+    expect(ticketDir(root, "demo-org/shop", "draft/PRJ-3-kim")).toBe(join(root, "demo-org__shop__PRJ-3"));
+    expect(() => ticketDir(root, "team/../shop", "draft/PRJ-3-kim")).toThrow("저장소 이름");
   });
 });
 

@@ -5,11 +5,11 @@
  * 권한: 보기·넣기 모두 repo.manage (팀장).
  */
 import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { repoLinks } from "../db/schema.js";
-import { GithubError, type GithubAppClient } from "../github/app-client.js";
+import type { GithubAppClient } from "../github/app-client.js";
+import { HostError } from "../repo/errors.js";
+import { hostFor } from "../repo/host.js";
 import { type Actor, require } from "./access.js";
 import { invalid } from "./errors.js";
 
@@ -43,6 +43,11 @@ const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec", "test"];
 const PART_PROBE = PROBE.filter((p) => !p.includes("/") && !/^(\.?lefthook|\.husky)/.test(p));
 const PART_LIST = ["", "tests", "spec", "test"];
 
+/** GitLab 에는 GitHub Actions 파일을 넣지 않는다 (GitLab CI 는 다음 단계) */
+function forHost<T extends { path: string }>(kind: "github" | "gitlab", files: T[]): T[] {
+  return kind === "gitlab" ? files.filter((f) => !f.path.startsWith(".github/")) : files;
+}
+
 export class KitService {
   constructor(
     private readonly db: Db,
@@ -50,28 +55,31 @@ export class KitService {
   ) {}
 
   private why(e: unknown) {
-    if (e instanceof GithubError) {
+    if (e instanceof HostError) {
+      if (e.host === "GitLab" && (e.status === 401 || e.status === 403))
+        return `GitLab 토큰 권한이 모자랍니다 (${e.message}). 범위 api, 역할 Developer 이상인 토큰으로 다시 연결하세요`;
       if (e.status === 403 || (e.status === 422 && /not granted/i.test(e.message)))
         return `GitHub App 권한이 모자랍니다 (${e.message}). App 설정에서 Contents·Pull requests·Workflows 를 Read and write 로 켜고 설치 화면에서 수락하세요`;
-      return `GitHub 오류 ${e.status}: ${e.message}`;
+      return `${e.host} 오류 ${e.status}: ${e.message}`;
     }
     return (e as Error).message;
   }
 
   private async ctx(actor: Actor) {
     require(actor, "repo.manage");
-    if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
-    const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
-    if (!link) throw invalid("먼저 설정 → GitHub 저장소에서 저장소를 연결하세요");
-    return { gh: this.gh, link, ids: [link.installationId, link.repoId, link.fullName] as const };
+    const host = await hostFor(this.db, this.gh, actor.projectId).catch(() => {
+      throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
+    });
+    if (!host) throw invalid("먼저 설정 → 저장소에서 GitHub 또는 GitLab 저장소를 연결하세요");
+    return { gh: host, link: host };
   }
 
   /** 기본 브랜치의 파일을 읽는 함수 (계획에 쓰이는 파일만 미리 받아 둔다) */
   private async reader(actor: Actor) {
-    const { gh, link, ids } = await this.ctx(actor);
-    const head = await gh.branchSha(...ids, link.defaultBranch);
+    const { gh, link } = await this.ctx(actor);
+    const head = await gh.branchSha(link.defaultBranch);
     const want = new Set([...PROBE, ...plan({ ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] }, () => null).map((f) => f.path)]);
-    const first = await gh.treeOf(...ids, head, { paths: want, dirs: LIST_DIRS });
+    const first = await gh.treeOf(head, { paths: want, dirs: LIST_DIRS });
     const files = new Map(first.files);
     const dirs = new Set(first.dirs);
     const list = (dir: string) => {
@@ -85,7 +93,7 @@ export class KitService {
       const paths = folders.flatMap((d) => PART_PROBE.map((p) => `${d}/${p}`));
       for (const p of paths) want.add(p);
       if (!first.partial || !folders.length) return;
-      const more = await gh.treeOf(...ids, head, { paths, dirs: folders.flatMap((d) => PART_LIST.map((x) => (x ? `${d}/${x}` : d))) });
+      const more = await gh.treeOf(head, { paths, dirs: folders.flatMap((d) => PART_LIST.map((x) => (x ? `${d}/${x}` : d))) });
       for (const [k, v] of more.files) files.set(k, v);
       for (const d of more.dirs) dirs.add(d);
     };
@@ -96,21 +104,22 @@ export class KitService {
     const text = new Map<string, string>();
     await Promise.all(
       [...want].filter((p) => files.has(p)).map(async (p) => {
-        text.set(p, (await gh.blob(...ids, files.get(p)!)).toString("utf8"));
+        text.set(p, (await gh.blob(files.get(p)!)).toString("utf8"));
       }),
     );
-    return { read: (p: string) => text.get(p) ?? null, list, link, gh, ids, head };
+    return { read: (p: string) => text.get(p) ?? null, list, link, gh, head };
   }
 
   /** 지금 상태와, 넣으면 바뀔 파일 미리 보기 */
   async status(actor: Actor) {
-    const { read, list, link, gh, ids } = await this.reader(actor).catch((e) => {
-      throw e instanceof GithubError ? invalid(this.why(e)) : e;
+    const { read, list, link, gh } = await this.reader(actor).catch((e) => {
+      throw e instanceof HostError ? invalid(this.why(e)) : e;
     });
     const options = detect(read, list);
-    const files = plan(options, read, list);
-    const pull = await gh.findPull(...ids, KIT_BRANCH, link.defaultBranch).catch(() => null);
+    const files = forHost(link.kind, plan(options, read, list));
+    const pull = await gh.findPull(KIT_BRANCH, link.defaultBranch).catch(() => null);
     return {
+      host: link.kind,
       repo: link.fullName,
       branch: link.defaultBranch,
       installed: installedVersion(read),
@@ -124,30 +133,30 @@ export class KitService {
 
   async install(actor: Actor, input: z.infer<typeof InstallKit>) {
     const r = await this.reader(actor).catch((e) => {
-      throw e instanceof GithubError ? invalid(this.why(e)) : e;
+      throw e instanceof HostError ? invalid(this.why(e)) : e;
     });
-    const { read, list, link, gh, ids, head } = r;
+    const { read, list, link, gh, head } = r;
     const options = { ...detect(read, list), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as ReturnType<typeof detect>;
-    const todo = changes(plan(options, read, list));
+    const todo = changes(forHost(link.kind, plan(options, read, list)));
     if (!todo.length) return { ok: true, pull: null, files: [], message: `${link.defaultBranch} 에 이미 최신 키트가 있습니다` };
     try {
-      await gh.createBranch(...ids, KIT_BRANCH, head);
-      const branchHead = await gh.branchSha(...ids, KIT_BRANCH);
-      const { tree } = await gh.treeOf(...ids, branchHead);
-      await gh.commitChanges(...ids, {
+      await gh.createBranch(KIT_BRANCH, head);
+      const branchHead = await gh.branchSha(KIT_BRANCH);
+      const base = await gh.treeOf(branchHead);
+      await gh.commitChanges({
         branch: KIT_BRANCH,
         baseSha: branchHead,
-        baseTree: tree,
+        base,
         message: `Control Plane 공통 키트 v${KIT_VERSION} 넣기 (${input.modules.join(", ")})`,
         author: { name: "Control Plane", email: "control-plane@users.noreply.github.com" },
         changes: todo.map((f) => ({ path: f.path, contentBase64: Buffer.from(f.text, "utf8").toString("base64"), ...(f.executable ? { mode: "100755" } : {}) })),
       });
-      const pull = await gh.openPull(...ids, {
+      const pull = await gh.openPull({
         head: KIT_BRANCH,
         base: link.defaultBranch,
         title: `Control Plane 공통 키트 v${KIT_VERSION}`,
         body: [
-          "Control Plane 이 만든 PR 입니다. 머지하면 이 저장소에서 Claude Code 를 쓸 때 공통 규칙·스킬·안전 훅이 켜집니다.",
+          `Control Plane 이 만든 ${link.pr} 입니다. 머지하면 이 저장소에서 Claude Code 를 쓸 때 공통 규칙·스킬·안전 훅이 켜집니다.`,
           "",
           ...input.modules.map((m) => `- **${MODULES[m].label}**: ${MODULES[m].detail}`),
           "",
@@ -165,9 +174,10 @@ export class KitService {
           "훅은 Node 로 돌아 Windows·macOS·Linux 에서 같게 동작합니다. 머지 전에 내용을 확인하세요.",
         ].join("\n"),
       });
-      return { ok: true, pull, files: todo.map((f) => ({ path: f.path, action: f.action })), message: `PR #${pull.number}${pull.created ? "을 열었습니다" : "을 갱신했습니다"}. 머지하면 들어갑니다` };
+      const no = link.kind === "gitlab" ? `MR !${pull.number}` : `PR #${pull.number}`;
+      return { ok: true, pull, files: todo.map((f) => ({ path: f.path, action: f.action })), message: `${no}${pull.created ? "을 열었습니다" : "을 갱신했습니다"}. 머지하면 들어갑니다` };
     } catch (e) {
-      if (e instanceof GithubError) throw invalid(this.why(e));
+      if (e instanceof HostError) throw invalid(this.why(e));
       throw e;
     }
   }

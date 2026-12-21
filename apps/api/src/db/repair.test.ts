@@ -28,12 +28,12 @@ describe("개발용 내장 DB 고치기", () => {
     await db.close();
     await breakLast(dir);
 
-    // 고치기 전: 서버가 뜨지 못한다 (칸이 이미 있음)
+    // 고치기 전: 서버가 뜨지 못한다 (마지막 마이그레이션의 칸·표가 이미 있음)
     const err = await createDb(`pglite:${dir}`).then(
       async (x) => (await x.close(), "ok"),
       (e: Error & { cause?: { code?: string } }) => e.cause?.code ?? "?",
     );
-    expect(err).toBe("42701");
+    expect(["42701", "42P07"]).toContain(err);
 
     const r = await repairPglite(dir, { now: new Date("2026-12-21T01:02:03Z") });
     expect(r.backup).toBe(`${dir}-backup-20261221-010203`);
@@ -60,7 +60,8 @@ describe("개발용 내장 DB 고치기", () => {
     const db = new PGlite(dir);
     const [last] = (await db.query<{ id: number }>("select id from drizzle.__drizzle_migrations order by created_at desc limit 1")).rows;
     await db.query("update drizzle.__drizzle_migrations set created_at = created_at - 1, hash = 'old' where id = $1", [last!.id]);
-    await db.exec(`DROP TABLE "submission_files"`); // ALTER TABLE 할 표가 없다 → 42P01
+    // 표가 하나도 없다 → 마지막 마이그레이션이 고치거나 가리킬 표가 없어 42P01 (어느 마이그레이션이 마지막이든)
+    await db.exec(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`);
     await db.close();
     await expect(repairPglite(dir, { backup: false })).rejects.toThrow("고치지 못했습니다");
     const check = new PGlite(dir);
