@@ -875,7 +875,7 @@ export const AGENT_LABEL: Record<AgentState, string> = {
 
 /** DB 파이프라인 원클릭 설치 */
 export interface DbPipelineStatus {
-  host: "github" | "gitlab" | "azure";
+  host: "github" | "gitlab" | "azure" | "bitbucket";
   repo: string;
   project: string;
   workflow: "installed" | "outdated" | "missing" | "unknown";
@@ -883,7 +883,7 @@ export interface DbPipelineStatus {
   variables: Record<string, string> | null;
   secrets: string[] | null;
   ciToken: { createdAt: string; expiresAt: string; lastUsedAt: string | null } | null;
-  /** GitLab: 파이프라인 일정 */
+  /** GitLab·Bitbucket: 파이프라인 일정 · Azure DevOps: 파일의 schedules */
   schedule?: { cron: string; timezone: string; nextRunAt: string | null; active: boolean } | null;
   /** Azure DevOps: 등록한 파이프라인 */
   pipeline?: { id: number; name: string; url: string } | null;

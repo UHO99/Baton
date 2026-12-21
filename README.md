@@ -243,7 +243,8 @@ GitHub App 없이도 됩니다. Bitbucket Cloud 만 다루고, 사내 설치판(
 | PR → 티켓 | 브랜치 push → 진행 중, PR 열림(draft 가 아니면) → 리뷰, 머지 → 완료(머지 커밋 기록, 짧은 해시는 늘림), 거절 → 진행 중. 같은 배달(`X-Request-UUID`)은 한 번만 |
 | 작업 폴더 받기 | 읽기 전용 토큰을 API 로 만들 수 없어서, 데스크톱·`cplane`·VS Code 는 각자 PC 의 Git 로그인으로 clone 한다 (처음이면 Atlassian API 토큰을 비밀번호로). 연결 토큰은 PC 로 내려가지 않는다 |
 | 키트 | PR 로 넣는다. `bitbucket-pipelines.yml`: `pull-requests: '**'` 에서 타입·린트·시험을 `parallel` 로, 단계마다 GitLab 판과 같은 언어 이미지. 저장소 설정에서 Pipelines 를 켜야 돈다. Bitbucket Cloud 에는 파일로 된 PR 틀·CODEOWNERS 가 없어 넣지 않는다 |
-| 아직 안 됨 (다음 단계) | DB 파이프라인, 티켓에서 main 합치기, 배포 승인, Bitbucket 로그인 |
+| DB 파이프라인 | 설정 → DB → 설치: 저장소 변수(`CPLANE_API_URL`·`CPLANE_PROJECT`)와 Secured 변수(`CPLANE_TOKEN`·`DEV_DB_URL`)를 넣고, `bitbucket-pipelines.yml` 의 `pipelines:` 아래에 표시한 묶음(원본: `docs/db-pipeline-bitbucket.yml`. `custom: control-plane-db` 와 기본 브랜치의 마이그레이션 변경 push)을 PR 로 넣는다. Bitbucket 은 파이프라인 파일이 그 하나뿐이라, 키트가 그 파일을 다시 만들어도 묶음은 남긴다. 키트가 만들지 않은 파일이면 손대지 않고 묶음을 직접 더하라고 알린다. 머지한 뒤 **한 번 더 설치**하면 Pipelines 를 켜고 매일 03:17 한국 시간 일정(cron 은 UTC 7칸 `0 17 18 * * ? *`)을 만든다 (일정은 기본 브랜치 파일의 custom 파이프라인만 고를 수 있다). 자체 러너는 라벨을 넣으면 묶음의 `runs-on` 을 고치는 PR 이 열린다. 가린 덤프는 실행 아티팩트(기본 14일, 저장소를 읽을 수 있는 사람이 받음)로 남는다 |
+| 아직 안 됨 (다음 단계) | 티켓에서 main 합치기, 배포 승인, Bitbucket 로그인 |
 
 테스트는 가짜 Bitbucket(`apps/api/src/dev/mock-bitbucket.ts`, API 주소는 `BITBUCKET_API_URL`)으로 돌아간다.
 
@@ -335,6 +336,7 @@ cplane db drift --project PRJ
 - **SQL Server**: 주소만 `mssql://사용자:비밀번호@호스트:1433/DB`(또는 `sqlserver://`). 구조(IDENTITY·계산 칸·클러스터 인덱스·INCLUDE·필터 인덱스 포함)를 같은 모양으로 읽고, 날짜·실수·money 는 설정과 상관없는 글로 덤프한다. 사본은 한 트랜잭션으로 넣고 `--clean` 이면 표를 지운 뒤 넣는다. 이 PC 밖 서버가 자체 서명 인증서면 주소에 `?trustServerCertificate=true`, 이름 있는 인스턴스는 `?instance=이름`.
 - 덤프에 쓰는 소금(`--salt`)을 같게 주면 덤프끼리 같은 가짜 값이 나옵니다. 주지 않으면 덤프마다 새로 정합니다.
 - **매일 자동으로 (고객 저장소의 GitHub Actions)**: DB 탭(팀장) → 사용 방법 → **워크플로 내려받기**로 `control-plane-db.yml`(원본: `docs/db-pipeline-workflow.yml`)을 받아 고객 저장소의 `.github/workflows/`에 넣는다. 매일·마이그레이션 머지 때마다 dev 구조를 올리고(데이터 없음), 가린 덤프는 그 저장소의 Actions 아티팩트로만 3일 남긴다. 러너는 API의 `/tools/cplane.cjs`(cplane 한 파일, `pnpm --filter @cp/cli build`가 만든다)를 받아 쓰고, 토큰은 `CPLANE_TOKEN` 환경변수로 준다. 러너가 dev DB와 Control Plane API에 닿아야 한다 (사내망이면 자체 호스팅 러너, 변수 `CP_RUNNER`).
+- **Bitbucket 저장소면**: 저장소 변수·Secured 변수를 넣고 `bitbucket-pipelines.yml` 에 DB 묶음을 넣는 PR 을 연다. 머지한 뒤 한 번 더 설치하면 Pipelines 를 켜고 일정을 만든다 (위 "Bitbucket 저장소" 절).
 - **GitLab 저장소면**: 같은 버튼이 CI/CD 변수(`CPLANE_TOKEN`·`DEV_DB_URL` 은 가림·보호), 파이프라인 일정 "Control Plane DB"(매일 03:17 한국 시간, `CP_DB_PIPELINE=1`)를 넣고, `.gitlab/control-plane-db.yml`(원본: `docs/db-pipeline-gitlab.yml`)과 `.gitlab-ci.yml` 의 `include` 를 MR 로 올린다. 연결 토큰은 Maintainer 여야 한다. 보호 변수라 기본 브랜치를 보호해 두어야 하고, 가린 덤프는 작업 아티팩트(3일, Developer 이상)로만 남는다. 자체 러너는 변수 `CP_RUNNER` 에 그 러너의 태그를 적는다.
 - 시험용: `docker compose up -d customer-pg copy-pg` — 원본 5433, 빈 사본 5434 (사용자·비밀번호·DB 모두 app).
 

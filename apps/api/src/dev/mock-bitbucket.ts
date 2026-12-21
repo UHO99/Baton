@@ -434,6 +434,12 @@ export async function startMockBitbucket(port = 0): Promise<{ url: string; api: 
       if (rest === "/pipelines_config/schedules" && method === "POST") {
         if (!admin()) return;
         const b = JSON.parse((await body(req)).toString());
+        // 그 브랜치의 bitbucket-pipelines.yml 에 custom 파이프라인이 있어야 고를 수 있다
+        const ref = r.branches[b.target?.ref_name];
+        const yml = ref ? state.commits[ref]!.files["bitbucket-pipelines.yml"]?.text.toString() : undefined;
+        const name = b.target?.selector?.pattern;
+        if (!yml || !new RegExp(`^\\s+custom:[\\s\\S]*^\\s+${String(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`, "m").test(yml)) return err(res, 400, `custom pipeline "${name}" not found in bitbucket-pipelines.yml`);
+        if (!/^\S+ \S+ \S+ \S+ \S+ \S+ \S+$/.test(b.cron_pattern ?? "")) return err(res, 400, "cron_pattern must have 7 fields");
         const s = { uuid: `{${randomUUID()}}`, enabled: !!b.enabled, cron_pattern: b.cron_pattern, target: b.target };
         state.schedules.push(s);
         return send(res, 201, s);

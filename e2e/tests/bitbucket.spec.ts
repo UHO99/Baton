@@ -88,4 +88,41 @@ test("Bitbucket 연결 → 브랜치 제한 → 키트 PR 버튼 → 티켓 draf
   const shop = bb.state.repos.find((r) => r.slug === "shop")!;
   expect(Object.keys(shop.branches).some((b) => b.startsWith(`draft/${key}-1`))).toBe(true);
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/bitbucket-ticket.png`, fullPage: false });
+
+  // DB 탭: 변수·Secured 변수 + bitbucket-pipelines.yml PR → (머지) → 한 번 더 설치하면 Pipelines 켜기·일정
+  await page.getByRole("button", { name: "DB", exact: true }).click();
+  const pipe = page.getByRole("region", { name: "DB 파이프라인 설치" });
+  await expect(pipe).toContainText("한 번 더 설치");
+  const state = pipe.getByRole("list", { name: "설치 상태" });
+  await expect(state).toContainText("파이프라인 파일: 아직 없음");
+  await expect(state).toContainText("파이프라인 일정: 없음");
+  await expect(pipe).toContainText("Bitbucket Pipelines 러너에서 닿는 주소");
+  await pipe.getByLabel("Control Plane 주소").fill("https://cp.example.test");
+  await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eBitbucketPw@db.internal:5432/app");
+  await pipe.getByRole("button", { name: "설치", exact: true }).click();
+  const result = pipe.getByRole("list", { name: "설치 결과" });
+  await expect(result).toContainText(/파이프라인 파일: PR #\d+을 열었습니다/);
+  await expect(result).toContainText("DEV_DB_URL 을 넣었습니다 (Secured 변수");
+  await expect(result).toContainText("파이프라인 일정: PR 을 머지한 뒤");
+  await expect(result.getByRole("link", { name: /^PR #\d+ 열기$/ })).toBeVisible();
+  await expect(result).toContainText("머지한 뒤 설치를 한 번 더 누르세요");
+  const pr = shop.pulls.find((x) => x.source === "control-plane/db-pipeline")!;
+  await fetch(`${bb.url}/_mock/merge`, { method: "POST", body: JSON.stringify({ id: pr.id }) });
+
+  await page.reload();
+  await page.getByRole("button", { name: "DB", exact: true }).click();
+  await expect(state).toContainText("파이프라인 파일: 설치됨");
+  await expect(state).toContainText("Pipelines 가 꺼져");
+  await pipe.getByRole("button", { name: /설치/ }).click();
+  await expect(result).toContainText("Pipelines 를 켰습니다");
+  await expect(result).toContainText("일정을 만들었습니다 (매일 03:17 한국 시간, main)");
+  await expect(state).toContainText("0 17 18 * * ? * (UTC, 한국 03:17)");
+  await expect(state).toContainText("dev DB 주소: 있음");
+  await expect(page.locator("body")).not.toContainText("E2eBitbucketPw");
+  expect(bb.state.variables.find((v) => v.key === "DEV_DB_URL")).toMatchObject({ secured: true });
+  expect(bb.state.schedules).toHaveLength(1);
+  if (process.env.SHOT_DIR) {
+    await pipe.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/bitbucket-db-pipeline.png`, fullPage: false });
+  }
 });

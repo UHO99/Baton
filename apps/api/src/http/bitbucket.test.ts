@@ -404,8 +404,92 @@ describe("clone · 키트 · 끊기", () => {
     expect((await call(LEAD, "GET", `/projects/${P}/kit`)).json.pull).toMatchObject({ number: p.id });
   });
 
-  it("DB 파이프라인은 아직이라고 알려 준다", async () => {
-    expect((await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json.message).toContain("아직 지원하지 않습니다");
+  it("DB 파이프라인: 키트 파일에 묶음 PR → 머지 → 다시 설치하면 Pipelines 켜기·일정. 변수는 Secured, dev DB 주소는 어디에도 남기지 않는다", async () => {
+    const DEV_DB = "postgres://ro:BbSecretPw@db.internal:5432/app";
+    const FILE = "bitbucket-pipelines.yml";
+    const status = async () => (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
+    const install = async (body: Record<string, unknown>) => (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test", ...body })).json;
+    const step = (r: any, s: string) => r.steps.find((x: any) => x.step === s);
+    const merge = (source: string) => fetch(`${bb.url}/_mock/merge`, { method: "POST", body: JSON.stringify({ id: shop().pulls.find((x) => x.source === source && x.state === "OPEN")!.id }) });
+    const varOf = (k: string) => bb.state.variables.find((v) => v.key === k);
+
+    // 키트 PR 을 머지해 기본 브랜치에 키트의 bitbucket-pipelines.yml 이 있게 한다
+    await merge("control-plane/claude-kit");
+    expect(await status()).toMatchObject({ host: "bitbucket", repo: "acme/shop", workflow: "missing", schedule: null, runner: "" });
+
+    // 1) 처음: 변수·Secured 변수, 묶음은 PR 로. 일정은 머지 뒤
+    const a = await install({ devDbUrl: DEV_DB });
+    expect(step(a, "variables")).toMatchObject({ ok: true });
+    expect(step(a, "dev_db_url")).toMatchObject({ ok: true, detail: expect.stringContaining("Secured") });
+    expect(step(a, "ci_token")).toMatchObject({ ok: true });
+    expect(step(a, "workflow").detail).toMatch(/^PR #\d+을 열었습니다/);
+    expect(step(a, "schedule")).toMatchObject({ ok: true, pending: true });
+    expect(a.ok).toBe(true);
+    expect(varOf("CPLANE_API_URL")).toMatchObject({ value: "https://cp.example.test", secured: false });
+    expect(varOf("CPLANE_PROJECT")).toMatchObject({ secured: false });
+    expect(varOf("DEV_DB_URL")).toMatchObject({ value: DEV_DB, secured: true });
+    expect(varOf("CPLANE_TOKEN")).toMatchObject({ secured: true });
+    expect(bb.state.schedules).toHaveLength(0);
+    const yml = fileAt("control-plane/db-pipeline", FILE)!;
+    // 키트의 PR 검사는 그대로 두고 pipelines: 아래에 묶음을 붙인다
+    expect(yml).toContain("  pull-requests:\n    '**':");
+    expect(yml).toContain("  custom:\n    control-plane-db:\n      - step: &cp-db\n");
+    expect(yml).toContain('  branches:\n    "main":\n      - step:\n          <<: *cp-db\n');
+    expect(yml).not.toContain("runs-on");
+    expect(yml).not.toContain("__");
+    expect(JSON.stringify(a)).not.toContain("BbSecretPw");
+    expect(JSON.stringify(await status())).not.toContain("BbSecretPw");
+    const logs = await db.select().from(schema.auditLogs);
+    expect(JSON.stringify(logs)).not.toContain("BbSecretPw");
+
+    // 2) 머지한 뒤: 묶음은 있는데 일정이 없다고 알려 주고, 다시 설치하면 Pipelines 를 켜고 일정을 만든다 (토큰은 그대로)
+    await merge("control-plane/db-pipeline");
+    const s1 = await status();
+    expect(s1).toMatchObject({ workflow: "installed", secrets: expect.arrayContaining(["CPLANE_TOKEN", "DEV_DB_URL"]), variables: { CPLANE_API_URL: "https://cp.example.test" } });
+    expect(s1.problems.join(" ")).toContain("Pipelines 가 꺼져");
+    const tokenBefore = varOf("CPLANE_TOKEN")!.value;
+    const b = await install({});
+    expect(b.ok).toBe(true);
+    expect(step(b, "schedule").detail).toContain("Pipelines 를 켰습니다");
+    expect(step(b, "workflow").detail).toContain("이미");
+    expect(step(b, "ci_token").detail).toContain("이미 있습니다");
+    expect(varOf("CPLANE_TOKEN")!.value).toBe(tokenBefore);
+    expect(bb.state.pipelinesEnabled).toBe(true);
+    expect(bb.state.schedules).toEqual([
+      expect.objectContaining({ enabled: true, cron_pattern: "0 17 18 * * ? *", target: expect.objectContaining({ ref_name: "main", selector: { type: "custom", pattern: "control-plane-db" } }) }),
+    ]);
+    expect(await status()).toMatchObject({ workflow: "installed", schedule: { cron: "0 17 18 * * ? *", active: true }, problems: [] });
+    // 다시 눌러도 일정은 하나
+    await install({});
+    expect(bb.state.schedules).toHaveLength(1);
+
+    // 3) 자체 러너: 묶음에 runs-on 을 넣는 PR. 키트를 다시 만들어도 묶음은 그대로
+    const c = await install({ runner: "dbnet" });
+    expect(step(c, "workflow").detail).toMatch(/^PR #\d+을 열었습니다/);
+    expect(fileAt("control-plane/db-pipeline", FILE)).toContain("          runs-on:\n            - self.hosted\n            - linux\n            - dbnet\n");
+    await merge("control-plane/db-pipeline");
+    expect(await status()).toMatchObject({ workflow: "installed", runner: "dbnet" });
+    const kit = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
+    expect(kit.files.find((f: any) => f.path === FILE)).toMatchObject({ action: "same" });
+  });
+
+  it("DB 파이프라인: 남이 만든 bitbucket-pipelines.yml 은 손대지 않고 넣을 묶음을 알려 준다. 쓰기만 되는 토큰이면 무엇이 모자란지 알려 준다", async () => {
+    const [row] = await db.select().from(schema.bitbucketLinks).where(eq(schema.bitbucketLinks.projectId, P));
+    const { seal } = await import("../deploy/secrets.js");
+    await db.update(schema.bitbucketLinks).set({ tokenSealed: seal(BB_WRITER) }).where(eq(schema.bitbucketLinks.projectId, P));
+    try {
+      const r = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test" })).json;
+      expect(r.ok).toBe(false);
+      expect(r.steps.find((x: any) => x.step === "variables").detail).toContain("Pipelines(변수·일정)");
+    } finally {
+      await db.update(schema.bitbucketLinks).set({ tokenSealed: row!.tokenSealed }).where(eq(schema.bitbucketLinks.projectId, P));
+    }
+    await push("main", { "bitbucket-pipelines.yml": "image: node:22\npipelines:\n  default:\n    - step:\n        script: [npm test]\n" });
+    const pullsBefore = shop().pulls.length;
+    const r = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "https://cp.example.test" })).json;
+    expect(r.steps.find((x: any) => x.step === "workflow")).toMatchObject({ ok: false, detail: expect.stringContaining("docs/db-pipeline-bitbucket.yml") });
+    expect(shop().pulls.length).toBe(pullsBefore);
+    expect((await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json).toMatchObject({ workflow: "missing", problems: expect.arrayContaining([expect.stringContaining("키트 파일이 아니라")]) });
   });
 
   it("끊으면 웹훅을 지우고 연결을 없앤다", async () => {

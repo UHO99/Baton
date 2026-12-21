@@ -63,6 +63,38 @@ const otherGitlabCi = (read: Read) => {
   const cur = read(".gitlab-ci.yml");
   return cur !== null && !cur.includes(KIT_MARK);
 };
+/**
+ * Bitbucket DB 파이프라인: 파이프라인 파일이 bitbucket-pipelines.yml 하나뿐이라, 그 파일의 pipelines: 아래에 표시한 묶음으로 넣는다.
+ * 키트가 파일을 다시 만들어도 이 묶음은 그대로 둔다.
+ */
+export const BB_DB_BEGIN = "  # --- Control Plane DB 파이프라인 시작";
+export const BB_DB_END = "  # --- Control Plane DB 파이프라인 끝 ---";
+/** 일정·수동 실행에서 고르는 custom 파이프라인 이름 */
+export const BB_DB_PIPELINE = "control-plane-db";
+/** bitbucket-pipelines.yml 안의 DB 파이프라인 묶음 (시작 줄부터 끝 줄까지, 없으면 null) */
+export function bitbucketDbBlock(text: string | null): string | null {
+  if (!text) return null;
+  const t = text.replace(/\r\n/g, "\n");
+  const i = t.indexOf(BB_DB_BEGIN);
+  const j = t.indexOf(BB_DB_END, i);
+  return i < 0 || j < 0 ? null : t.slice(i, j + BB_DB_END.length);
+}
+/** DB 묶음을 바꿔 넣거나 끝에 붙인다 (block 이 null 이면 뺀다). 키트 파일처럼 pipelines: 가 마지막 최상위 칸이어야 한다 */
+export function withBitbucketDb(text: string, block: string | null): string {
+  const t = text.replace(/\r\n/g, "\n");
+  const cur = bitbucketDbBlock(t);
+  if (cur) return block ? t.replace(cur, () => block) : t.replace(`${cur}\n`, "").replace(cur, "");
+  return block ? `${t.replace(/\s*$/, "")}\n${block}\n` : t;
+}
+/**
+ * DB 묶음을 넣은 bitbucket-pipelines.yml. 파일이 없으면 묶음만 든 파일, 키트 파일이거나 이미 묶음이 있으면 그 자리에.
+ * 남이 만든 파일이면 구조를 모르니 null (사람이 직접 더한다)
+ */
+export function bitbucketDbFile(cur: string | null, block: string): string | null {
+  if (cur === null) return `# ${KIT_MARK}가 넣은 Bitbucket Pipelines 파일. 키트의 PR 검사를 넣으면 이 파일에 함께 들어갑니다.\npipelines:\n${block}\n`;
+  if (!cur.includes(KIT_MARK) && !bitbucketDbBlock(cur)) return null;
+  return withBitbucketDb(cur, block);
+}
 /** Bitbucket: 키트가 넣지 않은 bitbucket-pipelines.yml 이 있는지 */
 const otherBitbucketPipelines = (read: Read) => {
   const cur = read("bitbucket-pipelines.yml");
@@ -1072,7 +1104,7 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
   if (has("ci") && host === "bitbucket") {
     const p = "bitbucket-pipelines.yml";
     if (otherBitbucketPipelines(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 bitbucket-pipelines.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일의 pull-requests 에 같은 일을 더하세요" });
-    else put(p, bitbucketPipelines(o));
+    else put(p, withBitbucketDb(bitbucketPipelines(o), bitbucketDbBlock(read(p))));
   } else if (has("ci") && host === "azure") {
     const p = "azure-pipelines.yml";
     if (otherAzurePipelines(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 azure-pipelines.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일에 같은 일을 더하세요" });

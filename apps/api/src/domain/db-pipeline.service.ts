@@ -18,6 +18,12 @@
  *   2) 그 파일이 기본 브랜치에 들어오면 "\Control Plane" 폴더에 파이프라인으로 등록
  *   3) 그 파이프라인의 변수 CPLANE_API_URL · CPLANE_PROJECT · CP_RUNNER, 비밀 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
  *   Azure Pipelines 는 파일이 기본 브랜치에 있어야 등록할 수 있어서, PR 을 머지한 뒤 설치를 한 번 더 누른다.
+ *
+ * Bitbucket 저장소면 (액세스 토큰·API 토큰으로):
+ *   1) 저장소 변수 CPLANE_API_URL · CPLANE_PROJECT, Secured 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
+ *   2) bitbucket-pipelines.yml 의 pipelines: 아래에 DB 묶음(custom: control-plane-db + 기본 브랜치 마이그레이션 push)을 넣어 PR
+ *      (파이프라인 파일이 그 하나뿐이다. 남이 만든 파일이면 구조를 몰라 손대지 않고 넣을 묶음을 알려 준다)
+ *   3) 묶음이 기본 브랜치에 들어오면 Pipelines 를 켜고 일정(매일 03:17 한국 시간)을 만든다. 그래서 PR 을 머지한 뒤 설치를 한 번 더 누른다.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -25,12 +31,13 @@ import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { AuthService } from "../auth/auth.service.js";
 import type { Db } from "../db/client.js";
-import { GITLAB_DB_FILE, GITLAB_DB_INCLUDE, withDbInclude } from "@cp/kit";
+import { BB_DB_PIPELINE, bitbucketDbBlock, bitbucketDbFile, GITLAB_DB_FILE, GITLAB_DB_INCLUDE, withDbInclude } from "@cp/kit";
 import { apiTokens, azureLinks, bitbucketLinks, gitlabLinks, projects, repoLinks } from "../db/schema.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
 import { AzureError, type AzBuildDefinition } from "../repo/azure-client.js";
+import { BitbucketError } from "../repo/bitbucket-client.js";
 import { GitlabError } from "../repo/gitlab-client.js";
-import { azureClientOf, azureHost, gitlabClientOf, gitlabHost } from "../repo/host.js";
+import { azureClientOf, azureHost, bitbucketClientOf, bitbucketHost, gitlabClientOf, gitlabHost } from "../repo/host.js";
 import { PIPELINE_FOLDER } from "./azure.service.js";
 import { type Actor, require } from "./access.js";
 import { invalid, notFound } from "./errors.js";
@@ -61,6 +68,24 @@ export function azureDbTemplate(projectKey: string, branch: string, runner: stri
     .replaceAll("__BRANCH__", branch)
     .replace("__POOL__", runner ? `  name: ${runner}` : "  vmImage: ubuntu-latest");
 }
+/** Bitbucket: bitbucket-pipelines.yml 에 넣을 DB 묶음. 자체 러너는 변수로 고를 수 없어 runs-on 으로 적는다 */
+export const BB_PIPELINES_FILE = "bitbucket-pipelines.yml";
+/** UTC 18:17 = 한국 03:17. Bitbucket 일정은 초까지 7칸 cron */
+export const BB_DB_CRON = "0 17 18 * * ? *";
+export function bitbucketDbTemplate(branch: string, runner: string): string {
+  const p = process.env.CP_DB_BITBUCKET_PATH ?? fileURLToPath(new URL("../../../../docs/db-pipeline-bitbucket.yml", import.meta.url));
+  if (!existsSync(p)) throw notFound("파이프라인 예시 파일이 없습니다");
+  const text = readFileSync(p, "utf8")
+    .replace(/\r\n/g, "\n")
+    .replaceAll("__BRANCH__", JSON.stringify(branch))
+    .replace(/^__RUNS_ON__\n/m, runner ? `          runs-on:\n            - self.hosted\n            - linux\n            - ${runner}\n` : "");
+  const block = bitbucketDbBlock(text);
+  if (!block) throw notFound("파이프라인 예시 파일에 DB 묶음이 없습니다");
+  return block;
+}
+/** 묶음에 적힌 자체 러너 라벨 (Bitbucket 러너면 "", 묶음이 없으면 null) */
+const bbRunnerOf = (block: string | null) => (block === null ? null : (/runs-on:\n\s+- self\.hosted\n\s+- linux\n\s+- (.+)/.exec(block)?.[1]?.trim() ?? ""));
+
 /** 파이프라인 파일에 적힌 자체 에이전트 풀 (Microsoft 호스팅이면 "") */
 const poolOf = (yml: string | null) => (yml ? (/^pool:\r?\n {2}name: (.+)$/m.exec(yml)?.[1]?.trim() ?? "") : null);
 
@@ -97,7 +122,7 @@ export const InstallBody = z.object({
 /** pending: 아직 할 수 없어 다음 설치 때 하는 단계 (Azure DevOps: PR 머지 뒤) */
 type Step = { step: "variables" | "dev_db_url" | "ci_token" | "schedule" | "workflow" | "pipeline"; ok: boolean; pending?: boolean; detail: string };
 type Status = {
-  host: "github" | "gitlab" | "azure";
+  host: "github" | "gitlab" | "azure" | "bitbucket";
   repo: string;
   project: string;
   workflow: "installed" | "outdated" | "missing" | "unknown";
@@ -105,7 +130,7 @@ type Status = {
   variables: Record<string, string> | null;
   secrets: string[] | null;
   ciToken: { createdAt: string; expiresAt: string; lastUsedAt: string | null } | null;
-  /** GitLab: 파이프라인 일정 · Azure DevOps: 파이프라인 파일의 schedules */
+  /** GitLab·Bitbucket: 파이프라인 일정 · Azure DevOps: 파이프라인 파일의 schedules */
   schedule?: { cron: string; timezone: string; nextRunAt: string | null; active: boolean } | null;
   /** Azure DevOps: 등록한 파이프라인 */
   pipeline?: { id: number; name: string; url: string } | null;
@@ -131,13 +156,14 @@ export class DbPipelineService {
     return az ?? null;
   }
 
+  private async bitbucketLink(actor: Actor) {
+    const [bb] = await this.db.select().from(bitbucketLinks).where(eq(bitbucketLinks.projectId, actor.projectId));
+    return bb ?? null;
+  }
+
   private async ctx(actor: Actor) {
     const [link] = await this.db.select().from(repoLinks).where(eq(repoLinks.projectId, actor.projectId));
-    if (!link) {
-      const [bb] = await this.db.select({ p: bitbucketLinks.projectId }).from(bitbucketLinks).where(eq(bitbucketLinks.projectId, actor.projectId));
-      if (bb) throw invalid("Bitbucket 저장소의 DB 파이프라인은 아직 지원하지 않습니다");
-      throw invalid("먼저 설정 → 저장소에서 GitHub·GitLab·Azure DevOps·Bitbucket 저장소를 연결하세요");
-    }
+    if (!link) throw invalid("먼저 설정 → 저장소에서 GitHub·GitLab·Azure DevOps·Bitbucket 저장소를 연결하세요");
     if (!this.gh) throw invalid("GitHub App이 설정되지 않았습니다 (설정 → GitHub App 만들기)");
     const [p] = await this.db.select({ key: projects.key }).from(projects).where(eq(projects.id, actor.projectId));
     return { gh: this.gh, link, key: p!.key, ids: [link.installationId, link.repoId, link.fullName] as const };
@@ -145,6 +171,11 @@ export class DbPipelineService {
 
   /** GitHub 오류를 사람이 할 일로 */
   private why(e: unknown): string {
+    if (e instanceof BitbucketError) {
+      if (e.status === 401 || e.status === 403)
+        return `Bitbucket 이 거부했습니다 (${e.message}). 토큰에 저장소 쓰기·PR 쓰기와 Pipelines(변수·일정) 쓰기 권한이 있고, 토큰 주인이 저장소 관리자인지 확인하세요`;
+      return `Bitbucket 오류 ${e.status}: ${e.message}`;
+    }
     if (e instanceof AzureError) {
       if (e.status === 401 || e.status === 403)
         return `Azure DevOps 가 거부했습니다 (${e.message}). 토큰 범위에 Code (Read & write) 와 Build (Read & execute) 가 있고, 토큰 주인이 이 프로젝트의 파이프라인을 만들고 고칠 수 있는지(프로젝트 관리자 등) 확인하세요`;
@@ -169,6 +200,8 @@ export class DbPipelineService {
     if (gl) return this.statusGitlab(actor, gl);
     const az = await this.azureLink(actor);
     if (az) return this.statusAzure(actor, az);
+    const bb = await this.bitbucketLink(actor);
+    if (bb) return this.statusBitbucket(actor, bb);
     const { gh, link, key, ids } = await this.ctx(actor);
     const out: Status = { host: "github", repo: link.fullName, project: key, workflow: "unknown", pull: null, variables: null, secrets: null, ciToken: null, problems: [] };
     const want = workflowTemplate(key);
@@ -540,12 +573,192 @@ export class DbPipelineService {
     return { ok: steps.every((s) => s.ok), steps, pull: pull && { number: pull.number, url: pull.url }, repo: link.fullName };
   }
 
+  private async statusBitbucket(actor: Actor, link: typeof bitbucketLinks.$inferSelect): Promise<Status> {
+    const bb = bitbucketClientOf(link);
+    const ids = [link.workspace, link.repoSlug] as const;
+    const key = await this.projectKey(actor);
+    const out: Status = { host: "bitbucket", repo: link.fullName, project: key, workflow: "unknown", pull: null, variables: null, secrets: null, ciToken: null, schedule: null, problems: [] };
+    let block: string | null = null;
+    try {
+      const file = await bb.fileAt(...ids, BB_PIPELINES_FILE, link.defaultBranch);
+      block = bitbucketDbBlock(file);
+      out.runner = bbRunnerOf(block) ?? "";
+      out.workflow = block === null ? "missing" : block === bitbucketDbTemplate(link.defaultBranch, out.runner) ? "installed" : "outdated";
+      if (block === null && file !== null && bitbucketDbFile(file, "") === null)
+        out.problems.push(`${BB_PIPELINES_FILE} 가 Control Plane 키트 파일이 아니라 손대지 않습니다. 설치를 누르면 넣을 묶음을 알려 드립니다`);
+    } catch (e) {
+      out.problems.push(`파이프라인 파일: ${this.why(e)}`);
+    }
+    try {
+      out.pull = await bitbucketHost(link, bb).findPull(PIPELINE_BRANCH, link.defaultBranch);
+    } catch {
+      /* PR 을 못 읽어도 나머지는 보여 준다 */
+    }
+    try {
+      const vars = await bb.variables(...ids);
+      out.variables = Object.fromEntries(vars.filter((v) => !SECRET_KEYS.includes(v.key) && !v.secured && v.value !== undefined).map((v) => [v.key, v.value!]));
+      out.secrets = vars.filter((v) => SECRET_KEYS.includes(v.key)).map((v) => v.key);
+      const plain = vars.filter((v) => SECRET_KEYS.includes(v.key) && !v.secured).map((v) => v.key);
+      if (plain.length) out.problems.push(`${plain.join("·")} 가 Secured 변수가 아닙니다. 저장소 설정 → Repository variables 에서 지우고 설치를 다시 누르세요`);
+    } catch (e) {
+      out.problems.push(`변수: ${this.why(e)}`);
+    }
+    try {
+      const s = (await bb.schedules(...ids)).find((x) => x.target?.selector?.pattern === BB_DB_PIPELINE);
+      out.schedule = s ? { cron: s.cron_pattern, timezone: "UTC, 한국 03:17", nextRunAt: null, active: s.enabled } : null;
+      if (block !== null && !(await bb.pipelinesEnabled(...ids))) out.problems.push("이 저장소의 Pipelines 가 꺼져 있습니다. 설치를 한 번 더 누르면 켭니다");
+      if (block !== null && !s && !out.problems.length) out.problems.push(`DB 묶음은 ${link.defaultBranch}에 있지만 일정이 없습니다. 설치를 한 번 더 누르세요`);
+    } catch (e) {
+      out.problems.push(`파이프라인 일정: ${this.why(e)}`);
+    }
+    out.ciToken = await this.ciTokenInfo(actor, link.fullName);
+    return out;
+  }
+
+  private async installBitbucket(actor: Actor, link: typeof bitbucketLinks.$inferSelect, input: z.infer<typeof InstallBody>) {
+    const bb = bitbucketClientOf(link);
+    const host = bitbucketHost(link, bb);
+    const ids = [link.workspace, link.repoSlug] as const;
+    const key = await this.projectKey(actor);
+    const steps: Step[] = [];
+    let pull: { number: number; url: string; created: boolean } | null = null;
+
+    let cur: string | null;
+    try {
+      cur = await bb.fileAt(...ids, BB_PIPELINES_FILE, link.defaultBranch);
+    } catch (e) {
+      return { ok: false, steps: [{ step: "workflow" as const, ok: false, detail: this.why(e) }], pull: null, repo: link.fullName };
+    }
+    const curBlock = bitbucketDbBlock(cur);
+    const runner = input.runner ?? bbRunnerOf(curBlock) ?? "";
+    const want = bitbucketDbTemplate(link.defaultBranch, runner);
+
+    // 1) 변수 (러너는 파일의 runs-on 이라 변수가 아니다)
+    try {
+      await bb.putVariable(...ids, "CPLANE_API_URL", input.apiUrl);
+      await bb.putVariable(...ids, "CPLANE_PROJECT", key);
+      steps.push({ step: "variables", ok: true, detail: `CPLANE_API_URL=${input.apiUrl} · CPLANE_PROJECT=${key} (저장소 변수)` });
+    } catch (e) {
+      steps.push({ step: "variables", ok: false, detail: this.why(e) });
+    }
+
+    // 2) DEV_DB_URL (받은 값은 저장하지 않는다)
+    let hasDb = false;
+    if (input.devDbUrl) {
+      try {
+        await bb.putVariable(...ids, "DEV_DB_URL", input.devDbUrl, true);
+        hasDb = true;
+        steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 을 넣었습니다 (Secured 변수, Control Plane에는 저장하지 않음)" });
+      } catch (e) {
+        steps.push({ step: "dev_db_url", ok: false, detail: this.why(e) });
+      }
+    }
+
+    // 3) CI 토큰
+    const tokenName = `${CI_TOKEN_NAME} ${link.fullName}`;
+    const old = await this.db
+      .select({ id: apiTokens.id })
+      .from(apiTokens)
+      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, tokenName), isNull(apiTokens.revokedAt)));
+    let hasSecret = false;
+    try {
+      const vars = await bb.variables(...ids);
+      hasSecret = vars.some((v) => v.key === "CPLANE_TOKEN");
+      hasDb ||= vars.some((v) => v.key === "DEV_DB_URL");
+    } catch {
+      /* 권한이 없으면 아래 넣기에서 알려 준다 */
+    }
+    if (input.rotateToken || !hasSecret || !old.length) {
+      const t = await this.auth.createApiToken(actor.userId, tokenName, 180);
+      try {
+        await bb.putVariable(...ids, "CPLANE_TOKEN", t.token, true);
+        for (const o of old) await this.auth.revokeApiToken(actor.userId, { id: o.id }).catch(() => undefined);
+        steps.push({ step: "ci_token", ok: true, detail: `CPLANE_TOKEN 을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일, Secured 변수${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
+      } catch (e) {
+        await this.auth.revokeApiToken(actor.userId, { id: t.id }).catch(() => undefined);
+        steps.push({ step: "ci_token", ok: false, detail: this.why(e) });
+      }
+    } else {
+      steps.push({ step: "ci_token", ok: true, detail: "CPLANE_TOKEN 이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
+    }
+    if (!hasDb && !input.devDbUrl) steps.push({ step: "dev_db_url", ok: false, detail: "DEV_DB_URL 이 없습니다. dev DB 주소를 넣고 다시 설치하세요" });
+
+    // 4) bitbucket-pipelines.yml 에 DB 묶음: 새 브랜치에 넣고 PR
+    try {
+      if (curBlock === want) steps.push({ step: "workflow", ok: true, detail: `${BB_PIPELINES_FILE} 에 DB 파이프라인이 이미 ${link.defaultBranch}에 있습니다` });
+      else if (bitbucketDbFile(cur, want) === null) {
+        steps.push({
+          step: "workflow",
+          ok: false,
+          detail: `${BB_PIPELINES_FILE} 가 Control Plane 키트 파일이 아니라 손대지 않았습니다. docs/db-pipeline-bitbucket.yml 의 "시작"~"끝" 묶음을 그 파일의 pipelines: 아래에 직접 더한 뒤 설치를 다시 누르세요`,
+        });
+      } else {
+        const base = await host.branchSha(link.defaultBranch);
+        await host.createBranch(PIPELINE_BRANCH, base);
+        const head = await host.branchSha(PIPELINE_BRANCH);
+        const onBranch = await bb.fileAt(...ids, BB_PIPELINES_FILE, PIPELINE_BRANCH);
+        const next = bitbucketDbFile(onBranch, want);
+        if (next !== null && next !== onBranch?.replace(/\r\n/g, "\n"))
+          await host.commitChanges({
+            branch: PIPELINE_BRANCH,
+            baseSha: head,
+            base: await host.treeOf(head),
+            message: curBlock ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+            author: { name: "Control Plane", email: "control-plane@users.noreply.bitbucket.org" },
+            changes: [{ path: BB_PIPELINES_FILE, contentBase64: Buffer.from(next).toString("base64") }],
+          });
+        pull = await host.openPull({
+          head: PIPELINE_BRANCH,
+          base: link.defaultBranch,
+          title: curBlock ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+          body: [
+            "Control Plane이 만든 PR입니다. 머지하면 매일 03:17(한국 시간, 일정)과 기본 브랜치의 마이그레이션 변경 때:",
+            "1. dev DB 구조(데이터 없음)를 Control Plane에 올리고 (ERD·드리프트 기준)",
+            "2. 개인정보를 가린 덤프를 그 실행의 아티팩트로만 남깁니다 (Bitbucket 기본 14일).",
+            "",
+            "저장소 변수(CPLANE_API_URL, CPLANE_PROJECT)와 Secured 변수(CPLANE_TOKEN, DEV_DB_URL)는 Control Plane이 넣었습니다.",
+            `머지한 뒤 Control Plane 설정 → DB → "설치"를 한 번 더 누르면 Pipelines 를 켜고 일정(custom: ${BB_DB_PIPELINE})을 만듭니다.`,
+            runner ? `러너: 자체 러너 (runs-on: self.hosted, linux, ${runner})` : "러너: Bitbucket 클라우드 러너",
+          ].join("\n"),
+        });
+        steps.push({ step: "workflow", ok: true, detail: `PR #${pull.number}${pull.created ? "을 열었습니다" : "이 이미 열려 있습니다"}. 머지한 뒤 설치를 한 번 더 누르세요` });
+      }
+    } catch (e) {
+      steps.push({ step: "workflow", ok: false, detail: this.why(e) });
+    }
+
+    // 5) Pipelines 켜기·일정 (일정은 기본 브랜치의 파일에 custom 파이프라인이 있어야 고를 수 있다)
+    if (curBlock === null) {
+      steps.push({ step: "schedule", ok: true, pending: true, detail: "PR 을 머지한 뒤 설치를 한 번 더 누르면 Pipelines 를 켜고 매일 03:17 일정을 만듭니다" });
+    } else {
+      try {
+        const notes: string[] = [];
+        if (!(await bb.pipelinesEnabled(...ids))) {
+          await bb.enablePipelines(...ids);
+          notes.push("Pipelines 를 켰습니다");
+        }
+        const s = (await bb.schedules(...ids)).find((x) => x.target?.selector?.pattern === BB_DB_PIPELINE);
+        if (s) notes.push(`일정이 이미 있습니다 (${s.cron_pattern} UTC)`);
+        else {
+          await bb.createSchedule(...ids, { branch: link.defaultBranch, pipeline: BB_DB_PIPELINE, cron: BB_DB_CRON });
+          notes.push(`일정을 만들었습니다 (매일 03:17 한국 시간, ${link.defaultBranch})`);
+        }
+        steps.push({ step: "schedule", ok: true, detail: notes.join(". ") });
+      } catch (e) {
+        steps.push({ step: "schedule", ok: false, detail: this.why(e) });
+      }
+    }
+    return { ok: steps.every((s) => s.ok), steps, pull: pull && { number: pull.number, url: pull.url }, repo: link.fullName };
+  }
+
   async install(actor: Actor, input: z.infer<typeof InstallBody>) {
     require(actor, "repo.manage");
     const gitlab = await this.gitlabLink(actor);
     if (gitlab) return this.installGitlab(actor, gitlab, input);
     const azure = await this.azureLink(actor);
     if (azure) return this.installAzure(actor, azure, input);
+    const bitbucket = await this.bitbucketLink(actor);
+    if (bitbucket) return this.installBitbucket(actor, bitbucket, input);
     const { gh, link, key, ids } = await this.ctx(actor);
     const steps: Step[] = [];
     let pull: { number: number; url: string; created: boolean } | null = null;

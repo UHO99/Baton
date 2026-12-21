@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { azurePipelines, changes, ciWorkflow, detect, GITLAB_DB_INCLUDE, gitlabCi, withDbInclude, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
+import { azurePipelines, BB_DB_BEGIN, BB_DB_END, bitbucketDbBlock, bitbucketDbFile, bitbucketPipelines, changes, ciWorkflow, detect, GITLAB_DB_INCLUDE, gitlabCi, withDbInclude, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 /** 파일 묶음 → [읽기, 목록(하위 폴더는 끝에 /)] */
@@ -410,6 +410,36 @@ describe("짐작과 계획", () => {
     expect(plan({ ...o, modules: ["ci"] }, r2, l2, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "skip" });
     const [r3, l3] = tree({ ...repo, "bitbucket-pipelines.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
     expect(plan({ ...o, modules: ["ci"] }, r3, l3, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "update" });
+  });
+
+  it("Bitbucket DB 묶음: 키트 파일 끝에 붙이고, 바꾸면 그 자리만, 키트를 다시 만들어도 남긴다. 남의 파일에는 넣지 않는다", () => {
+    const block = `${BB_DB_BEGIN} (설명) ---\n  custom:\n    control-plane-db:\n      - step:\n          script: [echo db]\n${BB_DB_END}`;
+    const block2 = block.replace("echo db", "echo db2");
+    const [r, l] = tree({ "package.json": JSON.stringify({ scripts: { test: "vitest" } }), "package-lock.json": "" });
+    const o = detect(r, l, "bitbucket");
+    const kitYml = bitbucketPipelines(o);
+    const withDb = bitbucketDbFile(kitYml, block)!;
+    expect(withDb).toBe(`${kitYml.replace(/\s*$/, "")}\n${block}\n`);
+    expect(bitbucketDbBlock(withDb)).toBe(block);
+    // 바꾸면 그 자리만 (CRLF 파일도)
+    expect(bitbucketDbFile(withDb.replace(/\n/g, "\r\n"), block2)).toBe(withDb.replace(block, block2));
+    // 파일이 없으면 묶음만 든 파일 (키트 표시가 있어 키트가 이어서 쓴다)
+    const only = bitbucketDbFile(null, block)!;
+    expect(only).toMatch(/^# Control Plane 키트가 넣은 Bitbucket Pipelines 파일/);
+    expect(only).toContain(`\npipelines:\n${block}\n`);
+    expect(detect(...tree({ "bitbucket-pipelines.yml": only }), "bitbucket").modules).toContain("ci");
+    // 남의 파일은 null, 그래도 사람이 묶음을 넣어 두었으면 그 자리는 고친다
+    const foreign = "image: node:22\npipelines:\n  default:\n    - step:\n        script: [npm test]\n";
+    expect(bitbucketDbFile(foreign, block)).toBeNull();
+    expect(bitbucketDbFile(`${foreign}${block}\n`, block2)).toBe(`${foreign}${block2}\n`);
+    // 키트를 다시 만들어도 묶음은 그대로 (같으면 "same")
+    const [r2, l2] = tree({ "package.json": JSON.stringify({ scripts: { test: "vitest" } }), "package-lock.json": "", "bitbucket-pipelines.yml": withDb });
+    expect(plan({ ...o, modules: ["ci"] }, r2, l2, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "same" });
+    const [r3, l3] = tree({ "package.json": JSON.stringify({ scripts: { test: "vitest", lint: "eslint ." } }), "package-lock.json": "", "bitbucket-pipelines.yml": withDb });
+    const regen = plan(detect(r3, l3, "bitbucket"), r3, l3, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")!;
+    expect(regen.action).toBe("update");
+    expect(bitbucketDbBlock(regen.text)).toBe(block);
+    expect(regen.text).toContain('name: "린트"');
   });
 
   it("GitLab CI: 언어마다 이미지와 준비 명령, Xcode 는 macOS 러너 태그", () => {
