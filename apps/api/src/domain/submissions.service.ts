@@ -18,7 +18,8 @@ export const LIMITS = { files: 200, fileBytes: 1 << 20, totalBytes: 5 << 20, mes
 export interface SubmitInput {
   baseSha: string;
   message: string;
-  changes: { path: string; action: "add" | "modify" | "delete"; contentBase64?: string | null }[];
+  /** mode: git 파일 모드. 없으면 고친 파일은 원본 모드, 새 파일은 100644 */
+  changes: { path: string; action: "add" | "modify" | "delete"; contentBase64?: string | null; mode?: FileMode }[];
 }
 
 /** 저장소 안의 상대 경로만 받는다. (.git, 절대 경로, 상위 폴더, 역슬래시 차단) */
@@ -33,6 +34,10 @@ export function checkPath(path: string): string | null {
 }
 
 const isBinary = (b: Buffer) => b.subarray(0, 8000).includes(0);
+
+export type FileMode = "100644" | "100755" | "120000";
+/** Git LFS 포인터 파일. 실제 내용 없이 포인터만 커밋되면 GitHub 에서 파일이 깨진다 */
+const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1");
 
 export class SubmissionsService {
   constructor(
@@ -91,6 +96,8 @@ export class SubmissionsService {
         return { ...c, content: null };
       }
       const content = Buffer.from(c.contentBase64, "base64");
+      if (content.subarray(0, LFS_POINTER.length).equals(LFS_POINTER))
+        errors.push({ path: c.path, message: "Git LFS 파일은 제출로 올릴 수 없습니다. 개발자가 git push 로 올려야 합니다" });
       if (content.length > LIMITS.fileBytes) errors.push({ path: c.path, message: "파일 하나는 1MB까지 제출할 수 있습니다" });
       total += content.length;
       return { ...c, content };
@@ -115,7 +122,10 @@ export class SubmissionsService {
       if (errors.length) continue;
       const before = blobSha ? await gh.blob(link.installationId, link.repoId, link.fullName, blobSha) : Buffer.alloc(0);
       const after = c.content ?? Buffer.alloc(0);
-      if (c.action === "modify" && before.equals(after)) continue; // 실제로 바뀌지 않은 파일은 뺀다
+      const modeFrom = base.modes.get(c.path);
+      const mode = c.action === "delete" ? undefined : (c.mode ?? (c.action === "modify" ? modeFrom : undefined) ?? "100644");
+      const modeChanged = c.action === "modify" && !!modeFrom && mode !== modeFrom;
+      if (c.action === "modify" && before.equals(after) && !modeChanged) continue; // 실제로 바뀌지 않은 파일은 뺀다
       const binary = isBinary(before) || isBinary(after);
       let additions = 0;
       let deletions = 0;
@@ -139,8 +149,17 @@ export class SubmissionsService {
           { context: 3 },
         );
       }
-      files.push({ path: c.path, action: c.action, additions, deletions, binary, patch });
-      kept.push(c);
+      files.push({
+        path: c.path,
+        action: c.action,
+        additions,
+        deletions,
+        binary,
+        patch,
+        ...(mode && mode !== "100644" ? { mode } : {}),
+        ...(modeChanged ? { mode, modeFrom } : {}),
+      });
+      kept.push({ ...c, mode: mode as FileMode | undefined });
     }
     if (errors.length) throw invalid("제출할 수 없는 파일이 있습니다", errors);
     if (files.length === 0) throw invalid("원본과 달라진 내용이 없습니다");
@@ -175,6 +194,7 @@ export class SubmissionsService {
           path: c.path,
           action: c.action,
           contentBase64: c.content ? c.content.toString("base64") : null,
+          mode: c.mode ?? null,
         })),
       );
       const toReview = t.status === "assigned" || t.status === "in_progress";
@@ -258,7 +278,12 @@ export class SubmissionsService {
         baseTree: base.tree,
         message: `${t.key}: ${s.message}\n\n제출 #${s.number} (Control Plane), 검토: ${actor.userId}`,
         author: { name: author!.name, email },
-        changes: fileRows.map((f) => ({ path: f.path, contentBase64: f.action === "delete" ? null : f.contentBase64 })),
+        // 모드: 제출에 적힌 것, 없으면(예전 제출) 원본 모드를 지킨다 (실행 파일이 일반 파일이 되지 않게)
+        changes: fileRows.map((f) => ({
+          path: f.path,
+          contentBase64: f.action === "delete" ? null : f.contentBase64,
+          mode: f.mode ?? base.modes.get(f.path) ?? "100644",
+        })),
       });
       await this.db.update(submissions).set({ commitSha }).where(eq(submissions.id, s.id));
       await this.db.insert(ticketEvents).values({

@@ -236,6 +236,8 @@ function SchemaChanges({ project, me, submissionId }: { project: Project; me: Me
   );
 }
 
+const MODE: Record<string, string> = { "100644": "일반 파일", "100755": "실행 파일", "120000": "심볼릭 링크" };
+
 /** 서버가 만든 unified diff를 파일별로 보여 준다. */
 function DiffView({ files }: { files: Submission["files"] }) {
   return (
@@ -247,6 +249,11 @@ function DiffView({ files }: { files: Submission["files"] }) {
             <small>
               +{f.additions} −{f.deletions}
             </small>
+            {f.mode && (
+              <span className="tag mode" title={`git 파일 모드 ${f.modeFrom ? `${f.modeFrom} → ` : ""}${f.mode}`}>
+                {f.modeFrom ? `${MODE[f.modeFrom] ?? f.modeFrom} → ${MODE[f.mode] ?? f.mode}` : (MODE[f.mode] ?? f.mode)}
+              </span>
+            )}
           </div>
           {f.binary ? (
             <p className="hint">바이너리 파일이라 내용을 비교해 보여 줄 수 없습니다.</p>

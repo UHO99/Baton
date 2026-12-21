@@ -374,7 +374,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         const s = await c.submit(tg.project.id, tg.ticket.id, {
           baseSha: r.baseSha,
           message,
-          changes: r.changes.map(({ path, action, contentBase64 }) => ({ path, action, contentBase64 })),
+          changes: r.changes.map(({ path, action, contentBase64, mode }) => ({ path, action, contentBase64, mode })),
         });
         print(`${tg.ticket.key} 제출 #${s.number} (파일 ${s.files.length}개). 개발자·팀장이 검토하면 draft 브랜치에 커밋됩니다.`, s);
         return 0;

@@ -15,7 +15,7 @@
  */
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
@@ -294,10 +294,32 @@ async function sameAsCommit(dir: string, commit: string, env: NodeJS.ProcessEnv,
 export interface Change {
   path: string;
   action: "add" | "modify" | "delete";
-  /** 삭제는 null */
+  /** 삭제는 null. git 이 저장소에 넣는 내용 (줄바꿈 정리·LFS 등 git 필터를 거친 것) */
   contentBase64: string | null;
   bytes: number;
+  /** git 파일 모드: 일반 100644, 실행 파일 100755, 심볼릭 링크 120000 (삭제는 없음) */
+  mode?: FileMode;
 }
+
+export type FileMode = "100644" | "100755" | "120000";
+
+/** git 을 실행하고 출력을 바이트 그대로 받는다 (input 이 있으면 표준 입력으로 넘긴다) */
+function gitBytes(args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; input?: string }): Promise<Buffer> {
+  return new Promise((ok, fail) => {
+    const child = execFile(
+      "git",
+      args,
+      { cwd: opts.cwd, env: opts.env, timeout: opts.timeoutMs, windowsHide: true, maxBuffer: 64 << 20, encoding: "buffer" },
+      (err, stdout, stderr) => {
+        if (err) fail(new Error(`git ${args[0]} 실패: ${String(stderr || err.message).trim().split("\n").slice(-3).join(" ")}`));
+        else ok(stdout);
+      },
+    );
+    if (opts.input !== undefined) child.stdin?.end(opts.input);
+  });
+}
+
+const LFS_POINTER = Buffer.from("version https://git-lfs.github.com/spec/v1");
 
 /** 작업 폴더가 지금 맞춰진 브랜치 (없거나 분리된 HEAD면 null) */
 export async function currentBranch(dir: string): Promise<string | null> {
@@ -309,25 +331,53 @@ export async function currentBranch(dir: string): Promise<string | null> {
   }
 }
 
-/** 폴더에 보이는 내용(추적 안 하는 새 파일 포함, .gitignore 제외)과 기준 커밋의 차이 */
+/**
+ * 폴더에 보이는 내용(추적 안 하는 새 파일 포함, .gitignore 제외)과 기준 커밋의 차이.
+ * 내용은 디스크의 바이트가 아니라 git 이 임시 인덱스에 넣은 것(blob)을 보낸다:
+ * - Windows 의 autocrlf·.gitattributes eol 로 CRLF 가 된 파일도 저장소의 LF 로 (파일 전체가 바뀐 것처럼 되지 않게)
+ * - 실행 권한·심볼릭 링크는 git 모드(100755·120000)로 함께 보낸다
+ * - Git LFS 파일은 실제 내용을 GitHub 에 올릴 방법이 없어 멈춘다 (포인터만 커밋되면 파일이 깨진다)
+ * - 서브모듈(160000)은 파일이 아니라 건너뛴다
+ */
 async function changesAgainst(dir: string, baseSha: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Change[]> {
-  const out = await withTempIndex(dir, baseSha, env, timeoutMs, (e) =>
-    // -z: 한글 등 경로를 따옴표·이스케이프 없이 그대로 받는다. --no-renames: 이름 바꾸기는 삭제+추가로.
-    git(["diff", "--cached", "--name-status", "--no-renames", "-z", baseSha], { cwd: dir, env: e, timeoutMs, raw: true }),
-  );
-  const parts = out.split("\0").filter(Boolean);
-  const changes: Change[] = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    const status = parts[i]!;
-    const path = parts[i + 1]!;
-    if (status === "D") {
-      changes.push({ path, action: "delete", contentBase64: null, bytes: 0 });
-      continue;
+  return withTempIndex(dir, baseSha, env, timeoutMs, async (e) => {
+    // --raw -z: ":옛모드 새모드 옛sha 새sha 상태\0경로\0". 한글 경로도 그대로. --no-renames: 이름 바꾸기는 삭제+추가로.
+    const out = await git(["diff", "--cached", "--raw", "--no-renames", "--no-abbrev", "-z", baseSha], { cwd: dir, env: e, timeoutMs, raw: true });
+    const parts = out.split("\0").filter(Boolean);
+    const rows: { path: string; status: string; mode: string; sha: string }[] = [];
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const [, newMode, , newSha, status] = parts[i]!.slice(1).split(" ") as [string, string, string, string, string];
+      rows.push({ path: parts[i + 1]!, status: status[0]!, mode: newMode, sha: newSha });
     }
-    const content = await readFile(join(dir, path));
-    changes.push({ path, action: status === "A" ? "add" : "modify", contentBase64: content.toString("base64"), bytes: content.length });
-  }
-  return changes;
+    const files = rows.filter((r) => r.status !== "D" && r.mode !== "160000");
+    // LFS: .gitattributes 의 filter=lfs 이거나, 내용이 LFS 포인터인 파일
+    const attrs = files.length
+      ? (await gitBytes(["check-attr", "-z", "--stdin", "filter"], { cwd: dir, env: e, timeoutMs, input: files.map((f) => f.path).join("\0") + "\0" }))
+          .toString("utf8")
+          .split("\0")
+      : [];
+    const lfs = new Set<string>();
+    for (let i = 0; i + 2 < attrs.length; i += 3) if (attrs[i + 2] === "lfs") lfs.add(attrs[i]!);
+    const changes: Change[] = [];
+    for (const r of rows) {
+      if (r.mode === "160000") continue; // 서브모듈
+      if (r.status === "D") {
+        changes.push({ path: r.path, action: "delete", contentBase64: null, bytes: 0 });
+        continue;
+      }
+      const content = await gitBytes(["cat-file", "blob", r.sha], { cwd: dir, env: e, timeoutMs });
+      if (content.subarray(0, LFS_POINTER.length).equals(LFS_POINTER)) lfs.add(r.path);
+      const mode: FileMode = r.mode === "100755" || r.mode === "120000" ? r.mode : "100644";
+      changes.push({ path: r.path, action: r.status === "A" ? "add" : "modify", contentBase64: content.toString("base64"), bytes: content.length, mode });
+    }
+    if (lfs.size) {
+      const list = [...lfs].slice(0, 5).join(", ") + (lfs.size > 5 ? ` 외 ${lfs.size - 5}개` : "");
+      throw new SyncBlocked(
+        `Git LFS 로 관리하는 파일은 제출로 올릴 수 없습니다: ${list}. 이 파일들을 되돌리거나 지운 뒤 제출하고, 파일은 개발자에게 git push 로 올려 달라고 하세요`,
+      );
+    }
+    return changes;
+  });
 }
 
 /**

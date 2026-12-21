@@ -321,3 +321,52 @@ describe("예전 구조(저장소당 폴더 하나)에서 넘어오기", () => {
     expect((await collectChanges({ root: r3, fullName: "demo-org/shop", branch: B9 })).changes).toEqual([]);
   }, 60_000);
 });
+
+describe("제출 내용은 git 이 저장소에 넣는 모양 그대로 (줄바꿈·실행 권한·LFS)", () => {
+  let r2: string;
+  let up: string;
+  const B = "draft/PRJ-31-demo-planner";
+  const input = () => ({ root: r2, fullName: "demo-org/files", branch: B });
+  beforeAll(async () => {
+    const base = mkdtempSync(join(tmpdir(), "cp-ws-fid-"));
+    const bare = join(base, "files.git");
+    up = join(base, "up");
+    r2 = join(base, "ws");
+    execFileSync("git", ["init", "--bare", "-b", "main", bare]);
+    execFileSync("git", ["clone", bare, up]);
+    g(up, "config", "core.autocrlf", "false");
+    writeFileSync(join(up, "README.md"), "files\n");
+    writeFileSync(join(up, "run.sh"), "#!/bin/sh\necho hi\n");
+    writeFileSync(join(up, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+    g(up, "add", ".");
+    g(up, "update-index", "--chmod=+x", "run.sh");
+    g(up, "commit", "-m", "init");
+    g(up, "push", "origin", `HEAD:refs/heads/${B}`);
+    await syncWorkspace({ ...input(), cloneUrl: bare });
+  });
+
+  it("Windows 줄바꿈(autocrlf)으로 고친 파일도 LF 로 보낸다 (파일 전체가 바뀐 것처럼 되지 않게)", async () => {
+    const dir = ticketDir(r2, "demo-org/files", B);
+    g(dir, "config", "core.autocrlf", "true");
+    writeFileSync(join(dir, "README.md"), "files\r\nmore\r\n");
+    const c = (await collectChanges(input())).changes.find((x) => x.path === "README.md")!;
+    expect(Buffer.from(c.contentBase64!, "base64").toString()).toBe("files\nmore\n");
+    expect(c.mode).toBe("100644");
+  });
+
+  it("실행 파일을 고쳐도 실행 권한(100755)을 그대로 보낸다", async () => {
+    const dir = ticketDir(r2, "demo-org/files", B);
+    writeFileSync(join(dir, "run.sh"), "#!/bin/sh\necho bye\n");
+    const c = (await collectChanges(input())).changes.find((x) => x.path === "run.sh")!;
+    expect(c).toMatchObject({ action: "modify", mode: "100755" });
+    expect(Buffer.from(c.contentBase64!, "base64").toString()).toBe("#!/bin/sh\necho bye\n");
+  });
+
+  it("Git LFS 로 관리하는 파일은 실제 내용을 보내지 않고 어느 파일인지 알려 멈춘다", async () => {
+    const dir = ticketDir(r2, "demo-org/files", B);
+    writeFileSync(join(dir, "image.bin"), Buffer.from([1, 2, 3, 0, 4]));
+    await expect(collectChanges(input())).rejects.toThrow(/Git LFS.*image\.bin/);
+    rmSync(join(dir, "image.bin"));
+    expect((await collectChanges(input())).changes.map((x) => x.path).sort()).toEqual(["README.md", "run.sh"]);
+  });
+});

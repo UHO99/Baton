@@ -62,6 +62,8 @@ interface MockState {
   /** Git 데이터: 커밋 → 트리(경로 → blob), blob → 내용(base64) */
   commits: Record<string, { tree: string; parents: string[]; message: string; author?: { name: string; email: string } }>;
   trees: Record<string, Record<string, string>>;
+  /** 트리별 파일 모드 (없으면 100644) */
+  treeModes: Record<string, Record<string, string>>;
   blobs: Record<string, string>;
   /** 환경(Environments)과 그 환경의 사용자 지정 배포 보호 규칙(앱) */
   environments: Record<string, Record<string, { id: number; rules: { id: number; appId: number }[] }>>;
@@ -89,6 +91,7 @@ export async function startMockGithub(
     tokens: [],
     commits: {},
     trees: {},
+    treeModes: {},
     blobs: {},
     environments: {},
     callbacks: [],
@@ -105,7 +108,7 @@ export async function startMockGithub(
   /** blob은 실제 git처럼 내용으로 이름을 정한다 (같은 내용 = 같은 blob → 비교가 정확해진다) */
   const blobSha = (base64: string) => createHash("sha1").update(`blob:${base64}`).digest("hex");
   /** 파일 묶음으로 커밋을 만들어 등록한다 (커밋 sha를 정할 수 있다) */
-  const registerCommit = (files: Record<string, string>, opts: { sha?: string; parents?: string[]; message?: string } = {}) => {
+  const registerCommit = (files: Record<string, string>, opts: { sha?: string; parents?: string[]; message?: string; modes?: Record<string, string> } = {}) => {
     const tree: Record<string, string> = {};
     for (const [path, text] of Object.entries(files)) {
       const content = Buffer.from(text).toString("base64");
@@ -115,6 +118,7 @@ export async function startMockGithub(
     }
     const t = sha();
     state.trees[t] = tree;
+    if (opts.modes) state.treeModes[t] = { ...opts.modes };
     const c = opts.sha ?? sha();
     state.commits[c] = { tree: t, parents: opts.parents ?? [], message: opts.message ?? "init" };
     return c;
@@ -330,7 +334,7 @@ export async function startMockGithub(
           return send(res, 200, { sha: id, tree: { sha: c.tree }, parents: c.parents.map((p) => ({ sha: p })), message: c.message });
         }
         if (kind === "trees" && id && state.trees[id]) {
-          const tree = Object.entries(state.trees[id]).map(([path, s]) => ({ path, mode: "100644", type: "blob", sha: s }));
+          const tree = Object.entries(state.trees[id]).map(([path, s]) => ({ path, mode: state.treeModes[id]?.[path] ?? "100644", type: "blob", sha: s }));
           return send(res, 200, { sha: id, tree, truncated: false });
         }
         if (kind === "blobs" && id && state.blobs[id] !== undefined) {
@@ -349,15 +353,20 @@ export async function startMockGithub(
         const base = body.base_tree ? state.trees[body.base_tree] : {};
         if (!base) return send(res, 422, { message: "base_tree not found" });
         const tree = { ...base };
-        for (const e of body.tree as { path: string; sha: string | null }[]) {
-          if (e.sha === null) delete tree[e.path];
-          else {
+        const modes = { ...(body.base_tree ? state.treeModes[body.base_tree] : {}) };
+        for (const e of body.tree as { path: string; sha: string | null; mode?: string }[]) {
+          if (e.sha === null) {
+            delete tree[e.path];
+            delete modes[e.path];
+          } else {
             if (state.blobs[e.sha] === undefined) return send(res, 422, { message: `blob ${e.sha} not found` });
             tree[e.path] = e.sha;
+            modes[e.path] = e.mode ?? "100644";
           }
         }
         const t = sha();
         state.trees[t] = tree;
+        state.treeModes[t] = modes;
         return send(res, 201, { sha: t });
       }
       if (!state.trees[body.tree]) return send(res, 422, { message: "tree not found" });
@@ -470,7 +479,7 @@ export async function startMockGithub(
     // 테스트 전용: 실제 git 저장소의 커밋을 가짜 GitHub에 등록하고 브랜치를 그 커밋으로 맞춘다.
     if (req.method === "POST" && u.pathname === "/_mock/commit") {
       const body = await readBody(req);
-      const c = registerCommit(body.files, { sha: body.sha, parents: body.parents ?? [] });
+      const c = registerCommit(body.files, { sha: body.sha, parents: body.parents ?? [], modes: body.modes });
       if (body.branch) (state.refs[body.fullName] ??= {})[body.branch] = c;
       return send(res, 201, { sha: c });
     }

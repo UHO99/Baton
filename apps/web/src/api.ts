@@ -61,7 +61,17 @@ export interface Submission {
   reviewedBy: string | null;
   commitSha: string | null;
   createdAt: string;
-  files: { path: string; action: "add" | "modify" | "delete"; additions: number; deletions: number; binary: boolean; patch: string }[];
+  files: {
+    path: string;
+    action: "add" | "modify" | "delete";
+    additions: number;
+    deletions: number;
+    binary: boolean;
+    patch: string;
+    /** git 파일 모드가 일반 파일(100644)이 아닐 때, modeFrom 은 권한이 바뀌었을 때 원래 모드 */
+    mode?: string;
+    modeFrom?: string;
+  }[];
 }
 export type GithubStatus =
   | { configured: false }

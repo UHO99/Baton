@@ -195,16 +195,22 @@ export class GithubAppClient {
   }
 
   /** 커밋의 파일 목록 (경로 → blob sha) */
-  async treeOf(installationId: number, repoId: number, fullName: string, commitSha: string): Promise<{ tree: string; files: Map<string, string> }> {
+  async treeOf(
+    installationId: number,
+    repoId: number,
+    fullName: string,
+    commitSha: string,
+  ): Promise<{ tree: string; files: Map<string, string>; modes: Map<string, string> }> {
     const token = await this.repoToken(installationId, repoId, false);
     const c = await this.req<{ tree: { sha: string } }>("GET", `/repos/${fullName}/git/commits/${commitSha}`, token);
-    const t = await this.req<{ tree: { path: string; type: string; sha: string }[]; truncated: boolean }>(
+    const t = await this.req<{ tree: { path: string; type: string; sha: string; mode: string }[]; truncated: boolean }>(
       "GET",
       `/repos/${fullName}/git/trees/${c.tree.sha}?recursive=1`,
       token,
     );
     if (t.truncated) throw new GithubError(422, "저장소 파일이 너무 많아 한 번에 읽을 수 없습니다");
-    return { tree: c.tree.sha, files: new Map(t.tree.filter((e) => e.type === "blob").map((e) => [e.path, e.sha])) };
+    const blobs = t.tree.filter((e) => e.type === "blob");
+    return { tree: c.tree.sha, files: new Map(blobs.map((e) => [e.path, e.sha])), modes: new Map(blobs.map((e) => [e.path, e.mode])) };
   }
 
   async blob(installationId: number, repoId: number, fullName: string, blobSha: string): Promise<Buffer> {

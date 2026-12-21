@@ -676,6 +676,68 @@ describe("웹훅 수신 표시", () => {
   });
 });
 
+describe("제출: 파일 모드(실행 권한)와 LFS", () => {
+  let t: any;
+  let head: string;
+  const b64 = (v: string) => Buffer.from(v).toString("base64");
+  const submit = (changes: unknown[]) =>
+    call(PLANNER, "POST", `/projects/${P}/tickets/${t.id}/submissions`, { baseSha: head, message: "스크립트 고침", changes });
+  const accept = (id: string) => call(LEAD, "POST", `/projects/${P}/submissions/${id}/review`, { decision: "accept" });
+  const modeAt = (path: string) => {
+    const c = gh.state.commits[gh.state.refs["demo-org/shop"]![t.branch]!]!;
+    return gh.state.treeModes[c.tree]?.[path] ?? "100644";
+  };
+
+  beforeAll(async () => {
+    t = await ticket("실행 파일 제출");
+    await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/assign`, { assigneeId: PLANNER });
+    t.branch = (await call(PLANNER, "POST", `/projects/${P}/tickets/${t.id}/branch`)).json.branch;
+    // 브랜치에 실행 파일(100755)이 든 커밋을 얹는다
+    const r = await fetch(`${gh.url}/_mock/commit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        fullName: "demo-org/shop",
+        files: { "README.md": "shop\n", "run.sh": "#!/bin/sh\necho hi\n" },
+        modes: { "run.sh": "100755" },
+        parents: [gh.state.refs["demo-org/shop"]![t.branch]!],
+        branch: t.branch,
+      }),
+    });
+    head = ((await r.json()) as { sha: string }).sha;
+  });
+
+  it("모드를 보내지 않은 수정(예전 데스크톱)도 원본의 실행 권한을 지켜 커밋한다", async () => {
+    const r = await submit([{ path: "run.sh", action: "modify", contentBase64: b64("#!/bin/sh\necho bye\n") }]);
+    expect(r.status).toBe(201);
+    expect(r.json.files[0]).toMatchObject({ path: "run.sh", mode: "100755" });
+    expect((await accept(r.json.id)).status).toBe(201);
+    expect(modeAt("run.sh")).toBe("100755");
+    head = gh.state.refs["demo-org/shop"]![t.branch]!;
+  });
+
+  it("내용은 같고 실행 권한만 바꾼 것도 변경으로 받아 커밋한다", async () => {
+    const r = await submit([{ path: "README.md", action: "modify", contentBase64: b64("shop\n"), mode: "100755" }]);
+    expect(r.status).toBe(201);
+    expect(r.json.files[0]).toMatchObject({ path: "README.md", mode: "100755", modeFrom: "100644", additions: 0, deletions: 0 });
+    expect((await accept(r.json.id)).status).toBe(201);
+    expect(modeAt("README.md")).toBe("100755");
+    expect(modeAt("run.sh")).toBe("100755");
+    head = gh.state.refs["demo-org/shop"]![t.branch]!;
+  });
+
+  it("Git LFS 포인터 파일은 거부한다 (실제 내용 없이 포인터만 커밋되지 않게)", async () => {
+    const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + "0".repeat(64) + "\nsize 5\n";
+    const r = await submit([{ path: "image.bin", action: "add", contentBase64: b64(pointer) }]);
+    expect(r.status).toBe(400);
+    expect(r.json.details[0].message).toContain("Git LFS");
+  });
+
+  it("모르는 모드는 형식 오류로 거부한다", async () => {
+    expect((await submit([{ path: "x.md", action: "add", contentBase64: b64("x"), mode: "160000" }])).status).toBe(400);
+  });
+});
+
 describe("제출 알림", () => {
   it("제출하면 팀장·개발자에게, 수락하면 제출한 기획자에게 알림이 간다", async () => {
     const { RealtimeService } = await import("../domain/realtime.service.js");

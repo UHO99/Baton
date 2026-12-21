@@ -316,6 +316,7 @@ pre.cmd { background: var(--chrome); border: 1px solid var(--line); border-radiu
 .tag.add { background: var(--green-bg); color: var(--green); }
 .tag.modify { background: var(--yellow-bg); color: var(--yellow); }
 .tag.delete { background: var(--red-bg); color: var(--red); }
+.tag.mode { margin-left: 6px; background: var(--surface-2, rgba(255,255,255,.06)); color: var(--fg-2); }
 .env { background: var(--accent-bg); color: var(--accent); }
 .env-prod, .env.env-prod, .chips span.env-prod { background: var(--red-bg); color: var(--red); }
 .env-copy { background: var(--purple-bg); color: var(--purple); }

@@ -411,7 +411,7 @@ ipcMain.handle(
       body: {
         baseSha: r.baseSha,
         message: args.message,
-        changes: r.changes.map(({ path, action, contentBase64 }) => ({ path, action, contentBase64 })),
+        changes: r.changes.map(({ path, action, contentBase64, mode }) => ({ path, action, contentBase64, mode })),
       },
     });
   },

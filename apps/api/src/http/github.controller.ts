@@ -36,6 +36,7 @@ export class GithubController {
             path: z.string(),
             action: z.enum(["add", "modify", "delete"]),
             contentBase64: z.string().nullable().optional(),
+            mode: z.enum(["100644", "100755", "120000"]).optional(),
           }),
         ),
       })

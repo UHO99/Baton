@@ -386,7 +386,9 @@ export const submissions = pgTable(
     message: text("message").notNull(),
     /** 파일별 요약과 서버가 만든 diff */
     files: jsonb("files")
-      .$type<{ path: string; action: "add" | "modify" | "delete"; additions: number; deletions: number; binary: boolean; patch: string }[]>()
+      .$type<
+        { path: string; action: "add" | "modify" | "delete"; additions: number; deletions: number; binary: boolean; patch: string; mode?: string; modeFrom?: string }[]
+      >()
       .notNull(),
     status: text("status", { enum: ["pending", "accepted", "rejected", "superseded"] }).notNull().default("pending"),
     reviewNote: text("review_note"),
@@ -405,6 +407,8 @@ export const submissionFiles = pgTable(
     path: text("path").notNull(),
     action: text("action", { enum: ["add", "modify", "delete"] }).notNull(),
     contentBase64: text("content_base64"),
+    /** git 파일 모드 (100644·100755·120000). 예전 제출은 null = 원본 모드 그대로 */
+    mode: text("mode"),
   },
   (t) => [primaryKey({ columns: [t.submissionId, t.path] })],
 );
