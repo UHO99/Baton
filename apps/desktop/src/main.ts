@@ -23,14 +23,17 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type Launched, launchServers, repairDb, StartFailed } from "./servers";
 import { deepLinkFromArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
+import { initialChoice, loadChoice, resolveServer, saveChoice, type ServerChoice } from "./server-config";
 
 /**
- * 개발 실행(패키징 전)에서는 앱이 API·웹 서버를 직접 켠다. CP_API_URL 을 주면 그 서버를 그대로 쓴다.
- * 서버 주소는 켠 뒤에 정해지므로 바뀔 수 있다.
+ * 붙을 서버 (server-config.ts): 개발 실행(패키징 전)은 앱이 API·웹 서버를 직접 켜고(local),
+ * 팀 서버에 붙을 때는 «서버 주소» 화면에서 넣은 주소를 쓴다(remote). 주소는 서버를 켠 뒤나 고른 뒤에 정해진다.
  */
-const MANAGE_SERVERS = !app.isPackaged && !process.env.CP_API_URL && process.env.CP_NO_SERVERS !== "1";
-let API_URL = process.env.CP_API_URL ?? "http://localhost:4000";
-let WEB_URL = process.env.CP_WEB_URL ?? "http://localhost:5173";
+let choice: ServerChoice | null = null;
+let API_URL = "http://localhost:4000";
+let WEB_URL = "http://localhost:5173";
+/** 고른 서버를 남기는 곳 (CP_SERVER_FILE: 시험에서 PC 설정을 건드리지 않게) */
+const SERVER_FILE = () => process.env.CP_SERVER_FILE ?? join(app.getPath("userData"), "server.json");
 /** 저장소 폴더 (apps/desktop/dist 에서 세 단계 위) */
 const REPO_ROOT = join(__dirname, "..", "..", "..");
 let servers: Launched | undefined;
@@ -94,12 +97,127 @@ function createWindow() {
     void shell.openExternal(url);
     return { action: "deny" };
   });
-  if (MANAGE_SERVERS) void startAndLoad(win);
-  else openApp(win);
+  // 팀 서버의 웹 화면이 안 열리면(주소가 바뀌었거나 꺼져 있음) 빈 창 대신 서버 주소 화면을 띄운다
+  win.webContents.on("did-fail-load", (_e, code, desc, url, isMainFrame) => {
+    if (!isMainFrame || code === -3 || !url.startsWith(WEB_URL)) return; // -3: 다른 주소로 넘어가며 멈춘 것
+    void showServerScreen(win, { api: choice?.kind === "remote" ? API_URL : "", error: `웹 화면(${WEB_URL})을 열지 못했습니다: ${desc}` });
+  });
+  void start(win);
 }
 
-/** 초대 링크(controlplane://open?project=…)로 열린 프로젝트. 화면을 열 때 한 번 쓴다 */
-let pendingProject = deepLinkFromArgv(process.argv)?.project;
+/** 초대 링크(controlplane://open?project=…&api=…)로 열린 프로젝트. 화면을 열 때 한 번 쓴다 */
+const firstLink = deepLinkFromArgv(process.argv);
+let pendingProject = firstLink?.project;
+/** 초대 링크가 알려 준 서버 주소: 지금 서버와 다르면 서버 주소 화면에 채워서 묻는다 */
+let pendingApi = firstLink?.api;
+
+async function start(win: BrowserWindow) {
+  choice = initialChoice({ packaged: app.isPackaged, env: process.env, saved: await loadChoice(SERVER_FILE()) });
+  const api = pendingApi;
+  pendingApi = undefined;
+  if (!choice || (api && !(choice.kind === "remote" && choice.api === api))) return showServerScreen(win, { api: api ?? "", fromLink: !!api });
+  return useChoice(win, choice);
+}
+
+function useChoice(win: BrowserWindow, c: ServerChoice) {
+  choice = c;
+  if (c.kind === "local") {
+    // 이미 켜 둔 서버가 있으면(취소로 돌아옴) 다시 켜지 않는다
+    if (servers) return openApp(win);
+    return startAndLoad(win);
+  }
+  // 이 PC에서 켠 서버를 쓰다 팀 서버로 바꾸면 켠 서버는 끈다
+  servers?.stop();
+  servers = undefined;
+  API_URL = c.api;
+  WEB_URL = c.web;
+  openApp(win);
+}
+
+// ───────────── 서버 주소 화면 ─────────────
+
+const SERVER_SCREEN = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
+main{width:min(560px,90vw)} h1{font-size:18px;margin:0 0 4px} p{margin:0 0 12px;color:#b6b8be} label{display:block;margin:12px 0 4px;font-weight:600}
+input{box-sizing:border-box;width:100%;background:#16171a;color:#e6e7ea;border:1px solid #33363c;border-radius:6px;padding:8px 10px;font:inherit}
+.hint{color:#8b8e95;font-size:12px;margin:4px 0 0} .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+button{background:#1c1e22;color:#e6e7ea;border:1px solid #33363c;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:disabled{opacity:.5;cursor:default}
+#notice{display:none;color:#e0b25c} #err{display:none;border:1px solid #5a2a2a;background:#2a1517;border-radius:8px;padding:10px 14px;margin-top:12px;color:#e6e7ea}
+</style></head><body><main><h1>서버 주소</h1>
+<p>팀장이 알려 준 Control Plane 서버(API) 주소를 넣으세요. 초대 링크로 열면 미리 채워집니다.</p>
+<p id="notice" role="note"></p>
+<form id="f" onsubmit="go(event)"><label for="api">서버(API) 주소</label>
+<input id="api" name="api" placeholder="예: http://192.168.0.10:4310 또는 https://cp-api.example.com" autocomplete="url" required>
+<label for="web">웹 화면 주소 (선택)</label><input id="web" name="web" placeholder="비우면 서버가 알려 준 주소를 씁니다" autocomplete="url">
+<p class="hint">웹 화면과 API 를 다른 주소로 둔 경우에만 넣으세요.</p>
+<div class="row"><button class="primary" type="submit">연결</button>
+<button type="button" id="local" onclick="act('local','')">이 PC에서 서버 켜기 (개발)</button>
+<button type="button" id="cancel" onclick="act('cancel','')">취소</button></div></form>
+<div id="err" role="alert"></div></main>
+<script>
+function act(a,v){document.querySelectorAll('button').forEach(b=>b.disabled=true);document.title='cp:'+a+':'+v+':'+Date.now()}
+function go(e){e.preventDefault();document.getElementById('err').style.display='none';
+act('connect',encodeURIComponent(JSON.stringify({api:document.getElementById('api').value,web:document.getElementById('web').value})))}
+function init(s){document.getElementById('api').value=s.api||'';document.getElementById('web').value=s.web||'';
+document.getElementById('local').style.display=s.canLocal?'':'none';document.getElementById('cancel').style.display=s.canCancel?'':'none';
+const n=document.getElementById('notice');n.style.display=s.notice?'block':'none';n.textContent=s.notice||'';if(s.error)showError(s.error);document.getElementById('api').focus()}
+function showError(m){const e=document.getElementById('err');e.style.display='block';e.textContent=m;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
+</script></body></html>`;
+
+let leaveServerScreen: (() => void) | undefined;
+
+/**
+ * 서버 주소를 묻는다. 고른 서버는 server.json 에 남기고 바로 그 서버의 화면을 연다.
+ * 취소는 지금 서버가 있을 때만 (처음 실행이면 붙을 곳이 없다)
+ */
+async function showServerScreen(win: BrowserWindow, o: { api?: string; error?: string; fromLink?: boolean }) {
+  leaveServerScreen?.();
+  const canCancel = !!choice;
+  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SERVER_SCREEN)}`);
+  void call(win, "init", {
+    api: o.api ?? (choice?.kind === "remote" ? choice.api : ""),
+    // 웹 주소는 비워 둔다: 다른 서버로 바꿀 때 예전 웹 주소가 남아 엉뚱한 화면이 열리지 않게 (비우면 서버가 알려 준다)
+    web: "",
+    canLocal: !app.isPackaged,
+    canCancel,
+    error: o.error,
+    notice: o.fromLink ? "초대 링크가 이 서버로 연결하라고 합니다. 팀에서 받은 링크가 맞으면 «연결»을 누르세요." : undefined,
+  });
+  const onTitle = async (_e: Electron.Event, title: string) => {
+    const m = /^cp:(\w+):(.*):\d+$/.exec(title);
+    if (!m) return;
+    const [, action, value] = m;
+    if (action === "cancel" && choice) {
+      leave();
+      return useChoice(win, choice);
+    }
+    if (action === "local" && !app.isPackaged) {
+      leave();
+      await saveChoice(SERVER_FILE(), { kind: "local" });
+      return useChoice(win, { kind: "local" });
+    }
+    if (action !== "connect") return;
+    let input: { api: string; web?: string };
+    try {
+      input = JSON.parse(decodeURIComponent(value!));
+    } catch {
+      return void call(win, "showError", "주소를 읽지 못했습니다");
+    }
+    const r = await resolveServer(input);
+    if (!r.ok) return void call(win, "showError", r.message);
+    leave();
+    const next: ServerChoice = { kind: "remote", api: r.api, web: r.web };
+    await saveChoice(SERVER_FILE(), next);
+    useChoice(win, next);
+  };
+  const leave = () => {
+    win.webContents.off("page-title-updated", onTitle);
+    leaveServerScreen = undefined;
+  };
+  leaveServerScreen = leave;
+  win.webContents.on("page-title-updated", onTitle);
+}
 
 function openApp(win: BrowserWindow) {
   const project = pendingProject;
@@ -115,11 +233,12 @@ body{margin:0;height:100vh;display:grid;place-items:center;background:#0d0e10;co
 main{width:min(560px,90vw)} h1{font-size:18px;margin:0 0 12px} #s{color:#b6b8be} #notes{color:#e0b25c;font-size:13px}
 #err{display:none;border:1px solid #5a2a2a;background:#2a1517;border-radius:8px;padding:14px 16px;margin-top:12px}
 #err p{margin:0 0 10px} .row{display:flex;gap:8px;flex-wrap:wrap} button{background:#1c1e22;color:#e6e7ea;border:1px solid #33363c;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
-button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:disabled{opacity:.5;cursor:default} #hint{color:#8b8e95;font-size:12px;margin-top:10px}
+button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:disabled{opacity:.5;cursor:default} #hint{color:#8b8e95;font-size:12px;margin-top:10px} #team{color:#8b8e95;font-size:12px;margin-top:24px}
 </style></head><body><main><h1>Control Plane</h1><div id="s" role="status">서버를 켜는 중…</div><div id="notes"></div>
 <div id="err" role="alert"><p id="msg"></p><div class="row">
 <button class="primary" id="repair" onclick="act('repair')">DB 백업하고 고치기</button>
-<button onclick="act('retry')">다시 시도</button><button onclick="act('log')">로그 열기</button></div><div id="hint"></div></div></main>
+<button onclick="act('retry')">다시 시도</button><button onclick="act('log')">로그 열기</button></div><div id="hint"></div></div>
+<p id="team">팀 서버에 붙으려면 <button id="toServer" onclick="act('server')">팀 서버에 연결</button></p></main>
 <script>
 function act(a){document.querySelectorAll('button').forEach(b=>b.disabled=true);document.title='cp:'+a+':'+Date.now()}
 function setStatus(t){document.getElementById('s').textContent=t}
@@ -137,6 +256,13 @@ async function startAndLoad(win: BrowserWindow) {
   const onTitle = (_e: Electron.Event, title: string) => {
     const action = /^cp:(\w+):/.exec(title)?.[1];
     if (!action) return;
+    if (action === "server") {
+      // 이 PC 서버 대신 팀 서버: 켜는 중인 서버는 다 켜지면 끈다
+      aborted = true;
+      win.webContents.off("page-title-updated", onTitle);
+      void showServerScreen(win, {});
+      return;
+    }
     if (action === "log") {
       void shell.openPath(join(__dirname, "..", ".dev", "servers.log"));
       void call(win, "showError", lastError?.message ?? "", lastError?.kind === "migration", "");
@@ -155,6 +281,7 @@ async function startAndLoad(win: BrowserWindow) {
   win.webContents.on("page-title-updated", onTitle);
   let lastError: { kind: string; message: string } | undefined;
   let repaired: string | undefined;
+  let aborted = false;
   const boot = async () => {
     void call(win, "setStatus", "서버를 켜는 중…");
     let started: Launched;
@@ -167,9 +294,12 @@ async function startAndLoad(win: BrowserWindow) {
         ...(prefer ? { prefer, reuse: [prefer] } : {}),
         logDir: join(__dirname, "..", ".dev"),
         pgliteDir: process.env.CP_PGLITE_DIR,
+        // CP_NO_RELAY=1: 웹훅 중계(smee)를 켜지 않는다 (시험에서 바깥 서비스를 부르지 않게)
+        relay: process.env.CP_NO_RELAY !== "1",
         onStatus: (t) => void call(win, "setStatus", t),
       });
     } catch (e) {
+      if (aborted) return;
       const d = e instanceof StartFailed ? e.diagnosis : { kind: "unknown", message: (e as Error).message };
       lastError = d;
       const hint =
@@ -181,6 +311,7 @@ async function startAndLoad(win: BrowserWindow) {
       void call(win, "showError", d.message, d.kind === "migration", hint);
       return;
     }
+    if (aborted) return started.stop();
     servers = started;
     API_URL = `http://localhost:${started.ports.api}`;
     WEB_URL = `http://localhost:${started.ports.web}`;
@@ -218,6 +349,19 @@ function assertSender(e: Electron.IpcMainInvokeEvent) {
   const origin = e.senderFrame ? new URL(e.senderFrame.url).origin : "";
   if (origin !== allowedOrigin()) throw new Error("허용되지 않은 호출입니다");
 }
+
+/** 지금 붙은 서버. 시작하기의 데스크톱 앱 줄에 보인다 */
+ipcMain.handle("server:info", (e) => {
+  assertSender(e);
+  return { kind: choice?.kind ?? "remote", api: API_URL, web: WEB_URL, canLocal: !app.isPackaged };
+});
+
+/** 서버 주소 화면을 연다 (다른 팀 서버로 바꾸기) */
+ipcMain.handle("server:change", (e) => {
+  assertSender(e);
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (win) void showServerScreen(win, {});
+});
 
 ipcMain.handle("agent:checkEnvironment", async (e) => {
   assertSender(e);
@@ -555,9 +699,18 @@ function openLink(url: string | undefined) {
   const link = url ? parseDeepLink(url) : null;
   const win = BrowserWindow.getAllWindows()[0];
   if (!link) return win?.focus();
-  if (!win) return void (pendingProject = link.project);
+  if (!win) {
+    pendingProject = link.project;
+    pendingApi = link.api;
+    return;
+  }
   if (win.isMinimized()) win.restore();
   win.focus();
+  // 다른 서버의 초대 링크: 그 주소를 채운 서버 주소 화면에서 확인을 받는다
+  if (link.api && !(choice?.kind === "remote" && choice.api === link.api)) {
+    pendingProject = link.project;
+    return void showServerScreen(win, { api: link.api, fromLink: true });
+  }
   // 서버를 켜는 중이면 다 켠 뒤에 연다
   if (win.webContents.getURL().startsWith("data:")) pendingProject = link.project;
   else void win.loadURL(projectUrl(WEB_URL, link.project));
@@ -566,7 +719,11 @@ app.on("second-instance", (_e, argv) => openLink(argv.find((a) => a.startsWith(`
 app.on("open-url", (e, url) => {
   e.preventDefault();
   if (app.isReady()) openLink(url);
-  else pendingProject = parseDeepLink(url)?.project;
+  else {
+    const link = parseDeepLink(url);
+    pendingProject = link?.project;
+    pendingApi = link?.api;
+  }
 });
 
 void app.whenReady().then(() => {

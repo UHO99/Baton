@@ -97,7 +97,7 @@ describe("설정", () => {
     expect(() => readAuthConfig({ AUTH_MODE: "github" })).toThrow("GITHUB_CLIENT_ID");
   });
   it("화면은 /auth/config로 로그인 방식을 안다", async () => {
-    expect((await call("GET", "/auth/config")).json).toEqual({ mode: "github" });
+    expect((await call("GET", "/auth/config")).json).toEqual({ mode: "github", webUrl: WEB });
   });
   it("github 모드에서는 개발용 헤더와 사용자 전환 목록이 통하지 않는다", async () => {
     const [u] = await db.select().from(schema.users).limit(1);

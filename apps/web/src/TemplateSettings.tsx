@@ -14,7 +14,7 @@ import type { Role, TicketTemplate } from "@cp/shared";
 import { can, topicProblems } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { client, type Member, type Project, type ProjectMember, type Protection, postManifest, setupGithubStart } from "./api";
+import { API_BASE, client, type Member, type Project, type ProjectMember, type Protection, postManifest, setupGithubStart } from "./api";
 
 const ROLE_LABEL: Record<Role, string> = { lead: "팀장", developer: "개발자", planner: "기획자" };
 
@@ -587,8 +587,9 @@ export function inviteGuide(project: Project, who: { login: string; role: Role }
   const web = `${location.origin}/?project=${project.id}`;
   return [
     `Control Plane «${project.name}» 프로젝트에 ${ROLE_LABEL[who.role]}(으)로 초대했습니다.`,
-    `1) 데스크톱 앱이 있으면 이 링크로 바로 열립니다: controlplane://open?project=${project.id}`,
+    `1) 데스크톱 앱이 있으면 이 링크로 바로 열립니다 (서버 주소도 채워집니다): controlplane://open?project=${project.id}&api=${encodeURIComponent(API_BASE)}`,
     `   웹으로 열기: ${web}`,
+    `   데스크톱 앱의 서버 주소: ${API_BASE}`,
     `2) GitHub 아이디 ${who.login} 으로 로그인하면 바로 참여됩니다.`,
     "3) 데스크톱 앱에서 티켓을 열고 «내 PC로 가져오기»를 누르면 작업 폴더와 push 전 검사가 자동으로 준비됩니다.",
   ].join("\n");

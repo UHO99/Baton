@@ -6,6 +6,11 @@ contextBridge.exposeInMainWorld("cp", {
   auth: {
     login: () => ipcRenderer.invoke("auth:login"),
   },
+  /** 붙은 서버 보기·바꾸기 */
+  server: {
+    info: () => ipcRenderer.invoke("server:info"),
+    change: () => ipcRenderer.invoke("server:change"),
+  },
   workspace: {
     sync: (args: { projectId: string; ticketId: string; userId?: string }) => ipcRenderer.invoke("workspace:sync", args),
     open: (args: { projectId: string; ticketId: string; userId?: string }) => ipcRenderer.invoke("workspace:open", args),

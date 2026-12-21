@@ -32,6 +32,8 @@ test("시작하기 점검표", async ({ page }) => {
   await expect(card.getByRole("heading", { level: 3 })).toContainText("남음");
   // 다른 시험이 dev DB 구조를 올렸을 수도 있어 선택 단계는 보기만 한다
   await expect(card.getByRole("list", { name: "선택 단계" })).toContainText("DB 파이프라인");
+  // 브라우저에서는 데스크톱 앱에 넣을 서버 주소를 알려 준다 (팀장만이 아니라 누구나 따라 할 수 있게)
+  await expect(card.getByRole("list", { name: "선택 단계" }).locator("li", { hasText: "데스크톱 앱" })).toContainText(/서버 주소에 http:\/\/localhost:\d+ 를 넣으세요/);
   await req.locator("li", { hasText: "저장소 연결" }).getByRole("button", { name: "가기 →" }).click();
   await expect(page.getByRole("button", { name: "설정", exact: true })).toHaveClass(/on/);
   // "가기"는 탭만 바꾸지 않고 그 카드까지 내려가 잠깐 강조한다 (설정은 카드가 많아 아래쪽 카드로 시험)

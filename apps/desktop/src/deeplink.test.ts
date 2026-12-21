@@ -12,6 +12,10 @@ describe("초대 링크 (controlplane://)", () => {
     expect(parseDeepLink(`https://evil.example/open?project=${ID}`)).toBeNull();
     expect(parseDeepLink("아무거나")).toBeNull();
   });
+  it("서버 주소(api)를 함께 실을 수 있다. 이상한 주소는 버리고 프로젝트만 연다", () => {
+    expect(parseDeepLink(`controlplane://open?project=${ID}&api=${encodeURIComponent("http://10.0.0.5:4310/")}`)).toEqual({ project: ID, api: "http://10.0.0.5:4310" });
+    expect(parseDeepLink(`controlplane://open?project=${ID}&api=javascript:alert(1)`)).toEqual({ project: ID });
+  });
   it("Windows 처럼 명령줄 인자로 온 링크를 찾는다", () => {
     expect(deepLinkFromArgv(["C:\\app\\Control Plane.exe", "--flag", `controlplane://open?project=${ID}`])).toEqual({ project: ID });
     expect(deepLinkFromArgv(["electron", "."])).toBeNull();

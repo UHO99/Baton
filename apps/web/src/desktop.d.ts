@@ -3,6 +3,11 @@ interface CpDesktopApi {
   isDesktop: true;
   /** GitHub 로그인 모드에서만: 시스템 브라우저로 로그인하고 세션을 앱에 저장한다. */
   auth?: { login(): Promise<void> };
+  /** 붙은 서버. local: 이 PC에서 켠 서버(개발 실행), remote: 서버 주소 화면에서 넣은 팀 서버 */
+  server?: {
+    info(): Promise<{ kind: "local" | "remote"; api: string; web: string; canLocal: boolean }>;
+    change(): Promise<void>;
+  };
   /** 티켓 draft 브랜치를 내 PC 작업 폴더로 가져오기·최신으로 맞추기 */
   workspace?: {
     sync(args: { projectId: string; ticketId: string; userId?: string }): Promise<{

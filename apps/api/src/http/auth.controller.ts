@@ -58,9 +58,10 @@ export class AuthController {
     @Inject(AuthService) private readonly auth: AuthService,
   ) {}
 
+  /** 로그인 방식과 웹 화면 주소 (데스크톱 앱의 서버 주소 화면이 API 주소만 받고 웹 주소를 여기서 안다) */
   @Get("auth/config")
   config() {
-    return { mode: this.cfg.mode };
+    return { mode: this.cfg.mode, webUrl: this.cfg.webOrigins[0] ?? null };
   }
 
   @Get("auth/github/start")

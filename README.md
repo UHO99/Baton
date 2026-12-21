@@ -29,6 +29,12 @@
 
 `start-desktop.cmd`를 더블클릭하면 내장 DB로 API와 웹을 띄운 뒤 Electron 창을 엽니다.
 
+**팀원 PC (팀 서버에 붙기)**: 서버를 켜는 시작 화면에서 **팀 서버에 연결**을 누르고, 팀장이 알려 준
+서버(API) 주소(예: `http://192.168.0.10:4310`)를 넣습니다. 웹 화면 주소는 서버가 알려 줍니다(`/auth/config` 의 `webUrl` = `CORS_ORIGINS` 첫 주소).
+고른 서버는 앱 사용자 폴더의 `server.json` 에 남아 다음부터 바로 붙습니다. 바꾸려면 시작하기 → 데스크톱 앱 → **서버 주소 바꾸기**.
+설치한 앱은 초대 링크(`controlplane://open?project=…&api=…`)로 열면 주소가 채워진 화면에서 **연결**만 누르면 됩니다
+(링크만으로 서버를 바꾸지는 않습니다). 팀 서버의 웹 화면이 안 열리면 빈 창 대신 이 화면이 뜹니다.
+
 ## 가장 빠른 실행 (Docker 없이)
 
 ```bash
@@ -442,7 +448,8 @@ Herdr 위치는 `%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe` 또는 `HERDR_
 
 ```bash
 pnpm --filter @cp/cli build
-pnpm cplane login --api http://localhost:4310     # 브라우저가 열림 (개발 모드: --as demo-planner)
+pnpm cplane login                                  # 브라우저가 열림 (개발 모드: --as demo-planner)
+                                                   # --api 가 없으면 지난 서버 → localhost:4310(start-desktop) → 4000(pnpm dev)
 pnpm cplane tickets                                # 내 티켓 (--all 전체, --json)
 pnpm cplane start PRJ-12                           # 동기화 후 작업 폴더에서 Claude Code 시작
 pnpm cplane changes PRJ-12

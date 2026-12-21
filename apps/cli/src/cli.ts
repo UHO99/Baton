@@ -1,6 +1,6 @@
 /**
  * cplane: Control Plane 명령줄 도구.
- *   cplane login [--api URL] [--as 아이디(개발 모드)]   로그인 (GitHub 모드: 기본 브라우저)
+ *   cplane login [--api URL] [--as 아이디(개발 모드)]   로그인 (GitHub 모드: 기본 브라우저). --api 가 없으면 지난 서버 → 4310 → 4000
  *   cplane logout | whoami
  *   cplane tickets [--all] [--json]                     내 티켓 (--all: 프로젝트 전체)
  *   cplane show <KEY> [--json]                          티켓 상세
@@ -91,9 +91,31 @@ async function openBrowser(url: string): Promise<void> {
   spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
 }
 
+/** --api 를 안 주었을 때 찾아볼 서버: start-desktop(내장 DB) 4310, pnpm dev 4000 */
+export const DEFAULT_APIS = ["http://localhost:4310", "http://localhost:4000"];
+
+/** 차례로 /auth/config 를 불러 처음 응답한 Control Plane 서버를 고른다 */
+export async function findApi(candidates: string[], timeoutMs = 3000): Promise<{ url: string; mode: "dev" | "github" }> {
+  const tried: string[] = [];
+  for (const c of candidates) {
+    const url = c.replace(/\/+$/, "");
+    if (tried.includes(url)) continue;
+    tried.push(url);
+    try {
+      const r = await fetch(`${url}/auth/config`, { signal: AbortSignal.timeout(timeoutMs) });
+      const j = (await r.json()) as { mode?: string };
+      if (r.ok && (j.mode === "dev" || j.mode === "github")) return { url, mode: j.mode };
+    } catch {
+      /* 다음 주소 */
+    }
+  }
+  throw new ApiError(0, `서버(${tried.join(", ")})에 연결할 수 없습니다. --api <서버 주소> 로 알려 주세요`);
+}
+
 const HELP = `사용법: cplane <명령> [옵션]
 
   login [--api URL] [--as 아이디]   로그인 (개발 모드에서는 --as 로 사용자 지정)
+                                   --api 가 없으면 지난 서버, localhost:4310(start-desktop), localhost:4000(pnpm dev) 순으로 찾음
   logout | whoami
   tickets [--all] [--json]          내 티켓 목록 (--all: 프로젝트 전체)
   show <KEY>                        티켓 상세 (예: cplane show PRJ-12)
@@ -147,11 +169,9 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         return 0;
 
       case "login": {
-        const apiUrl = String(flags.api ?? io.env.CPLANE_API_URL ?? "http://localhost:4000").replace(/\/$/, "");
-        const cfgRes = await fetch(`${apiUrl}/auth/config`).catch(() => {
-          throw new ApiError(0, `서버(${apiUrl})에 연결할 수 없습니다`);
-        });
-        const { mode } = (await cfgRes.json()) as { mode: "dev" | "github" };
+        const given = flags.api ?? io.env.CPLANE_API_URL;
+        const last = given ? undefined : await store.load(io.env).catch(() => null);
+        const { url: apiUrl, mode } = await findApi(given ? [String(given)] : [...(last?.apiUrl ? [last.apiUrl] : []), ...DEFAULT_APIS]);
         let token: string;
         if (mode === "dev") {
           if (typeof flags.as !== "string") throw new ApiError(400, "개발 모드 서버입니다. --as <아이디> 로 사용자를 지정하세요 (예: --as demo-planner)");

@@ -1,12 +1,13 @@
 /** 시작하기 점검표: 팀장은 설정, 기획자는 기획서→초안→결정, 개발자는 가져오기→브랜치→제출. 빠진 단계로 바로 가기 */
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { client, type Member, type OnboardingTab, type Project } from "./api";
+import { API_BASE, client, type Member, type OnboardingTab, type Project } from "./api";
 
 export function Onboarding({ project, me, go }: { project: Project; me: Member; go: (tab: OnboardingTab, card?: string) => void }) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const q = useQuery({ queryKey: ["onboarding", project.id, me.userId], queryFn: () => api.onboarding(project.id) });
   const herdr = useQuery({ queryKey: ["herdr-available"], queryFn: () => window.cp!.herdr!.available(), enabled: !!window.cp?.herdr });
+  const server = useQuery({ queryKey: ["desktop-server"], queryFn: () => window.cp!.server!.info(), enabled: !!window.cp?.server });
   const required = q.data?.items.filter((i) => !i.optional) ?? [];
   const optional = q.data?.items.filter((i) => i.optional) ?? [];
   const intro =
@@ -15,12 +16,17 @@ export function Onboarding({ project, me, go }: { project: Project; me: Member; 
       : me.role === "developer"
         ? "개발자는 티켓을 가져와 draft 브랜치에서 작업하고, 바뀐 파일을 '제출'로 올립니다. 직접 commit·push 하지 않습니다. 다른 사람이 검토해 수락하면 커밋됩니다."
         : "위에서부터 하나씩. 버튼 하나로 끝나도록 만들어 둔 단계는 \"가기\"를 누르면 그 화면으로 갑니다.";
-  const row = (i: { id: string; title: string; done: boolean; detail: string; tab?: OnboardingTab; card?: string }) => (
+  const row = (i: { id: string; title: string; done: boolean; detail: string; tab?: OnboardingTab; card?: string; action?: { label: string; run: () => void } }) => (
     <li key={i.id} className={i.done ? "ok" : ""}>
       <strong>{i.title}</strong> <span className="hint">{i.detail.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (d) => new Date(d).toLocaleString("ko-KR"))}</span>{" "}
       {!i.done && i.tab && (
         <button className="link" onClick={() => go(i.tab!, i.card)}>
           가기 →
+        </button>
+      )}
+      {i.action && (
+        <button className="link" onClick={i.action.run}>
+          {i.action.label}
         </button>
       )}
     </li>
@@ -42,7 +48,14 @@ export function Onboarding({ project, me, go }: { project: Project; me: Member; 
             id: "desktop",
             title: "데스크톱 앱 (작업 폴더·제출)",
             done: !!window.cp,
-            detail: window.cp ? "이 창이 데스크톱 앱입니다" : "팀원 PC에서 start-desktop 으로 실행 (브라우저에서는 PC 작업 폴더를 못 씀)",
+            detail: window.cp
+              ? server.data
+                ? server.data.kind === "local"
+                  ? `이 창이 데스크톱 앱입니다 · 이 PC에서 켠 서버(${server.data.api})`
+                  : `이 창이 데스크톱 앱입니다 · 팀 서버 ${server.data.api}`
+                : "이 창이 데스크톱 앱입니다"
+              : `브라우저에서는 PC 작업 폴더를 못 씁니다. 데스크톱 앱을 열고 서버 주소에 ${API_BASE} 를 넣으세요 (저장소에서 start-desktop 으로 띄웠다면 시작 화면의 «팀 서버에 연결»)`,
+            action: window.cp?.server ? { label: "서버 주소 바꾸기", run: () => void window.cp!.server!.change() } : undefined,
           })}
           {window.cp?.herdr &&
             row({

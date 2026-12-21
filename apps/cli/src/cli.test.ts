@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CredentialStore } from "@cp/agent";
-import { main } from "./cli";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { DEFAULT_APIS, findApi, main } from "./cli";
 
 function io() {
   const out: string[] = [];
@@ -32,6 +34,22 @@ describe("cplane 명령 해석", () => {
     const a = io();
     await main(["whoami", "--json"], a.io);
     expect(JSON.parse(a.out[0]!)).toEqual({ error: expect.stringContaining("로그인이 필요합니다") });
+  });
+
+  it("--api 가 없으면 지난 서버 → 4310(start-desktop) → 4000(pnpm dev) 순으로 처음 응답한 서버를 쓴다", async () => {
+    expect(DEFAULT_APIS).toEqual(["http://localhost:4310", "http://localhost:4000"]);
+    const srv = createServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(req.url === "/auth/config" ? JSON.stringify({ mode: "dev" }) : "{}");
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const live = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    try {
+      expect(await findApi(["http://127.0.0.1:9", `${live}/`])).toEqual({ url: live, mode: "dev" });
+      await expect(findApi(["http://127.0.0.1:9", "http://127.0.0.1:9/"])).rejects.toThrow("서버(http://127.0.0.1:9)에 연결할 수 없습니다. --api");
+    } finally {
+      srv.close();
+    }
   });
 
   it("서버에 연결할 수 없으면 주소와 함께 알려 준다", async () => {
