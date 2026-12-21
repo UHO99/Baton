@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { deploymentApprovals, memberships, notifications, submissions, ticketEvents, tickets, users } from "../db/schema.js";
+import { deploymentApprovals, memberships, notifications, specNotices, specs, submissions, ticketEvents, tickets, users } from "../db/schema.js";
 import type { Actor } from "./access.js";
 
 /** 화면에 밀어 주는 것 */
@@ -12,7 +12,9 @@ export type RealtimeMessage =
 export interface NotificationView {
   id: string;
   type: string;
+  /** 기획서 알림이면 비어 있고 specId 가 있다 */
   ticketId: string;
+  specId?: string;
   ticketKey: string;
   ticketTitle: string;
   actorName: string | null;
@@ -106,6 +108,19 @@ export class RealtimeService {
           if (view) this.bus.emit("m", { kind: "notification", projectId: r.projectId, userId: n.userId, notification: view } satisfies RealtimeMessage);
         }
       }
+      // 기획서 알림 (초안이 올라옴·결정됨): 기획서 목록을 다시 불러오게 하고 받는 사람에게 밀어 준다
+      const sn = await this.db
+        .select({ id: specNotices.id, projectId: specNotices.projectId, userId: specNotices.userId })
+        .from(specNotices)
+        .where(gt(specNotices.createdAt, sql`now() - interval '20 seconds'`));
+      for (const n of sn) {
+        const k = `spec:${n.id}`;
+        if (this.seen.has(k)) continue;
+        this.seen.set(k, now);
+        this.bus.emit("m", { kind: "change", projectId: n.projectId, ticketId: "", type: "spec" } satisfies RealtimeMessage);
+        const [view] = await this.specViews(eq(specNotices.id, n.id));
+        if (view) this.bus.emit("m", { kind: "notification", projectId: n.projectId, userId: n.userId, notification: view } satisfies RealtimeMessage);
+      }
       // 배포 승인 요청·결정도 화면에 알린다 (티켓 이력이 아니므로 따로 본다)
       const ap = await this.db
         .select({ id: deploymentApprovals.id, projectId: deploymentApprovals.projectId, status: deploymentApprovals.status })
@@ -185,15 +200,54 @@ export class RealtimeService {
     }));
   }
 
-  /** 내 알림 (최근 50개)과 안 읽은 수 */
+  private async specViews(where: ReturnType<typeof eq>, limit = 1): Promise<NotificationView[]> {
+    const rows = await this.db
+      .select({
+        id: specNotices.id,
+        createdAt: specNotices.createdAt,
+        readAt: specNotices.readAt,
+        type: specNotices.type,
+        payload: specNotices.payload,
+        specId: specNotices.specId,
+        specTitle: specs.title,
+        actorName: users.name,
+      })
+      .from(specNotices)
+      .innerJoin(specs, eq(specs.id, specNotices.specId))
+      .leftJoin(users, eq(users.id, specNotices.actorId))
+      .where(where)
+      .orderBy(desc(specNotices.createdAt))
+      .limit(limit);
+    return rows.map((x) => ({
+      id: x.id,
+      type: x.type,
+      ticketId: "",
+      specId: x.specId,
+      ticketKey: "기획서",
+      ticketTitle: x.specTitle,
+      actorName: x.actorName,
+      payload: x.payload ?? {},
+      createdAt: x.createdAt.toISOString(),
+      readAt: x.readAt ? x.readAt.toISOString() : null,
+    }));
+  }
+
+  /** 내 알림 (티켓·기획서 합쳐 최근 50개)과 안 읽은 수 */
   async list(actor: Actor) {
     const mine = and(eq(notifications.userId, actor.userId), eq(notifications.projectId, actor.projectId));
-    const items = await this.views(mine!, 50);
+    const mineSpec = and(eq(specNotices.userId, actor.userId), eq(specNotices.projectId, actor.projectId));
+    const items = [...(await this.views(mine!, 50)), ...(await this.specViews(mineSpec!, 50))]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 50);
     const [c] = await this.db
       .select({ n: sql<number>`count(*)::int` })
       .from(notifications)
       .where(and(mine, isNull(notifications.readAt)));
-    return { items, unread: c?.n ?? 0 };
+    const [s] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(specNotices)
+      .where(and(mineSpec, isNull(specNotices.readAt)));
+    return { items, unread: (c?.n ?? 0) + (s?.n ?? 0) };
   }
 
   /** 읽음 표시. ids가 없으면 이 프로젝트의 내 알림 전부 */
@@ -203,6 +257,11 @@ export class RealtimeService {
       .update(notifications)
       .set({ readAt: new Date() })
       .where(ids?.length ? and(mine, inArray(notifications.id, ids)) : mine);
+    const mineSpec = and(eq(specNotices.userId, actor.userId), eq(specNotices.projectId, actor.projectId), isNull(specNotices.readAt));
+    await this.db
+      .update(specNotices)
+      .set({ readAt: new Date() })
+      .where(ids?.length ? and(mineSpec, inArray(specNotices.id, ids)) : mineSpec);
     return this.list(actor);
   }
 }

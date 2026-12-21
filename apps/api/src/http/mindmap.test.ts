@@ -152,7 +152,7 @@ describe("마인드맵", () => {
   });
 
   it("시작하기 점검표: DB만 보고 빠진 필수 단계 수를 센다", async () => {
-    const r = (await call(PLANNER, "GET", `/projects/${P}/onboarding`)).json;
+    const r = (await call(LEAD, "GET", `/projects/${P}/onboarding`)).json;
     const by = Object.fromEntries(r.items.map((i: any) => [i.id, i]));
     expect(by.github_app.done).toBe(false);
     expect(by.repo.done).toBe(false);
@@ -164,6 +164,62 @@ describe("마인드맵", () => {
     expect(by.repo.detail).toContain("GitLab·Azure DevOps·Bitbucket");
     expect(by.members.card).toBe("멤버");
     expect(r.remaining).toBe(3); // App·저장소·보호 규칙
+  });
+
+  it("시작하기는 역할마다 다르다: 기획자는 기획서→초안→결정, 개발자는 가져오기→브랜치→제출(직접 push 안 함)", async () => {
+    const pl = (await call(PLANNER, "GET", `/projects/${P}/onboarding`)).json;
+    expect(pl.items.map((i: any) => i.id)).toEqual(["first_spec", "first_draft", "decision", "delegated"]);
+    expect(pl.items.find((i: any) => i.id === "first_spec")).toMatchObject({ tab: "specs", optional: false });
+    expect(pl.items.find((i: any) => i.id === "delegated")).toMatchObject({ optional: true });
+    expect(pl.items.find((i: any) => i.id === "delegated").detail).toMatch(/개발자가 하위 티켓을 맡기면|맡은 티켓/);
+    const dv = (await call(DEV, "GET", `/projects/${P}/onboarding`)).json;
+    expect(dv.items.map((i: any) => i.id)).toEqual(["claim", "branch", "submit", "review"]);
+    const submit = dv.items.find((i: any) => i.id === "submit");
+    if (!submit.done) expect(submit.detail).toContain("직접 commit·push 하지 않고");
+    // 팀장 목록에는 기획자·개발자 단계가 없다
+    const ld = (await call(LEAD, "GET", `/projects/${P}/onboarding`)).json;
+    expect(ld.items.map((i: any) => i.id)).toContain("members");
+    expect(ld.items.map((i: any) => i.id)).not.toContain("first_spec");
+  });
+
+  it("기획서 알림: 초안이 올라오면 팀장에게, 결정되면 작성자에게. 누르면 기획서로, 읽음도 함께", async () => {
+    const rt = app.get(RealtimeService);
+    const unread = async (u: string) => (await call(u, "GET", `/projects/${P}/notifications`)).json.unread as number;
+    const leadBefore = await unread(LEAD);
+    const topics = (await call(LEAD, "GET", `/projects/${P}/ticket-template`)).json.template.topics as string[];
+    const t = { title: "알림 시험", background: "배경", acceptanceCriteria: ["조건"], topics: [topics[0]], impact: ["front"], priority: "low" };
+    const s = (await call(PLANNER, "POST", `/projects/${P}/specs`, { title: "알림 시험 기획", body: "본문" })).json;
+    const d = (await call(PLANNER, "POST", `/projects/${P}/specs/${s.id}/drafts`, { output: { ticket: { ...t, children: [] }, questions: [] }, generatedBy: "manual" })).json;
+    expect(d.id).toBeTruthy();
+    // 기획자 단계: 기획서·초안은 끝, 결정은 기다리는 중
+    const pl = (await call(PLANNER, "GET", `/projects/${P}/onboarding`)).json;
+    const by = Object.fromEntries(pl.items.map((i: any) => [i.id, i]));
+    expect(by.first_spec.done && by.first_draft.done).toBe(true);
+    expect(by.decision.detail).toContain("결정되면 알림이 옵니다");
+
+    const pushed: any[] = [];
+    const off = rt.subscribe((m) => pushed.push(m));
+    await rt.tick();
+    expect(await unread(LEAD)).toBe(leadBefore + 1);
+    const ln = (await call(LEAD, "GET", `/projects/${P}/notifications`)).json.items[0];
+    expect(ln).toMatchObject({ type: "draft_ready", specId: s.id, ticketId: "", ticketTitle: "알림 시험 기획", readAt: null });
+    expect(pushed.some((m) => m.kind === "notification" && m.userId === LEAD && m.notification.specId === s.id)).toBe(true);
+    expect(pushed.some((m) => m.kind === "change" && m.type === "spec")).toBe(true);
+    // 올린 기획자 자신은 받지 않는다
+    expect((await call(PLANNER, "GET", `/projects/${P}/notifications`)).json.items.some((n: any) => n.specId === s.id)).toBe(false);
+
+    // 수정 요청 → 작성자에게 사유와 함께
+    expect((await call(LEAD, "POST", `/projects/${P}/drafts/${d.id}/decision`, { decision: "changes_requested", note: "범위를 줄여 주세요" })).status).toBe(201);
+    await rt.tick();
+    const pn = (await call(PLANNER, "GET", `/projects/${P}/notifications`)).json.items.find((n: any) => n.specId === s.id);
+    expect(pn).toMatchObject({ type: "draft_changes_requested", payload: { note: "범위를 줄여 주세요" } });
+    expect((await call(PLANNER, "GET", `/projects/${P}/onboarding`)).json.items.find((i: any) => i.id === "decision").detail).toContain("수정 요청·반려");
+    off();
+
+    // 읽음: 하나만, 그리고 모두
+    const before = await unread(PLANNER);
+    expect((await call(PLANNER, "POST", `/projects/${P}/notifications/read`, { ids: [pn.id] })).json.unread).toBe(before - 1);
+    expect((await call(LEAD, "POST", `/projects/${P}/notifications/read`, {})).json.unread).toBe(0);
   });
 
   it("다른 프로젝트 사람은 볼 수 없다", async () => {

@@ -181,6 +181,30 @@ export const notifications = pgTable(
 );
 
 /**
+ * 기획서 알림: 티켓이 아직 없는 기획서 단계의 일 (초안이 올라옴 → 팀장, 결정됨 → 작성자).
+ * 티켓 알림(notifications)과 함께 알림 목록에 보이고, 읽음도 같이 처리한다.
+ */
+export const specNotices = pgTable(
+  "spec_notices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    orgId: uuid("org_id").notNull().references(() => organizations.id),
+    projectId: uuid("project_id").notNull().references(() => projects.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    specId: uuid("spec_id").notNull().references(() => specs.id),
+    draftId: uuid("draft_id").references(() => specDrafts.id),
+    /** draft_ready = 결정할 초안이 올라옴, draft_approved·draft_changes_requested·draft_rejected = 팀장 결정 */
+    type: text("type", { enum: ["draft_ready", "draft_approved", "draft_changes_requested", "draft_rejected"] }).notNull(),
+    actorId: uuid("actor_id").references(() => users.id),
+    /** 결정 사유·만든 티켓 수 같은 짧은 값만 */
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    readAt: timestamp("read_at", { withTimezone: true }),
+  },
+  (t) => [index("spec_notices_user").on(t.userId, t.createdAt)],
+);
+
+/**
  * 감사 로그: 누가 언제 무엇을 바꾸려 했는지 (성공·거부 모두). 앱 코드에는 고치거나 지우는 길이 없다.
  * 본문은 허용한 몇 칸만 남긴다 (파일 내용·토큰·비밀값은 남기지 않음).
  */

@@ -289,7 +289,9 @@ export interface AuditPage {
 export interface AppNotification {
   id: string;
   type: string;
+  /** 기획서 알림이면 비어 있고 specId 가 있다 */
   ticketId: string;
+  specId?: string;
   ticketKey: string;
   ticketTitle: string;
   actorName: string | null;
@@ -904,7 +906,8 @@ export interface DbPipelineResult {
 }
 
 /** 시작하기 점검표 */
-export type OnboardingTab = "settings" | "deploys" | "db" | "board" | "accounts";
+/** specs = 티켓 화면의 기획서 창 */
+export type OnboardingTab = "settings" | "deploys" | "db" | "board" | "accounts" | "specs";
 export interface OnboardingItem {
   id: string;
   title: string;

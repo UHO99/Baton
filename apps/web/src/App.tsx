@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import {
+  type AppNotification,
   authConfig,
   client,
   devProjects,
@@ -229,7 +230,9 @@ function Shell({
     panelErr.clear();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, me.userId]);
-  const toasts = useToasts(openTicket);
+  // 알림을 누르면: 티켓 알림은 서랍, 기획서 알림은 기획서 창
+  const openNotice = (n: AppNotification) => (n.specId ? openSpecs() : openTicket(n.ticketId));
+  const toasts = useToasts((n) => openNotice(n));
   // 티켓 상세의 "이후 로그" → 로그 탭
   const [logsPreset, setLogsPreset] = useState<LogsPreset>();
   const [erdPreset, setErdPreset] = useState<ErdPreset>();
@@ -352,7 +355,7 @@ function Shell({
               {v.label}
             </button>
           ))}
-          {can(me.role, "repo.manage") && <StartTab key={me.userId + project.id} project={project} me={me} on={tab === "start"} onClick={() => setTab("start")} />}
+          <StartTab key={me.userId + project.id} project={project} me={me} on={tab === "start"} onClick={() => setTab("start")} />
         </nav>
         <div className="side-foot">
           <span className={`live ${live ? "on" : "off"}`} role={live ? undefined : "status"} title={live ? "서버와 실시간 연결됨" : "서버와 실시간 연결이 끊겨 다시 연결하는 중입니다. 화면은 새로 고침해야 최신이 됩니다"}>
@@ -368,7 +371,7 @@ function Shell({
         views={[
           ...shown,
           { id: "specs" as Tab, label: "기획서 제출·검토", icon: "doc", show: true },
-          ...(can(me.role, "repo.manage") ? [{ id: "start" as Tab, label: "시작하기", icon: "flag", show: true }] : []),
+          { id: "start" as Tab, label: "시작하기", icon: "flag", show: true },
         ]}
         onView={(id) => ((id as string) === "specs" ? openSpecs() : setTab(id as Tab))}
         onTicket={openTicket}
@@ -381,7 +384,7 @@ function Shell({
         <span className="crumb">{project.key} · {project.name}</span>
         <div className="top-actions">
           <ApprovalBadge key={`ab${me.userId}${project.id}`} project={project} me={me} onClick={() => setTab("deploys")} />
-          <Bell key={me.userId + project.id} project={project} me={me} onOpen={openTicket} />
+          <Bell key={me.userId + project.id} project={project} me={me} onOpen={openNotice} />
         </div>
       </header>
       {toasts.view}
@@ -407,12 +410,13 @@ function Shell({
         <Logs key={me.userId + project.id} project={project} me={me} preset={logsPreset} />
       ) : tab === "deploys" ? (
         <Deploys key={me.userId + project.id} project={project} me={me} onOpenTicket={openTicket} />
-      ) : tab === "start" && can(me.role, "repo.manage") ? (
+      ) : tab === "start" ? (
         <Onboarding
           key={me.userId + project.id}
           project={project}
           me={me}
           go={(t, card) => {
+            if (t === "specs") return openSpecs();
             setTab(t);
             if (card) showCard(card);
           }}

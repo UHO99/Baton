@@ -9,7 +9,7 @@ import {
   validateDraft,
 } from "@cp/shared";
 import type { Db } from "../db/client.js";
-import { projects, specDrafts, specs, tickets } from "../db/schema.js";
+import { memberships, projects, specDrafts, specNotices, specs, tickets } from "../db/schema.js";
 import { type Actor, require } from "./access.js";
 import { assertId, conflict, forbidden, invalid, notFound } from "./errors.js";
 import type { Ticket, TicketsService } from "./tickets.service.js";
@@ -142,6 +142,16 @@ export class SpecsService {
         .set({ decision: "superseded" })
         .where(and(eq(specDrafts.specId, specId), isNull(specDrafts.decision), ne(specDrafts.id, d!.id)));
       await tx.update(specs).set({ status: "drafted" }).where(eq(specs.id, specId));
+      // 결정할 사람(팀장)에게 알린다. 올린 사람이 팀장이면 그 사람은 빼고
+      const leads = await tx
+        .select({ userId: memberships.userId })
+        .from(memberships)
+        .where(and(eq(memberships.projectId, actor.projectId), eq(memberships.role, "lead"), ne(memberships.userId, actor.userId)));
+      if (leads.length) {
+        await tx.insert(specNotices).values(
+          leads.map((l) => ({ orgId: actor.orgId, projectId: actor.projectId, userId: l.userId, specId, draftId: d!.id, type: "draft_ready" as const, actorId: actor.userId })),
+        );
+      }
       return d!;
     });
   }
@@ -270,6 +280,19 @@ export class SpecsService {
       }
       const nextStatus = input.decision === "approved" ? "approved" : input.decision === "rejected" ? "rejected" : "submitted";
       await tx.update(specs).set({ status: nextStatus }).where(eq(specs.id, spec.id));
+      // 작성자에게 결정을 알린다 (사유·만든 티켓 수)
+      if (spec.authorId !== actor.userId) {
+        await tx.insert(specNotices).values({
+          orgId: actor.orgId,
+          projectId: spec.projectId,
+          userId: spec.authorId,
+          specId: spec.id,
+          draftId,
+          type: `draft_${input.decision}` as const,
+          actorId: actor.userId,
+          payload: input.decision === "approved" ? { tickets: created.length } : { note },
+        });
+      }
       return updated!;
     });
     return { draft, tickets: created };

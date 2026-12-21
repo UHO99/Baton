@@ -169,6 +169,13 @@
       "when": 1797848575236,
       "tag": "0023_bitbucket_links",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797853463425,
+      "tag": "0024_spec_notices",
+      "breakpoints": true
     }
   ]
 }

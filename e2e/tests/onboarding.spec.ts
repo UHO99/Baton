@@ -1,12 +1,28 @@
-/** 시작하기 점검표: 팀장만, 남은 필수 단계 수, "가기"로 그 화면 */
+/** 시작하기 점검표: 역할마다 다른 단계, 남은 필수 단계 수, "가기"로 그 화면. 기획서 알림은 기획서 창을 연다 */
 import { expect, test } from "@playwright/test";
 
 test("시작하기 점검표", async ({ page }) => {
   await page.goto("/");
   const sw = page.getByLabel("개발용 사용자 전환");
   const opt = (r: string) => sw.locator("option", { hasText: `(${r})` }).first();
+  // 개발자: 가져오기 → 브랜치 → 제출, 직접 push 하지 않는다고 알려 준다
   await sw.selectOption({ label: (await opt("개발자").textContent())! });
-  await expect(page.getByRole("button", { name: /^시작하기/ })).toHaveCount(0);
+  await page.getByRole("button", { name: /^시작하기/ }).click();
+  const devCard = page.getByRole("region", { name: "시작하기" });
+  await expect(devCard).toContainText("직접 commit·push 하지 않습니다");
+  await expect(devCard.getByRole("list", { name: "필수 단계" }).locator("li strong")).toHaveText(["티켓 가져오기", "draft 브랜치", "첫 제출"]);
+  // 기획자: 기획서 → 초안 → 결정. "가기"는 기획서 창을 연다
+  await sw.selectOption({ label: (await opt("기획자").textContent())! });
+  await page.getByRole("button", { name: /^시작하기/ }).click();
+  const plReq = page.getByRole("region", { name: "시작하기" }).getByRole("list", { name: "필수 단계" });
+  await expect(plReq.locator("li strong")).toHaveText(["기획서 올리기", "AI 로 티켓 초안 만들기", "팀장 결정 받기"]);
+  await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/onboarding-planner.png` : "test-results/onboarding-planner.png" });
+  const go = plReq.locator("li", { hasText: "팀장 결정 받기" }).getByRole("button", { name: "가기 →" });
+  if (await go.count()) {
+    await go.click();
+    await expect(page.getByRole("dialog", { name: "기획서" })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
   await sw.selectOption({ label: (await opt("팀장").textContent())! });
   await page.getByRole("button", { name: /^시작하기/ }).click();
   const card = page.getByRole("region", { name: "시작하기" });
@@ -29,4 +45,29 @@ test("시작하기 점검표", async ({ page }) => {
   expect(Math.round((await kit.boundingBox())!.y)).toBe(64);
   await expect(kit.getByRole("heading", { name: "Claude 공통 키트" })).toBeInViewport();
   await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/onboarding-go.png` : "test-results/onboarding-go.png" });
+});
+
+test("기획서 알림: 기획자가 초안을 올리면 팀장 알림에 뜨고, 누르면 기획서 창이 열린다", async ({ page, request }) => {
+  const API = "http://localhost:4100";
+  await page.goto("/");
+  const sw = page.getByLabel("개발용 사용자 전환");
+  const opt = (r: string) => sw.locator("option", { hasText: `(${r})` }).first();
+  const lead = (await opt("팀장").getAttribute("value"))!;
+  const planner = { "x-user-id": (await opt("기획자").getAttribute("value"))!, "x-cp-csrf": "1" };
+  await sw.selectOption(lead);
+  const P = await page.getByLabel("프로젝트").inputValue();
+  const topics = (await (await request.get(`${API}/projects/${P}/ticket-template`, { headers: planner })).json()).template.topics as string[];
+  const title = `알림 기획 ${Date.now()}`;
+  const spec = await (await request.post(`${API}/projects/${P}/specs`, { headers: planner, data: { title, body: "본문" } })).json();
+  const t = { title: "알림 티켓", background: "배경", acceptanceCriteria: ["조건"], topics: [topics[0]], impact: ["front"], priority: "low", children: [] };
+  expect((await request.post(`${API}/projects/${P}/specs/${spec.id}/drafts`, { headers: planner, data: { output: { ticket: t, questions: [] }, generatedBy: "manual" } })).status()).toBe(201);
+  // 실시간으로 잠깐 뜨는 알림(토스트)도, 알림 목록도
+  await expect(page.locator(".toast")).toContainText(`기획서 "${title}"의 티켓 초안을 올렸습니다`);
+  await page.getByRole("button", { name: /^알림 \d+개 안 읽음/ }).click();
+  const item = page.getByRole("dialog", { name: "알림 목록" }).getByRole("button", { name: new RegExp(title) }).first();
+  await expect(item).toContainText("결정해 주세요");
+  await item.click();
+  await expect(page.getByRole("dialog", { name: "기획서" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "기획서" })).toContainText(title);
+  await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/spec-notice.png` : "test-results/spec-notice.png" });
 });

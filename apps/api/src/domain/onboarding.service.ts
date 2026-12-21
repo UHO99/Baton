@@ -4,10 +4,11 @@
  */
 import { and, count, eq, isNull, lt } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { auditLogs, azureLinks, bitbucketLinks, dbSettings, deployTargets, gitlabLinks, memberships, repoLinks, schemaSnapshots, tickets } from "../db/schema.js";
+import { auditLogs, azureLinks, bitbucketLinks, dbSettings, deployTargets, gitlabLinks, memberships, repoLinks, schemaSnapshots, specDrafts, specs, submissions, tickets } from "../db/schema.js";
 import type { Actor } from "./access.js";
 
-export type OnboardingTab = "settings" | "deploys" | "db" | "board" | "accounts";
+/** specs = 티켓 화면의 기획서 창 */
+export type OnboardingTab = "settings" | "deploys" | "db" | "board" | "accounts" | "specs";
 export interface OnboardingItem {
   id: string;
   title: string;
@@ -55,6 +56,8 @@ export class OnboardingService {
             ? { host: "bitbucket", fullName: bb.fullName, protected: bb.restrictionIds.length > 0 }
             : null;
     const host = repo?.host;
+    if (actor.role === "planner") return this.planner(actor);
+    if (actor.role === "developer") return this.developer(actor, !!repo);
     const [{ n: members } = { n: 0 }] = await this.db.select({ n: count() }).from(memberships).where(eq(memberships.projectId, p));
     const targets = await this.db.select({ lastError: deployTargets.lastError, lastSyncAt: deployTargets.lastSyncAt }).from(deployTargets).where(eq(deployTargets.projectId, p));
     const [dev] = await this.db
@@ -175,6 +178,127 @@ export class OnboardingService {
         detail: rules && Object.keys(rules.maskRules).length ? `규칙 ${Object.keys(rules.maskRules).length}개` : "기본(칸 이름으로 자동)으로 가립니다. DB 탭에서 칸별로 정할 수 있습니다",
         tab: "db",
         card: "마스킹 규칙",
+      },
+    ];
+    return { items, remaining: items.filter((i) => !i.done && !i.optional).length };
+  }
+
+  /** 기획자: 기획서 → AI 초안 → 팀장 결정. 일은 위임으로만 받는다 */
+  private async planner(actor: Actor) {
+    const mine = and(eq(specs.projectId, actor.projectId), eq(specs.authorId, actor.userId));
+    const [{ n: specCount } = { n: 0 }] = await this.db.select({ n: count() }).from(specs).where(mine);
+    const drafts = await this.db
+      .select({ decision: specDrafts.decision })
+      .from(specDrafts)
+      .innerJoin(specs, eq(specs.id, specDrafts.specId))
+      .where(mine);
+    const decided = drafts.filter((d) => d.decision && d.decision !== "superseded");
+    const approved = decided.some((d) => d.decision === "approved");
+    const waiting = drafts.some((d) => !d.decision);
+    const [{ n: delegated } = { n: 0 }] = await this.db
+      .select({ n: count() })
+      .from(tickets)
+      .where(and(eq(tickets.projectId, actor.projectId), eq(tickets.assigneeId, actor.userId)));
+    const items: OnboardingItem[] = [
+      {
+        id: "first_spec",
+        title: "기획서 올리기",
+        done: specCount > 0,
+        optional: false,
+        detail: specCount > 0 ? `기획서 ${specCount}개` : "티켓 화면 → 기획서 → 제목과 기획 내용을 쓰고 제출",
+        tab: "specs",
+      },
+      {
+        id: "first_draft",
+        title: "AI 로 티켓 초안 만들기",
+        done: drafts.length > 0,
+        optional: false,
+        detail: drafts.length
+          ? `초안 ${drafts.length}개`
+          : "기획서 창 → 'Claude 스킬로 티켓 초안 만들기' (데스크톱 앱). 브라우저에서는 '수동 양식으로 티켓 초안 올리기'",
+        tab: "specs",
+      },
+      {
+        id: "decision",
+        title: "팀장 결정 받기",
+        done: approved,
+        optional: false,
+        detail: approved
+          ? "승인되어 티켓이 만들어졌습니다"
+          : waiting
+            ? "팀장이 초안을 보고 있습니다. 결정되면 알림이 옵니다"
+            : decided.length
+              ? "수정 요청·반려를 받았습니다. 기획서 창에서 사유를 보고 답변을 달아 초안을 다시 만드세요"
+              : "초안을 올리면 팀장에게 알림이 갑니다. 승인되면 티켓이 생깁니다",
+        tab: "specs",
+      },
+      {
+        id: "delegated",
+        title: "맡은 하위 티켓 작업",
+        done: delegated > 0,
+        optional: true,
+        detail: delegated
+          ? `맡은 티켓 ${delegated}개. 티켓 상세 → draft 브랜치 → 내 PC로 가져오기 → 바뀐 파일 확인 → 제출`
+          : "기획자는 티켓을 직접 가져오지 않습니다. 개발자가 하위 티켓을 맡기면 알림이 옵니다",
+        tab: "board",
+      },
+    ];
+    return { items, remaining: items.filter((i) => !i.done && !i.optional).length };
+  }
+
+  /** 개발자: 가져오기 → draft 브랜치 → 작업 → 제출 (직접 push 하지 않음) → 다른 사람 제출 검토 */
+  private async developer(actor: Actor, hasRepo: boolean) {
+    const mineT = await this.db
+      .select({ branch: tickets.branch })
+      .from(tickets)
+      .where(and(eq(tickets.projectId, actor.projectId), eq(tickets.assigneeId, actor.userId)));
+    const [{ n: sent } = { n: 0 }] = await this.db
+      .select({ n: count() })
+      .from(submissions)
+      .where(and(eq(submissions.projectId, actor.projectId), eq(submissions.authorId, actor.userId)));
+    const [{ n: reviewed } = { n: 0 }] = await this.db
+      .select({ n: count() })
+      .from(submissions)
+      .where(and(eq(submissions.projectId, actor.projectId), eq(submissions.reviewedBy, actor.userId)));
+    const branched = mineT.some((t) => !!t.branch);
+    const items: OnboardingItem[] = [
+      {
+        id: "claim",
+        title: "티켓 가져오기",
+        done: mineT.length > 0,
+        optional: false,
+        detail: mineT.length ? `맡은 티켓 ${mineT.length}개` : "티켓 화면의 백로그 카드에서 '가져오기'. 상세가 열리고 작업 안내가 보입니다",
+        tab: "board",
+      },
+      {
+        id: "branch",
+        title: "draft 브랜치",
+        done: branched,
+        optional: false,
+        detail: branched
+          ? "브랜치가 있습니다"
+          : hasRepo
+            ? "티켓 상세 → 'draft 브랜치 만들기' (이미 있는 브랜치면 '기존 브랜치 연결')"
+            : "팀장이 아직 저장소를 연결하지 않았습니다. 연결되면 티켓 상세에서 만들 수 있습니다",
+        tab: "board",
+      },
+      {
+        id: "submit",
+        title: "첫 제출",
+        done: sent > 0,
+        optional: false,
+        detail: sent
+          ? `제출 ${sent}개`
+          : "티켓 상세 → 내 PC로 가져오기 → 작업 → 바뀐 파일 확인 → 제출. 직접 commit·push 하지 않고, 제출을 다른 사람이 검토해 수락하면 커밋됩니다",
+        tab: "board",
+      },
+      {
+        id: "review",
+        title: "다른 사람 제출 검토",
+        done: reviewed > 0,
+        optional: true,
+        detail: reviewed ? `검토 ${reviewed}개` : "제출 알림 → 티켓 상세의 제출 → 변경 보기 → 수락 또는 반려(사유 필수). 자기 제출은 검토할 수 없습니다",
+        tab: "board",
       },
     ];
     return { items, remaining: items.filter((i) => !i.done && !i.optional).length };

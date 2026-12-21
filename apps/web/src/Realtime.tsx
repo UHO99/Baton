@@ -14,6 +14,14 @@ export function notificationText(n: AppNotification): string {
   const p = n.payload;
   const k = n.ticketKey;
   switch (n.type) {
+    case "draft_ready":
+      return `${who}님이 기획서 "${n.ticketTitle}"의 티켓 초안을 올렸습니다. 결정해 주세요`;
+    case "draft_approved":
+      return `기획서 "${n.ticketTitle}"이 승인되어 티켓 ${Number(p.tickets ?? 0)}개가 만들어졌습니다`;
+    case "draft_changes_requested":
+      return `기획서 "${n.ticketTitle}"에 수정 요청이 왔습니다${p.note ? `: ${String(p.note)}` : ""}`;
+    case "draft_rejected":
+      return `기획서 "${n.ticketTitle}"이 반려됐습니다${p.note ? `: ${String(p.note)}` : ""}`;
     case "assigned":
       return `${who}님이 ${k}의 담당자로 지정했습니다`;
     case "submitted":
@@ -76,6 +84,9 @@ export function useRealtime(project: Project, me: Member, onNotification: (n: Ap
                 wait = 1000;
                 // 끊겨 있던 사이의 변경을 놓치지 않도록 한 번 다시 불러온다
                 void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "branch-status" && q.queryKey[0] !== "github-repos" });
+              } else if (e.event === "change" && e.data.type === "spec") {
+                void qc.invalidateQueries({ queryKey: ["specs", project.id] });
+                void qc.invalidateQueries({ queryKey: ["onboarding", project.id] });
               } else if (e.event === "change" && e.data.type.startsWith("approval_")) {
                 void qc.invalidateQueries({ queryKey: ["approvals", project.id] });
               } else if (e.event === "change") {
@@ -110,7 +121,7 @@ export function useRealtime(project: Project, me: Member, onNotification: (n: Ap
 }
 
 /** 머리말의 알림 버튼과 목록 */
-export function Bell({ project, me, onOpen }: { project: Project; me: Member; onOpen: (ticketId: string) => void }) {
+export function Bell({ project, me, onOpen }: { project: Project; me: Member; onOpen: (n: AppNotification) => void }) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -150,13 +161,13 @@ export function Bell({ project, me, onOpen }: { project: Project; me: Member; on
                   onClick={() => {
                     if (!n.readAt) read.mutate([n.id]);
                     setOpen(false);
-                    onOpen(n.ticketId);
+                    onOpen(n);
                   }}
                 >
                   {notificationText(n)}
                   <small>
                     {" "}
-                    · {n.ticketTitle} · {ago(n.createdAt)}
+                    · {n.specId ? "기획서" : n.ticketTitle} · {ago(n.createdAt)}
                   </small>
                 </button>
               </li>
@@ -169,7 +180,7 @@ export function Bell({ project, me, onOpen }: { project: Project; me: Member; on
 }
 
 /** 새 알림을 잠깐 보여 준다. 창이 뒤에 있으면 OS 알림도 띄운다 */
-export function useToasts(onOpen: (ticketId: string) => void) {
+export function useToasts(onOpen: (n: AppNotification) => void) {
   const [toast, setToast] = useState<AppNotification>();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const show = (n: AppNotification) => {
@@ -181,7 +192,7 @@ export function useToasts(onOpen: (ticketId: string) => void) {
       const os = new Notification(`Control Plane · ${n.ticketKey}`, { body: notificationText(n), tag: n.id });
       os.onclick = () => {
         window.focus();
-        onOpen(n.ticketId);
+        onOpen(n);
       };
     }
   };
@@ -189,7 +200,7 @@ export function useToasts(onOpen: (ticketId: string) => void) {
     <div className="toast" role="status">
       <button
         onClick={() => {
-          onOpen(toast.ticketId);
+          onOpen(toast);
           setToast(undefined);
         }}
       >
