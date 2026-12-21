@@ -527,6 +527,10 @@ export interface KitOptions {
   stack?: string;
   /** 루트와 다른 언어의 하위 폴더 (그 폴더에서 따로 검사) */
   parts?: { dir: string; stack?: string; checkCommand: string; lintCommand: string; testCommand: string }[];
+  /** CI 가 hadolint 로 검사할 Dockerfile */
+  dockerfiles?: string[];
+  /** CI 가 검사할 인프라 파일·폴더 */
+  infra?: { compose?: string[]; charts?: string[]; kustomize?: string[]; manifests?: string[] };
 }
 export interface KitStatus {
   host: "github" | "gitlab" | "azure" | "bitbucket";

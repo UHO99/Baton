@@ -110,7 +110,7 @@ describe("공통 키트 PR", () => {
     gh.state.refs[REPO]!.main = "d".repeat(40);
 
     const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
-    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "9", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
+    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "10", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
     const by = Object.fromEntries(st.files.map((f: any) => [f.path, f.action]));
     expect(by).toMatchObject({ "CLAUDE.md": "merge", ".claude/KIT.md": "create", ".githooks/pre-push": "create", ".github/workflows/ci.yml": "create" });
   });
@@ -137,6 +137,11 @@ describe("공통 키트 PR", () => {
         add("tools/edge/src/main.test.ts", ""),
         add("Dockerfile", "FROM node:22"),
         add("docs/guide.md", "x"),
+        add("docker-compose.yml", "services: {}\n"),
+        add("deploy/charts/web/Chart.yaml", "apiVersion: v2\nname: web\n"),
+        add("deploy/charts/web/templates/d.yaml", "kind: Deployment"),
+        add("k8s/base/kustomization.yaml", "resources: []\n"),
+        add("k8s/overlays/prod/kustomization.yaml", "resources: [../../base]\n"),
       ]),
     };
     gh.state.commits["c".repeat(40)] = { tree: "f".repeat(40), parents: [main], message: "mixed" };
@@ -149,12 +154,16 @@ describe("공통 키트 PR", () => {
         { dir: "tools/edge", stack: "deno", checkCommand: "deno task check", testCommand: "deno test --allow-all" },
       ];
       const docker = ["Dockerfile", "services/billing/Dockerfile"];
+      // 인프라 폴더는 세 단계까지 (deploy/charts/web, k8s/overlays/prod)
+      const infra = { compose: ["docker-compose.yml"], charts: ["deploy/charts/web"], kustomize: ["k8s/overlays/prod"] };
       const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
-      expect(st.options).toMatchObject({ stack: "node", checkCommand: "pnpm run typecheck", parts: expected, dockerfiles: docker });
+      expect(st.options).toMatchObject({ stack: "node", checkCommand: "pnpm run typecheck", parts: expected, dockerfiles: docker, infra });
+      expect(st.files.find((f: any) => f.path === ".claude/ci/infra-check.sh")).toMatchObject({ action: "create" });
       gh.state.truncateTrees = true;
       const big = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
       expect(big.options.parts).toMatchObject(expected);
       expect(big.options.dockerfiles).toEqual(docker);
+      expect(big.options.infra).toEqual(infra);
     } finally {
       gh.state.truncateTrees = false;
       gh.state.refs[REPO]!.main = main;
@@ -210,7 +219,7 @@ describe("저장소 연결 뒤 한 번에 설정", () => {
     expect(s.protection.suggested).toEqual({ approvals: 1, bypass: { admins: false, actions: true, deployKeys: false, users: [] } });
     expect(s.protection.reasons.join(" ")).toContain("release.yml (git push)");
     expect(s.protection.reasons.join(" ")).not.toContain("tags.yml");
-    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "9", pull: { number: expect.any(Number) } });
+    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "10", pull: { number: expect.any(Number) } });
     expect(s.webhook).toEqual({ lastWebhookAt: null });
   });
 

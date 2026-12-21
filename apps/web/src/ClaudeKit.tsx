@@ -57,6 +57,14 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   const shown = s?.host === "bitbucket" ? ORDER.filter((m) => m !== "pr") : ORDER;
   const toggle = (m: KitModule) => setMods((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : ORDER.filter((x) => x === m || cur.includes(x))));
   const changed = s?.files.filter((f) => f.action !== "same") ?? [];
+  const io = s?.options.infra;
+  const infra: [string, string][] = [
+    ...(s?.options.dockerfiles ?? []).map((f): [string, string] => ["Dockerfile", f]),
+    ...(io?.compose ?? []).map((f): [string, string] => ["docker compose", f]),
+    ...(io?.charts ?? []).map((d): [string, string] => ["Helm 차트", `${d}/`]),
+    ...(io?.kustomize ?? []).map((d): [string, string] => ["kustomize", `${d}/`]),
+    ...(io?.manifests ?? []).map((d): [string, string] => ["Kubernetes YAML", `${d}/`]),
+  ];
 
   return (
     <section className="card" aria-label="Claude 공통 키트">
@@ -141,6 +149,21 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
                           </span>
                         ))}
                     </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {infra.length > 0 && (
+            <section className="kit-parts" aria-label="인프라 검사">
+              <h4>
+                인프라 검사 <span className="hint">CI 묶음을 넣으면 PR 마다 이 파일·폴더를 검사합니다 (Dockerfile 은 hadolint, Kubernetes 는 kubeconform). 대상은 CI 파일에서 고칠 수 있습니다</span>
+              </h4>
+              <ul>
+                {infra.map(([k, v]) => (
+                  <li key={`${k}:${v}`}>
+                    <span className="kit-stack">{k}</span>
+                    <code>{v}</code>
                   </li>
                 ))}
               </ul>

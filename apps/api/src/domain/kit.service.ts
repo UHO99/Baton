@@ -4,7 +4,7 @@
  * control-plane/claude-kit 브랜치에 커밋 하나로 올리고 PR 을 연다. 머지는 사람이 한다.
  * 권한: 보기·넣기 모두 repo.manage (팀장).
  */
-import { changes, detect, GITLAB_DB_FILE, installedVersion, KIT_VERSION, type KitModule, MODULES, modulesFor, plan, PROJECT_FILE, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
+import { changes, detect, GITLAB_DB_FILE, INFRA_SCRIPT, infraDeepDirs, installedVersion, KIT_VERSION, type KitModule, MODULES, modulesFor, plan, PROJECT_FILE, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import type { GithubAppClient } from "../github/app-client.js";
@@ -88,6 +88,7 @@ export class KitService {
       "CODEOWNERS",
       "docs/CODEOWNERS",
       GITLAB_DB_FILE,
+      INFRA_SCRIPT,
     ]);
     const first = await gh.treeOf(head, { paths: want, dirs: LIST_DIRS });
     const files = new Map(first.files);
@@ -111,6 +112,13 @@ export class KitService {
     await level(top);
     const marked = (d: string) => STACK_MARKERS.some((m) => exists(`${d}/${m}`) !== null) || list(d).some((f) => PROJECT_FILE.test(f));
     await level(top.filter((d) => !marked(d)).flatMap((d) => subdirs(list, d).map((s) => `${d}/${s}`)).slice(0, 60));
+    // 인프라 폴더(k8s·deploy·charts…)는 한 단계 더 (k8s/overlays/prod 의 kustomization, charts/app 의 Chart.yaml)
+    const deep = infraDeepDirs(list);
+    if (first.partial && deep.length) {
+      const more = await gh.treeOf(head, { paths: new Set<string>(), dirs: deep });
+      for (const [k, v] of more.files) files.set(k, v);
+      for (const d of more.dirs) dirs.add(d);
+    }
     const text = new Map<string, string>();
     await Promise.all(
       [...want].filter((p) => files.has(p)).map(async (p) => {

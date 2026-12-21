@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { azurePipelines, BB_DB_BEGIN, BB_DB_END, bitbucketDbBlock, bitbucketDbFile, bitbucketPipelines, changes, ciWorkflow, detect, GITLAB_DB_INCLUDE, gitlabCi, withDbInclude, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
+import { azurePipelines, detectInfra, INFRA_SCRIPT, infraArgs, BB_DB_BEGIN, BB_DB_END, bitbucketDbBlock, bitbucketDbFile, bitbucketPipelines, changes, ciWorkflow, detect, GITLAB_DB_INCLUDE, gitlabCi, withDbInclude, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 /** 파일 묶음 → [읽기, 목록(하위 폴더는 끝에 /)] */
@@ -40,7 +40,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("9");
+    expect(installedVersion(reader(repo))).toBe("10");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -57,7 +57,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "9", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "10", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -188,7 +188,7 @@ describe("짐작과 계획", () => {
     expect(y).toContain("java-version: \"17\"");
     const cfg = JSON.parse(plan(o, reader({})).find((f) => f.path === ".claude/kit.json")!.text);
     expect(cfg.parts.map((x: { dir: string }) => x.dir)).toEqual(["backend", "services/billing", "web"]);
-    expect(cfg.version).toBe("9");
+    expect(cfg.version).toBe("10");
 
     // Rails + 화면 폴더: 루트는 Ruby, frontend 는 Node 로 따로
     const rails = detect(...tree({ Gemfile: "gem 'rspec-rails'\n", "frontend/package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "frontend/pnpm-lock.yaml": "" }));
@@ -209,7 +209,7 @@ describe("짐작과 계획", () => {
     const [read, list] = tree({ "api/go.mod": "module a\n", "web/package.json": JSON.stringify({ scripts: { test: "x" } }) });
     const o = detect(read, list);
     const add = JSON.parse(plan(o, reader({ ".claude/kit.json": '{"version":"3","checkCommand":"make"}' })).find((f) => f.path === ".claude/kit.json")!.text);
-    expect(add).toMatchObject({ checkCommand: "make", version: "9", parts: [{ dir: "api" }, { dir: "web" }] });
+    expect(add).toMatchObject({ checkCommand: "make", version: "10", parts: [{ dir: "api" }, { dir: "web" }] });
     const mine = '{"version":"3","parts":[{"dir":"api","testCommand":"make test"}]}';
     const keep = JSON.parse(plan(o, reader({ ".claude/kit.json": mine })).find((f) => f.path === ".claude/kit.json")!.text);
     expect(keep.parts).toEqual([{ dir: "api", testCommand: "make test" }]);
@@ -410,6 +410,91 @@ describe("짐작과 계획", () => {
     expect(plan({ ...o, modules: ["ci"] }, r2, l2, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "skip" });
     const [r3, l3] = tree({ ...repo, "bitbucket-pipelines.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
     expect(plan({ ...o, modules: ["ci"] }, r3, l3, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "update" });
+  });
+
+  it("인프라 파일 짐작: compose·Helm 차트(하위 차트 빼고)·kustomize(overlays 만)·Kubernetes YAML 폴더. docs·예제는 보지 않는다", () => {
+    const [, l] = tree({
+      "docker-compose.yml": "", "docker-compose.override.yml": "", "services/api/compose.yaml": "", "services/api/package.json": "{}",
+      "charts/app/Chart.yaml": "", "charts/app/charts/redis/Chart.yaml": "", "charts/app/templates/k8s/d.yaml": "",
+      "k8s/base/kustomization.yaml": "", "k8s/base/d.yaml": "", "k8s/overlays/prod/kustomization.yaml": "", "k8s/overlays/dev/kustomization.yaml": "",
+      "manifests/a.yaml": "", "manifests/sub/b.yml": "", "docs/k8s/x.yaml": "", "examples/compose.yaml": "", "my dir/k8s/c.yaml": "", "kube/README.md": "",
+    });
+    expect(detectInfra(l)).toEqual({
+      compose: ["docker-compose.yml", "services/api/compose.yaml"],
+      charts: ["charts/app"],
+      kustomize: ["k8s/overlays/prod", "k8s/overlays/dev"],
+      manifests: ["manifests", "my dir/k8s"],
+    });
+    // overlays 가 없으면 base·components 가 아닌 kustomization 모두, 그것뿐이면 base 도
+    expect(detectInfra(tree({ "deploy/app/kustomization.yaml": "", "deploy/base/kustomization.yaml": "" })[1])).toEqual({ kustomize: ["deploy/app"] });
+    expect(detectInfra(tree({ "k8s/base/kustomization.yaml": "" })[1])).toEqual({ kustomize: ["k8s/base"] });
+    expect(detectInfra(tree({ "Chart.yaml": "", "templates/a.yaml": "" })[1])).toBeUndefined();
+    expect(detectInfra(tree({ "src/a.ts": "" })[1])).toBeUndefined();
+    // 공백 든 경로는 따옴표로
+    expect(infraArgs({ infra: { manifests: ["my dir/k8s"], compose: ["compose.yaml"] } })).toBe("--manifests 'my dir/k8s' --compose compose.yaml");
+    expect(infraArgs({ infra: { manifests: ["k8s"], compose: ["compose.yaml"] } }, "k8s")).toBe("--manifests k8s");
+  });
+
+  it("인프라 검사 CI: GitHub·Azure 는 ubuntu 에서 한 작업, GitLab·Bitbucket 은 alpine(Kubernetes)·docker CLI(compose) 로 나눠서. 스크립트는 ci 묶음과 함께", () => {
+    const files = { "package.json": JSON.stringify({ scripts: { test: "vitest" } }), "package-lock.json": "", "compose.yaml": "", "k8s/d.yaml": "", "charts/web/Chart.yaml": "" };
+    const [r, l] = tree(files);
+    const o = detect(r, l);
+    expect(o.infra).toEqual({ compose: ["compose.yaml"], charts: ["charts/web"], manifests: ["k8s"] });
+    const all = `sh ${INFRA_SCRIPT} --chart charts/web --manifests k8s --compose compose.yaml`;
+    expect(ciWorkflow(o)).toContain(`  infra:\n    name: 인프라 검사 (Kubernetes·Helm·docker compose)\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps:\n      - uses: actions/checkout@v4\n      - run: ${JSON.stringify(all)}\n`);
+    expect(azurePipelines(o)).toContain(`      - script: ${JSON.stringify(all)}\n`);
+    const gl = gitlabCi(o);
+    expect(gl).toContain(`k8s-check:\n  # Kubernetes·Helm·kustomize (kubeconform)\n  extends: .cp-check\n  image: "alpine:3.20"\n  timeout: 15 minutes\n  script:\n    - "sh ${INFRA_SCRIPT} --chart charts/web --manifests k8s"\n`);
+    expect(gl).toContain(`compose-check:\n  # docker compose 파일 검사\n  extends: .cp-check\n  image: "docker:cli"\n`);
+    const bb = bitbucketPipelines(o);
+    expect(bb).toContain('              name: "Kubernetes·Helm 검사"\n              image: "alpine:3.20"\n');
+    expect(bb).toContain(`                - "sh ${INFRA_SCRIPT} --compose compose.yaml"`);
+    // 스크립트는 ci 묶음과 함께 (실행 권한), claude 묶음만 고르면 넣지 않는다
+    expect(plan(o, r, l).find((f) => f.path === INFRA_SCRIPT)).toMatchObject({ action: "create", executable: true });
+    expect(plan({ ...o, modules: ["claude"] }, r, l).some((f) => f.path === INFRA_SCRIPT)).toBe(false);
+    expect(plan({ ...o, infra: undefined }, r, l).some((f) => f.path === INFRA_SCRIPT)).toBe(false);
+    expect(plan(o, r, l).find((f) => f.path === ".gitattributes")!.text).toContain(".claude/ci/* text eol=lf");
+    // 인프라가 없으면 작업도 없다
+    const plain = detect(...tree({ "package.json": JSON.stringify({ scripts: { test: "vitest" } }), "package-lock.json": "" }));
+    expect(ciWorkflow(plain)).not.toContain("infra");
+    expect(gitlabCi(plain)).not.toContain("k8s-check");
+  });
+
+  const SCRIPT = join(__dirname, "..", "files", ".claude", "ci", "infra-check.sh");
+  const hasSh = spawnSync("sh", ["-c", "command -v mktemp"]).status === 0;
+  it.skipIf(!hasSh)("인프라 검사 스크립트: 차트는 의존 저장소 더하기→받기→lint→template→kubeconform, 하나가 실패해도 끝까지 보고 실패로 끝난다", () => {
+    const home = mkdtempSync(join(tmpdir(), "cp-infra-"));
+    const bin = join(home, ".cp-bin");
+    mkdirSync(bin, { recursive: true });
+    const log = join(home, "log.txt");
+    // 가짜 도구: 받은 인자를 적고, FAIL_<도구> 가 그 인자에 들어 있으면 실패
+    const fake = (name: string, extra = "") =>
+      writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${log.replace(/\\/g, "/")}"\n${extra}case "$*" in *"$FAIL_${name.toUpperCase()}"*) [ -n "$FAIL_${name.toUpperCase()}" ] && exit 1;; esac\nexit 0\n`, { mode: 0o755 });
+    fake("kubeconform");
+    fake("helm", 'if [ "$1" = template ]; then echo "kind: Deployment"; fi\n');
+    fake("kustomize", 'if [ "$1" = build ]; then echo "kind: Service"; fi\n');
+    fake("docker");
+    const repo = join(home, "repo");
+    mkdirSync(join(repo, "charts", "app"), { recursive: true });
+    writeFileSync(join(repo, "charts", "app", "Chart.yaml"), 'apiVersion: v2\nname: app\ndependencies:\n  - name: redis\n    repository: "https://charts.example.test/stable"\n  - name: db\n    repository: oci://registry.example.test/charts\n');
+    const run = (args: string[], env: Record<string, string> = {}) => {
+      writeFileSync(log, "");
+      const r = spawnSync("sh", [SCRIPT, ...args], { cwd: repo, env: { ...process.env, HOME: home, FAIL_KUBECONFORM: "", FAIL_HELM: "", FAIL_KUSTOMIZE: "", FAIL_DOCKER: "", ...env }, encoding: "utf8" });
+      return { status: r.status, out: `${r.stdout}${r.stderr}`, calls: readFileSync(log, "utf8").trim().split("\n") };
+    };
+    const ok = run(["--chart", "charts/app", "--kustomize", "k8s/prod", "--manifests", "k8s", "--compose", "compose.yaml"]);
+    expect(ok.status).toBe(0);
+    expect(ok.calls[0]).toBe("helm repo add cp-1 https://charts.example.test/stable");
+    expect(ok.calls.slice(1, 4)).toEqual(["helm dependency build charts/app", "helm lint charts/app", "helm template cp charts/app"]);
+    expect(ok.calls[4]).toMatch(/^kubeconform -strict -ignore-missing-schemas -summary .+chart\.yaml$/);
+    expect(ok.calls[5]).toBe("kustomize build k8s/prod");
+    expect(ok.calls.slice(7)).toEqual(["kubeconform -strict -ignore-missing-schemas -summary k8s", "docker compose -f compose.yaml config --quiet --no-env-resolution"]);
+    // lint 가 실패해도 나머지(compose)는 돌고, 마지막에 실패
+    const bad = run(["--chart", "charts/app", "--compose", "compose.yaml"], { FAIL_HELM: "lint" });
+    expect(bad.status).toBe(1);
+    expect(bad.out).toContain("실패: helm lint (charts/app)");
+    expect(bad.calls.at(-1)).toContain("docker compose");
+    expect(run(["--nope", "x"]).status).toBe(1);
   });
 
   it("Bitbucket DB 묶음: 키트 파일 끝에 붙이고, 바꾸면 그 자리만, 키트를 다시 만들어도 남긴다. 남의 파일에는 넣지 않는다", () => {

@@ -18,12 +18,12 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "9";
+export const KIT_VERSION = "10";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
   githooks: { label: "git push 전 검사", detail: ".githooks/pre-push: 보호 브랜치 막기 + 타입·린트·시험 (core.hooksPath 설정 필요)" },
-  ci: { label: "GitHub Actions CI", detail: ".github/workflows/ci.yml: PR 마다 타입·린트·시험을 따로" },
+  ci: { label: "GitHub Actions CI", detail: ".github/workflows/ci.yml: PR 마다 타입·린트·시험을 따로, Dockerfile·docker compose·Kubernetes·Helm 파일이 있으면 그 검사도" },
   pr: { label: "PR 틀", detail: "PR 템플릿과 CODEOWNERS 틀" },
 } as const;
 export type KitModule = keyof typeof MODULES;
@@ -35,20 +35,20 @@ export function modulesFor(host: Host = "github"): Record<KitModule, { label: st
   if (host === "bitbucket") {
     return {
       ...MODULES,
-      ci: { label: "Bitbucket Pipelines", detail: "bitbucket-pipelines.yml: PR 마다 타입·린트·시험을 동시에 (저장소 설정에서 Pipelines 를 켜야 돕니다)" },
+      ci: { label: "Bitbucket Pipelines", detail: "bitbucket-pipelines.yml: PR 마다 타입·린트·시험(인프라 파일이 있으면 그 검사도)을 동시에 (저장소 설정에서 Pipelines 를 켜야 돕니다)" },
       pr: { label: "PR 틀", detail: "Bitbucket Cloud 는 파일로 된 PR 틀이 없어 넣지 않습니다 (저장소 설정 → Pull requests → 기본 설명)" },
     };
   }
   if (host === "azure") {
     return {
       ...MODULES,
-      ci: { label: "Azure Pipelines", detail: "azure-pipelines.yml: PR 마다 타입·린트·시험을 따로 (기본 브랜치 보호를 걸면 PR 검사로 등록)" },
+      ci: { label: "Azure Pipelines", detail: "azure-pipelines.yml: PR 마다 타입·린트·시험(인프라 파일이 있으면 그 검사도)을 따로 (기본 브랜치 보호를 걸면 PR 검사로 등록)" },
       pr: { label: "PR 틀", detail: "PR 기본 설명 틀(.azuredevops/pull_request_template.md)" },
     };
   }
   return {
     ...MODULES,
-    ci: { label: "GitLab CI", detail: ".gitlab-ci.yml: MR 마다 타입·린트·시험을 따로" },
+    ci: { label: "GitLab CI", detail: ".gitlab-ci.yml: MR 마다 타입·린트·시험을 따로, Dockerfile·docker compose·Kubernetes·Helm 파일이 있으면 그 검사도" },
     pr: { label: "MR 틀", detail: "MR 기본 설명 틀(.gitlab/merge_request_templates/Default.md)과 CODEOWNERS 틀" },
   };
 }
@@ -142,6 +142,8 @@ export interface KitOptions {
   tflint?: boolean;
   /** CI 에서 hadolint 로 검사할 Dockerfile (저장소 기준 경로) */
   dockerfiles?: string[];
+  /** CI 에서 검사할 인프라 파일 (저장소 기준 경로): docker compose 파일, Helm 차트·kustomize·Kubernetes YAML 폴더 */
+  infra?: InfraTargets;
   hookManager?: HookManager | null;
   checkCommand: string;
   lintCommand: string;
@@ -195,6 +197,69 @@ export const STACK_MARKERS = [
 ];
 /** 파일 이름으로 아는 프로젝트 (.NET 프로젝트 파일, Xcode 프로젝트 폴더, Terraform 파일) */
 export const PROJECT_FILE = /\.(sln|slnx|csproj|fsproj|tf)$|\.(xcodeproj|xcworkspace)\/$/i;
+/** 인프라 검사 대상. 비어 있는 종류는 칸이 없다 */
+export interface InfraTargets {
+  compose?: string[];
+  charts?: string[];
+  kustomize?: string[];
+  manifests?: string[];
+}
+/** 키트가 넣는 인프라 검사 스크립트 (CI 가 sh 로 부른다) */
+export const INFRA_SCRIPT = ".claude/ci/infra-check.sh";
+/** 인프라 파일이 있을 법한 맨 위 폴더 (세 단계까지 본다: k8s/overlays/prod) */
+export const INFRA_DIR = /^(k8s|kube|kubernetes|manifests|deploy|deployments?|helm|charts?|kustomize|infra|infrastructure|ops|platform|gitops)$/i;
+/** Kubernetes YAML 만 둔다고 보는 폴더 이름 (그 밖의 폴더의 YAML 은 무엇인지 몰라 보지 않는다) */
+const K8S_DIR = /^(k8s|kube|kubernetes|manifests)$/i;
+const COMPOSE_FILE = /^(docker-)?compose\.ya?ml$/;
+const KUSTOMIZATION = /^(kustomization\.ya?ml|Kustomization)$/;
+/** 인프라 폴더 아래 세 번째 단계 (API 가 미리 목록을 받아 둔다) */
+export function infraDeepDirs(list: List): string[] {
+  return subdirs(list, "")
+    .filter((d) => INFRA_DIR.test(d))
+    .flatMap((d) => subdirs(list, d).flatMap((s) => subdirs(list, `${d}/${s}`).map((t) => `${d}/${s}/${t}`)))
+    .slice(0, 60);
+}
+/** 파일·폴더 이름만 보고 인프라 검사 대상을 짐작한다 */
+export function detectInfra(list: List): InfraTargets | undefined {
+  const top = subdirs(list, "");
+  const dirs = ["", ...top];
+  for (const d of top)
+    for (const s of subdirs(list, d)) {
+      dirs.push(`${d}/${s}`);
+      if (INFRA_DIR.test(d)) for (const t of subdirs(list, `${d}/${s}`)) dirs.push(`${d}/${s}/${t}`);
+    }
+  const filesIn = (d: string) => list(d).filter((n) => !n.endsWith("/"));
+  const at = (d: string, n: string) => (d ? `${d}/${n}` : n);
+  const under = (d: string, r: string) => d.startsWith(`${r}/`);
+  const last = (d: string) => d.split("/").pop()!;
+  const compose = dirs.flatMap((d) => filesIn(d).filter((n) => COMPOSE_FILE.test(n)).map((n) => at(d, n)));
+  const chartDirs = dirs.filter((d) => d && filesIn(d).includes("Chart.yaml"));
+  // 차트 안의 charts/ (하위 차트) 는 그 차트가 함께 검사한다
+  const charts = chartDirs.filter((d) => !chartDirs.some((r) => under(d, r)));
+  const kz = dirs.filter((d) => d && filesIn(d).some((n) => KUSTOMIZATION.test(n)) && !chartDirs.some((r) => d === r || under(d, r)));
+  // overlays 가 있으면 그것만 (base 는 overlays 가 불러 쓴다), 없으면 base·components 가 아닌 것
+  const overlays = kz.filter((d) => d.split("/").includes("overlays"));
+  const leaves = overlays.length ? overlays : kz.filter((d) => !/^(base|bases|components?)$/i.test(last(d)));
+  const kustomize = leaves.length ? leaves : kz;
+  const yamlIn = (d: string) => dirs.filter((x) => x === d || under(x, d)).some((x) => filesIn(x).some((n) => /\.ya?ml$/i.test(n)));
+  const covered = (d: string) => [...kz, ...chartDirs].some((x) => x === d || under(x, d) || under(d, x));
+  const k8s = dirs.filter((d) => d && K8S_DIR.test(last(d)) && !covered(d) && yamlIn(d));
+  const manifests = k8s.filter((d) => !k8s.some((r) => under(d, r)));
+  const out: InfraTargets = {};
+  if (compose.length) out.compose = compose.slice(0, 10);
+  if (charts.length) out.charts = charts.slice(0, 10);
+  if (kustomize.length) out.kustomize = kustomize.slice(0, 10);
+  if (manifests.length) out.manifests = manifests.slice(0, 10);
+  return Object.keys(out).length ? out : undefined;
+}
+/** 인프라 스크립트에 줄 인자 (k8s: Helm·kustomize·YAML, compose: docker compose, 생략하면 모두). 대상이 없으면 "" */
+export function infraArgs(o: Pick<KitOptions, "infra">, only?: "k8s" | "compose"): string {
+  const q = (v: string) => (/^[\w./-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`);
+  const i = o.infra ?? {};
+  const k8s = [...(i.charts ?? []).map((d) => `--chart ${q(d)}`), ...(i.kustomize ?? []).map((d) => `--kustomize ${q(d)}`), ...(i.manifests ?? []).map((d) => `--manifests ${q(d)}`)];
+  const compose = (i.compose ?? []).map((f) => `--compose ${q(f)}`);
+  return (only === "k8s" ? k8s : only === "compose" ? compose : [...k8s, ...compose]).join(" ");
+}
 /** hadolint 로 검사할 Dockerfile 이름 */
 const DOCKERFILE = /^(Dockerfile|Containerfile)(\.[\w.-]+)?$|\.Dockerfile$/i;
 const hasMarker = (read: Read, list: List) => STACK_MARKERS.some((f) => read(f) !== null) || list("").some((f) => PROJECT_FILE.test(f)) || cMakefile(read("Makefile"));
@@ -257,6 +322,8 @@ export function detect(read: Read, list: List = noList, host: Host = "github"): 
     ...partCandidates(read, list).flatMap((d) => list(d).filter((f) => DOCKERFILE.test(f)).map((f) => `${d}/${f}`)),
   ].slice(0, 10);
   if (dockerfiles.length) root.dockerfiles = dockerfiles;
+  const infra = detectInfra(list);
+  if (infra) root.infra = infra;
   return parts.length ? { ...root, parts: parts.sort((x, y) => (x.dir < y.dir ? -1 : 1)) } : root;
 }
 
@@ -752,7 +819,19 @@ export function ciWorkflow(o: KitOptions): string {
         ...o.dockerfiles.flatMap((f) => ["      - uses: hadolint/hadolint-action@v3.1.0", "        with:", `          dockerfile: ${f}`, "          failure-threshold: error"]),
       ]
     : [];
-  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker];
+  // 인프라 파일(docker compose·Helm·kustomize·Kubernetes YAML)은 키트의 스크립트로 (도구는 러너에 있으면 쓰고 없으면 받는다)
+  const infra = infraArgs(o)
+    ? [
+        "  infra:",
+        "    name: 인프라 검사 (Kubernetes·Helm·docker compose)",
+        "    runs-on: ubuntu-latest",
+        "    timeout-minutes: 15",
+        "    steps:",
+        "      - uses: actions/checkout@v4",
+        `      - run: ${JSON.stringify(`sh ${INFRA_SCRIPT} ${infraArgs(o)}`)}`,
+      ]
+    : [];
+  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker, ...infra];
   return [
     "# Control Plane 키트가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).",
     "# 명령은 .claude/kit.json 과 같게 두세요. 시험이 느리면 matrix 로 나눌 수 있습니다 (vitest --shard=${{ matrix.shard }}/4).",
@@ -862,7 +941,14 @@ export function gitlabCi(o: KitOptions, opts: { dbPipeline?: boolean } = {}): st
         ...o.dockerfiles.map((f) => `    - ${s(`hadolint --failure-threshold error ${f}`)}`),
       ]
     : [];
-  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker];
+  // 인프라: Kubernetes·Helm 은 alpine 에 도구를 받아서, docker compose 는 docker CLI 이미지에서
+  const k8s = infraArgs(o, "k8s");
+  const compose = infraArgs(o, "compose");
+  const infra = [
+    ...(k8s ? ["", "k8s-check:", "  # Kubernetes·Helm·kustomize (kubeconform)", "  extends: .cp-check", '  image: "alpine:3.20"', "  timeout: 15 minutes", "  script:", `    - ${s(`sh ${INFRA_SCRIPT} ${k8s}`)}`] : []),
+    ...(compose ? ["", "compose-check:", "  # docker compose 파일 검사", "  extends: .cp-check", '  image: "docker:cli"', "  timeout: 10 minutes", "  script:", `    - ${s(`sh ${INFRA_SCRIPT} ${compose}`)}`] : []),
+  ];
+  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker, ...infra];
   const text = [
     `# ${KIT_MARK}가 넣은 CI. MR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).`,
     "# 명령은 .claude/kit.json 과 같게 두세요. 같은 MR 에 새 커밋이 오면 앞의 파이프라인은 멈춥니다.",
@@ -945,7 +1031,22 @@ export function azurePipelines(o: KitOptions): string {
         `        displayName: ${s("Dockerfile 린트 (오류만 실패)")}`,
       ]
     : [];
-  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker];
+  // 인프라: Microsoft 호스팅 ubuntu 에이전트에 docker compose·helm·kustomize 가 있다 (없는 것은 스크립트가 받는다)
+  const infra = infraArgs(o)
+    ? [
+        "",
+        "  - job: infra",
+        `    displayName: ${s("인프라 검사 (Kubernetes·Helm·docker compose)")}`,
+        "    pool:",
+        "      vmImage: ubuntu-latest",
+        "    timeoutInMinutes: 15",
+        "    steps:",
+        "      - checkout: self",
+        `      - script: ${s(`sh ${INFRA_SCRIPT} ${infraArgs(o)}`)}`,
+        `        displayName: ${s("인프라 검사")}`,
+      ]
+    : [];
+  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker, ...infra];
   return [
     `# ${KIT_MARK}가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).`,
     "# 명령은 .claude/kit.json 과 같게 두세요.",
@@ -1000,7 +1101,19 @@ export function bitbucketPipelines(o: KitOptions): string {
         ],
       ]
     : [];
-  const steps = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker].filter((x) => x.length);
+  // 인프라: Kubernetes·Helm 은 alpine 에 도구를 받아서, docker compose 는 docker CLI 이미지에서
+  const k8s = infraArgs(o, "k8s");
+  const compose = infraArgs(o, "compose");
+  const infraStep = (name: string, image: string, args: string) => [
+    "          - step:",
+    `              name: ${s(name)}`,
+    `              image: ${s(image)}`,
+    "              max-time: 15",
+    "              script:",
+    `                - ${s(`sh ${INFRA_SCRIPT} ${args}`)}`,
+  ];
+  const infra = [...(k8s ? [infraStep("Kubernetes·Helm 검사", "alpine:3.20", k8s)] : []), ...(compose ? [infraStep("docker compose 검사", "docker:cli", compose)] : [])];
+  const steps = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker, ...infra].filter((x) => x.length);
   // parallel 은 단계가 둘 이상일 때만 쓸 수 있다
   const body = !steps.length
     ? ["      - step:", `          name: ${s("검사 명령 없음")}`, "          script:", `            - ${s("echo .claude/kit.json 에 검사 명령을 적고 이 파일을 다시 만드세요")}`]
@@ -1020,7 +1133,7 @@ export function bitbucketPipelines(o: KitOptions): string {
 }
 
 const CLAUDE_IMPORT = "@.claude/KIT.md";
-const ATTR = ["# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf"];
+const ATTR = ["# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf", ".claude/ci/* text eol=lf"];
 
 /** 넣을 파일 목록 */
 export function plan(o: KitOptions, read: Read, list: List = noList, host: Host = "github"): PlannedFile[] {
@@ -1055,7 +1168,7 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
   const stack = o.stack ?? "node";
 
   if (has("claude")) {
-    for (const [p, t] of files.filter(([p]) => p.startsWith(".claude/"))) {
+    for (const [p, t] of files.filter(([p]) => p.startsWith(".claude/") && p !== INFRA_SCRIPT)) {
       if (p === ".claude/branch-allowlist.txt" && read(p) !== null) continue;
       own(p, t);
     }
@@ -1101,6 +1214,8 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
       });
     }
   }
+  // 인프라 파일이 있으면 CI 가 부르는 검사 스크립트
+  if (has("ci") && o.infra) own(INFRA_SCRIPT, FILES[INFRA_SCRIPT]!, { executable: true });
   if (has("ci") && host === "bitbucket") {
     const p = "bitbucket-pipelines.yml";
     if (otherBitbucketPipelines(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 bitbucket-pipelines.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일의 pull-requests 에 같은 일을 더하세요" });

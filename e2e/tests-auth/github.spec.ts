@@ -307,7 +307,7 @@ test("팀장: draft가 main보다 뒤처지면 티켓 상세에서 보이고, 'm
   }
 });
 
-test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언어·명령)가 보인다", async () => {
+test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언어·명령)와 인프라 검사 대상이 보인다", async () => {
   const GH = "http://localhost:4998";
   const MAIN = "a".repeat(40);
   const mockCommit = (body: unknown) =>
@@ -322,6 +322,10 @@ test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언�
       "web/package.json": JSON.stringify({ scripts: { typecheck: "tsc --noEmit", lint: "eslint .", test: "vitest run" } }),
       "web/pnpm-lock.yaml": "",
       "ml/requirements.txt": "pytest\nruff\n",
+      "web/Dockerfile": "FROM node:22\n",
+      "compose.yaml": "services: {}\n",
+      "deploy/charts/shop/Chart.yaml": "apiVersion: v2\nname: shop\n",
+      "k8s/deployment.yaml": "kind: Deployment\n",
     },
     parents: [MAIN],
     branch: "main",
@@ -334,7 +338,9 @@ test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언�
     await expect(parts.getByRole("listitem").nth(0)).toContainText("backend/Java타입 ./mvnw -B -q test-compile");
     await expect(parts.getByRole("listitem").nth(1)).toContainText("ml/Python린트 ruff check .시험 pytest");
     await expect(parts.getByRole("listitem").nth(2)).toContainText("web/Node타입 pnpm run typecheck린트 pnpm run lint시험 pnpm run test");
-    await parts.scrollIntoViewIfNeeded();
+    const infra = page.getByRole("region", { name: "Claude 공통 키트" }).getByRole("region", { name: "인프라 검사" });
+    await expect(infra.getByRole("listitem")).toHaveText(["Dockerfileweb/Dockerfile", "docker composecompose.yaml", "Helm 차트deploy/charts/shop/", "Kubernetes YAMLk8s/"]);
+    await infra.scrollIntoViewIfNeeded();
     await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/kit-parts.png` : "test-results/kit-parts.png" });
   } finally {
     await mockCommit({ fullName: "demo-org/shop", sha: MAIN, files: { "README.md": "shop\n", "docs/guide.md": "안내\n" }, branch: "main" });
