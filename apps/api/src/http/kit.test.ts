@@ -110,7 +110,7 @@ describe("공통 키트 PR", () => {
     gh.state.refs[REPO]!.main = "d".repeat(40);
 
     const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
-    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "5", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
+    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "6", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
     const by = Object.fromEntries(st.files.map((f: any) => [f.path, f.action]));
     expect(by).toMatchObject({ "CLAUDE.md": "merge", ".claude/KIT.md": "create", ".githooks/pre-push": "create", ".github/workflows/ci.yml": "create" });
   });
@@ -130,6 +130,12 @@ describe("공통 키트 PR", () => {
         add("backend/mvnw", ""),
         add("backend/src/main/App.java", "class App {}"),
         add("services/billing/go.mod", "module billing\n"),
+        add("services/billing/Dockerfile", "FROM golang:1.23"),
+        add("infra/main.tf", "terraform {}"),
+        add("infra/.tflint.hcl", ""),
+        add("tools/edge/deno.json", '{ "tasks": { "check": "deno check main.ts" } }'),
+        add("tools/edge/src/main.test.ts", ""),
+        add("Dockerfile", "FROM node:22"),
         add("docs/guide.md", "x"),
       ]),
     };
@@ -138,13 +144,17 @@ describe("공통 키트 PR", () => {
     try {
       const expected = [
         { dir: "backend", stack: "java", checkCommand: "./mvnw -B -q test-compile" },
+        { dir: "infra", stack: "terraform", lintCommand: "terraform fmt -check -recursive && tflint --init && tflint --recursive" },
         { dir: "services/billing", stack: "go", testCommand: "go test ./..." },
+        { dir: "tools/edge", stack: "deno", checkCommand: "deno task check", testCommand: "deno test --allow-all" },
       ];
+      const docker = ["Dockerfile", "services/billing/Dockerfile"];
       const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
-      expect(st.options).toMatchObject({ stack: "node", checkCommand: "pnpm run typecheck", parts: expected });
+      expect(st.options).toMatchObject({ stack: "node", checkCommand: "pnpm run typecheck", parts: expected, dockerfiles: docker });
       gh.state.truncateTrees = true;
       const big = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
       expect(big.options.parts).toMatchObject(expected);
+      expect(big.options.dockerfiles).toEqual(docker);
     } finally {
       gh.state.truncateTrees = false;
       gh.state.refs[REPO]!.main = main;
@@ -200,7 +210,7 @@ describe("저장소 연결 뒤 한 번에 설정", () => {
     expect(s.protection.suggested).toEqual({ approvals: 1, bypass: { admins: false, actions: true, deployKeys: false, users: [] } });
     expect(s.protection.reasons.join(" ")).toContain("release.yml (git push)");
     expect(s.protection.reasons.join(" ")).not.toContain("tags.yml");
-    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "5", pull: { number: expect.any(Number) } });
+    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "6", pull: { number: expect.any(Number) } });
     expect(s.webhook).toEqual({ lastWebhookAt: null });
   });
 

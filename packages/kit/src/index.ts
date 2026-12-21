@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "5";
+export const KIT_VERSION = "6";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -29,7 +29,7 @@ export const MODULES = {
 export type KitModule = keyof typeof MODULES;
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
-export type Stack = "node" | "python" | "go" | "rust" | "java" | "dotnet" | "ruby" | "php" | "cpp" | "dart" | "swift";
+export type Stack = "node" | "python" | "go" | "rust" | "java" | "dotnet" | "ruby" | "php" | "cpp" | "dart" | "swift" | "deno" | "terraform";
 /** git 훅을 이미 맡고 있는 도구 (있으면 core.hooksPath 를 바꾸지 않는다) */
 export type HookManager = "husky" | "lefthook" | "simple-git-hooks";
 export interface KitOptions {
@@ -57,6 +57,13 @@ export interface KitOptions {
   flutter?: boolean;
   /** CI 러너 (Xcode 프로젝트는 macOS 가 있어야 빌드된다) */
   runner?: "ubuntu-latest" | "macos-latest";
+  /** Deno: CI 에 깔 버전 (예: v2.x) */
+  denoVersion?: string;
+  /** Terraform: .terraform-version 의 버전 (없으면 최신), tflint 설정이 있는지 */
+  terraformVersion?: string;
+  tflint?: boolean;
+  /** CI 에서 hadolint 로 검사할 Dockerfile (저장소 기준 경로) */
+  dockerfiles?: string[];
   hookManager?: HookManager | null;
   checkCommand: string;
   lintCommand: string;
@@ -77,6 +84,7 @@ export type KitPart = { dir: string } & Pick<
   KitOptions,
   | "stack" | "packageManager" | "pinnedPackageManager" | "nodeVersion" | "noLockfile" | "pythonVersion" | "installCommand" | "javaBuild" | "javaVersion"
   | "dotnetVersion" | "dotnetGlobalJson" | "rubyVersion" | "phpVersion" | "android" | "flutter" | "runner" | "checkCommand" | "lintCommand" | "testCommand"
+  | "denoVersion" | "terraformVersion" | "tflint"
 >;
 
 export type Read = (path: string) => string | null;
@@ -105,10 +113,12 @@ export function otherWorkflows(read: Read, list: List): string[] {
 export const STACK_MARKERS = [
   "package.json", "pyproject.toml", "setup.py", "requirements.txt", "go.mod", "Cargo.toml",
   "pom.xml", "build.gradle", "build.gradle.kts", "global.json", "Gemfile", "composer.json",
-  "CMakeLists.txt", "pubspec.yaml", "Package.swift",
+  "CMakeLists.txt", "pubspec.yaml", "Package.swift", "Pipfile", "deno.json", "deno.jsonc", ".terraform.lock.hcl",
 ];
-/** 파일 이름으로 아는 프로젝트 (.NET 프로젝트 파일, Xcode 프로젝트 폴더) */
-const PROJECT_FILE = /\.(sln|slnx|csproj|fsproj)$|\.(xcodeproj|xcworkspace)\/$/i;
+/** 파일 이름으로 아는 프로젝트 (.NET 프로젝트 파일, Xcode 프로젝트 폴더, Terraform 파일) */
+export const PROJECT_FILE = /\.(sln|slnx|csproj|fsproj|tf)$|\.(xcodeproj|xcworkspace)\/$/i;
+/** hadolint 로 검사할 Dockerfile 이름 */
+const DOCKERFILE = /^(Dockerfile|Containerfile)(\.[\w.-]+)?$|\.Dockerfile$/i;
 const hasMarker = (read: Read, list: List) => STACK_MARKERS.some((f) => read(f) !== null) || list("").some((f) => PROJECT_FILE.test(f)) || cMakefile(read("Makefile"));
 /** C/C++ 를 빌드하는 Makefile (다른 언어의 명령 모음 Makefile 과 구별) */
 const cMakefile = (mk: string | null) => mk !== null && /\$\((CC|CXX)\)|\b(gcc|g\+\+|clang\+\+|clang)\b|\.(c|cc|cpp)\b/.test(mk);
@@ -157,6 +167,12 @@ export function detect(read: Read, list: List = noList): KitOptions {
     if (o.dbGuard) root.dbGuard = true;
     if (parts.length >= MAX_PARTS) break;
   }
+  // Dockerfile: 맨 위와 하위 폴더 후보에서 (CI 에서 hadolint)
+  const dockerfiles = [
+    ...list("").filter((f) => DOCKERFILE.test(f)),
+    ...partCandidates(read, list).flatMap((d) => list(d).filter((f) => DOCKERFILE.test(f)).map((f) => `${d}/${f}`)),
+  ].slice(0, 10);
+  if (dockerfiles.length) root.dockerfiles = dockerfiles;
   return parts.length ? { ...root, parts: parts.sort((x, y) => (x.dir < y.dir ? -1 : 1)) } : root;
 }
 
@@ -169,7 +185,8 @@ function detectOne(read: Read, list: List): KitOptions {
     /* package.json 이 깨졌으면 빈 것으로 */
   }
   const pm: PackageManager = read("pnpm-lock.yaml") !== null ? "pnpm" : read("yarn.lock") !== null ? "yarn" : read("bun.lockb") !== null || read("bun.lock") !== null ? "bun" : "npm";
-  const py = read("pyproject.toml") ?? read("setup.py") ?? read("requirements.txt");
+  const py = read("pyproject.toml") ?? read("setup.py") ?? read("requirements.txt") ?? read("Pipfile");
+  const denoRaw = read("deno.json") ?? read("deno.jsonc");
   const pom = read("pom.xml");
   const gradle = read("build.gradle.kts") ?? read("build.gradle");
   const rootFiles = list("").filter((n) => !n.endsWith("/"));
@@ -181,8 +198,9 @@ function detectOne(read: Read, list: List): KitOptions {
   const swift = read("Package.swift") !== null || !!xcode;
   const cmake = read("CMakeLists.txt");
   const makefile = read("Makefile");
+  const terraform = list("").some((f) => /\.tf$/i.test(f)) || read(".terraform.lock.hcl") !== null;
   const other: Stack | null =
-    py !== null ? "python" : read("go.mod") !== null ? "go" : read("Cargo.toml") !== null ? "rust" : pubspec !== null ? "dart" : pom !== null || gradle !== null ? "java" : dotnet ? "dotnet" : gemfile !== null ? "ruby" : composer !== null ? "php" : swift ? "swift" : cmake !== null || cMakefile(makefile) ? "cpp" : null;
+    denoRaw !== null ? "deno" : py !== null ? "python" : read("go.mod") !== null ? "go" : read("Cargo.toml") !== null ? "rust" : pubspec !== null ? "dart" : pom !== null || gradle !== null ? "java" : dotnet ? "dotnet" : gemfile !== null ? "ruby" : composer !== null ? "php" : swift ? "swift" : cmake !== null || cMakefile(makefile) ? "cpp" : terraform ? "terraform" : null;
   // Rails·Laravel·Spring 처럼 화면용 package.json 이 같이 있으면, 검사 스크립트가 없는 package.json 은 주 언어로 보지 않는다
   const nodeScripts = /"(typecheck|check|type-check|tsc|lint|test|test:unit)"\s*:/.test(/"scripts"\s*:\s*\{[^}]*\}/.exec(pkgRaw ?? "")?.[0] ?? "");
   const stack: Stack = pkgRaw !== null && (other === null || nodeScripts) ? "node" : (other ?? "node");
@@ -208,22 +226,42 @@ function detectOne(read: Read, list: List): KitOptions {
     timezone: "Asia/Seoul",
   };
   if (stack === "python") {
-    const text = [read("pyproject.toml"), read("requirements.txt"), read("requirements-dev.txt"), read("setup.cfg")].join("\n");
-    const uv = read("uv.lock") !== null;
-    const px = uv ? "uv run " : "";
+    const pyproject = read("pyproject.toml") ?? "";
+    const text = [pyproject, read("requirements.txt"), read("requirements-dev.txt"), read("setup.cfg"), read("Pipfile")].join("\n");
+    const p = pythonTool(read, pyproject);
+    const px = p.run;
     return {
       ...base,
       pythonVersion: read(".python-version")?.trim() || "3.12",
-      installCommand: uv
-        ? "pip install uv && uv sync --all-extras --dev"
-        : read("requirements-dev.txt") !== null
-          ? "pip install -r requirements-dev.txt"
-          : read("requirements.txt") !== null
-            ? "pip install -r requirements.txt"
-            : 'pip install -e ".[dev]" || pip install -e .',
+      installCommand: p.install,
       checkCommand: /\bmypy\b/.test(text) ? `${px}mypy .` : "",
       lintCommand: /\bruff\b/.test(text) ? `${px}ruff check .` : "",
       testCommand: /\bpytest\b/.test(text) || list("tests").length ? `${px}pytest` : "",
+    };
+  }
+  if (stack === "deno") {
+    const tasks = taskNames(denoRaw ?? "");
+    const isTest = (f: string) => /(^|[._])test\.(ts|tsx|js|jsx|mjs|mts)$/.test(f);
+    const hasTests = list("").some(isTest) || list("tests").length > 0 || list("test").length > 0 || list("src").some(isTest);
+    return {
+      ...base,
+      denoVersion: "v2.x",
+      installCommand: read("deno.lock") !== null ? "deno install" : "",
+      checkCommand: tasks.includes("check") ? "deno task check" : "deno check",
+      lintCommand: tasks.includes("lint") ? "deno task lint" : "deno lint && deno fmt --check",
+      testCommand: tasks.includes("test") ? "deno task test" : hasTests ? "deno test --allow-all" : "",
+    };
+  }
+  if (stack === "terraform") {
+    const tflint = read(".tflint.hcl") !== null;
+    return {
+      ...base,
+      terraformVersion: read(".terraform-version")?.trim() || "",
+      tflint,
+      // 상태 저장소(backend)에 닿지 않고 문법·참조만 본다. terraform test 는 실제 자원을 만들 수 있어 넣지 않는다
+      checkCommand: "terraform init -backend=false -input=false && terraform validate",
+      lintCommand: `terraform fmt -check -recursive${tflint ? " && tflint --init && tflint --recursive" : ""}`,
+      testCommand: "",
     };
   }
   if (stack === "go") {
@@ -384,6 +422,48 @@ function detectOne(read: Read, list: List): KitOptions {
   };
 }
 
+/** Python 의존성 도구: lock 파일·pyproject 설정으로 고르고, 설치 명령과 실행 앞말을 정한다 */
+function pythonTool(read: Read, pyproject: string): { install: string; run: string } {
+  if (read("uv.lock") !== null) return { install: "pip install uv && uv sync --all-extras --dev", run: "uv run " };
+  if (read("poetry.lock") !== null || /^\[tool\.poetry\]/m.test(pyproject)) {
+    // 기본으로 dev 그룹까지 깐다 (optional = true 인 그룹은 빼고)
+    return { install: "pip install poetry && poetry install --no-interaction --all-extras", run: "poetry run " };
+  }
+  if (read("pdm.lock") !== null || /^\[tool\.pdm/m.test(pyproject)) return { install: "pip install pdm && pdm install -G :all", run: "pdm run " };
+  if (read("Pipfile") !== null) {
+    return { install: `pip install pipenv && pipenv install --dev${read("Pipfile.lock") !== null ? " --deploy" : ""}`, run: "pipenv run " };
+  }
+  if (/^\[tool\.hatch\.envs/m.test(pyproject)) return { install: "pip install hatch && hatch env create", run: "hatch run " };
+  if (read("requirements-dev.txt") !== null) return { install: "pip install -r requirements-dev.txt", run: "" };
+  if (read("requirements.txt") !== null) return { install: "pip install -r requirements.txt", run: "" };
+  // PEP 735 dependency-groups (pip 25.1 이상의 --group)
+  if (/^\[dependency-groups\]/m.test(pyproject) && /^dev\s*=/m.test(pyproject.split(/^\[dependency-groups\]/m)[1] ?? "")) {
+    return { install: "pip install --upgrade pip && pip install -e . --group dev", run: "" };
+  }
+  return { install: 'pip install -e ".[dev]" || pip install -e .', run: "" };
+}
+
+/** deno.json(c) 의 tasks 이름 (값이 객체여도, 주석이 있어도) */
+export function taskNames(text: string): string[] {
+  const src = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"])\/\/.*$/gm, "$1");
+  const at = /"tasks"\s*:\s*\{/.exec(src);
+  if (!at) return [];
+  const names: string[] = [];
+  let depth = 1;
+  for (let i = at.index + at[0].length; i < src.length && depth > 0; i++) {
+    const c = src[i]!;
+    if (c === '"') {
+      const end = src.indexOf('"', i + 1);
+      if (end < 0) break;
+      const key = src.slice(i + 1, end);
+      i = end;
+      if (depth === 1 && /^\s*:/.test(src.slice(end + 1))) names.push(key);
+    } else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") depth--;
+  }
+  return names;
+}
+
 /** push 전 검사를 core.hooksPath=.githooks 로 켜는지 (다른 훅 도구가 있으면 그쪽에서 부른다) */
 export const usesHooksPath = (o: KitOptions) => o.modules.includes("githooks") && !o.hookManager;
 
@@ -513,6 +593,22 @@ function setupSteps(o: Omit<KitPart, "dir">, dir = ""): string[] {
       ...(dir ? [`          working-directory: ${dir}`] : []),
     ],
     cpp: ["      - uses: actions/checkout@v4"],
+    deno: [
+      "      - uses: actions/checkout@v4",
+      "      - uses: denoland/setup-deno@v2",
+      "        with:",
+      `          deno-version: ${o.denoVersion ?? "v2.x"}`,
+      "          cache: true",
+      ...(o.installCommand ? [`      - run: ${o.installCommand}`] : []),
+    ],
+    terraform: [
+      "      - uses: actions/checkout@v4",
+      "      - uses: hashicorp/setup-terraform@v4",
+      "        with:",
+      "          terraform_wrapper: false",
+      ...(o.terraformVersion ? [`          terraform_version: ${JSON.stringify(o.terraformVersion)}`] : []),
+      ...(o.tflint ? ["      - uses: terraform-linters/setup-tflint@v4"] : []),
+    ],
     swift: ["      - uses: actions/checkout@v4"],
     dart: o.flutter
       ? ["      - uses: actions/checkout@v4", "      - uses: subosito/flutter-action@v2", "        with:", "          channel: stable", "          cache: true", `      - run: ${o.installCommand ?? "flutter pub get"}`]
@@ -560,7 +656,19 @@ export function ciWorkflow(o: KitOptions): string {
     ...job(p, dir, "lint", "린트", p.lintCommand),
     ...job(p, dir, "test", "시험", p.testCommand, ["        env:", `          TZ: ${o.timezone}`]),
   ];
-  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir))];
+  // Dockerfile 은 hadolint 로 (오류만 실패, 경고는 표시만)
+  const docker = o.dockerfiles?.length
+    ? [
+        "  dockerfile-lint:",
+        "    name: Dockerfile 린트",
+        "    runs-on: ubuntu-latest",
+        "    timeout-minutes: 10",
+        "    steps:",
+        "      - uses: actions/checkout@v4",
+        ...o.dockerfiles.flatMap((f) => ["      - uses: hadolint/hadolint-action@v3.1.0", "        with:", `          dockerfile: ${f}`, "          failure-threshold: error"]),
+      ]
+    : [];
+  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker];
   return [
     "# Control Plane 키트가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).",
     "# 명령은 .claude/kit.json 과 같게 두세요. 시험이 느리면 matrix 로 나눌 수 있습니다 (vitest --shard=${{ matrix.shard }}/4).",

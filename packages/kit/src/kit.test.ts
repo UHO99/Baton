@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { changes, ciWorkflow, detect, installedVersion, mergeSettings, plan, usesHooksPath } from "./index.js";
+import { changes, ciWorkflow, detect, installedVersion, mergeSettings, plan, taskNames, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 /** 파일 묶음 → [읽기, 목록(하위 폴더는 끝에 /)] */
@@ -40,7 +40,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("5");
+    expect(installedVersion(reader(repo))).toBe("6");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -57,7 +57,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "5", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "6", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -188,7 +188,7 @@ describe("짐작과 계획", () => {
     expect(y).toContain("java-version: \"17\"");
     const cfg = JSON.parse(plan(o, reader({})).find((f) => f.path === ".claude/kit.json")!.text);
     expect(cfg.parts.map((x: { dir: string }) => x.dir)).toEqual(["backend", "services/billing", "web"]);
-    expect(cfg.version).toBe("5");
+    expect(cfg.version).toBe("6");
 
     // Rails + 화면 폴더: 루트는 Ruby, frontend 는 Node 로 따로
     const rails = detect(...tree({ Gemfile: "gem 'rspec-rails'\n", "frontend/package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "frontend/pnpm-lock.yaml": "" }));
@@ -209,7 +209,7 @@ describe("짐작과 계획", () => {
     const [read, list] = tree({ "api/go.mod": "module a\n", "web/package.json": JSON.stringify({ scripts: { test: "x" } }) });
     const o = detect(read, list);
     const add = JSON.parse(plan(o, reader({ ".claude/kit.json": '{"version":"3","checkCommand":"make"}' })).find((f) => f.path === ".claude/kit.json")!.text);
-    expect(add).toMatchObject({ checkCommand: "make", version: "5", parts: [{ dir: "api" }, { dir: "web" }] });
+    expect(add).toMatchObject({ checkCommand: "make", version: "6", parts: [{ dir: "api" }, { dir: "web" }] });
     const mine = '{"version":"3","parts":[{"dir":"api","testCommand":"make test"}]}';
     const keep = JSON.parse(plan(o, reader({ ".claude/kit.json": mine })).find((f) => f.path === ".claude/kit.json")!.text);
     expect(keep.parts).toEqual([{ dir: "api", testCommand: "make test" }]);
@@ -245,6 +245,64 @@ describe("짐작과 계획", () => {
       expect.objectContaining({ dir: "mobile", stack: "dart", flutter: true }),
       expect.objectContaining({ dir: "native", stack: "cpp" }),
     ]);
+  });
+
+  it("Python: Poetry·PDM·Pipenv·Hatch·uv·dependency-groups 마다 설치 명령과 실행 앞말을 고른다", () => {
+    const dev = '[tool.poetry]\nname = "x"\n[tool.poetry.group.dev.dependencies]\npytest = "*"\nmypy = "*"\nruff = "*"\n';
+    expect(detect(...tree({ "pyproject.toml": dev, "poetry.lock": "" }))).toMatchObject({
+      stack: "python",
+      installCommand: "pip install poetry && poetry install --no-interaction --all-extras",
+      checkCommand: "poetry run mypy .",
+      lintCommand: "poetry run ruff check .",
+      testCommand: "poetry run pytest",
+    });
+    expect(detect(...tree({ "pyproject.toml": "[project]\nname='x'\n[tool.pdm.dev-dependencies]\ntest = ['pytest']\n" }))).toMatchObject({ installCommand: "pip install pdm && pdm install -G :all", testCommand: "pdm run pytest" });
+    expect(detect(...tree({ Pipfile: "[dev-packages]\npytest = '*'\n", "Pipfile.lock": "{}" }))).toMatchObject({ stack: "python", installCommand: "pip install pipenv && pipenv install --dev --deploy", testCommand: "pipenv run pytest" });
+    expect(detect(...tree({ "pyproject.toml": "[project]\nname='x'\n[tool.hatch.envs.default]\ndependencies = ['pytest']\n" }))).toMatchObject({ installCommand: "pip install hatch && hatch env create", testCommand: "hatch run pytest" });
+    expect(detect(...tree({ "pyproject.toml": "[project]\nname='x'\n[dependency-groups]\ndev = ['pytest']\n" })).installCommand).toBe("pip install --upgrade pip && pip install -e . --group dev");
+    // 빌드 설정만 hatch 인 것은 pip 로
+    expect(detect(...tree({ "pyproject.toml": "[build-system]\nbuild-backend='hatchling.build'\n[tool.hatch.build]\n" })).installCommand).toBe('pip install -e ".[dev]" || pip install -e .');
+    expect(detect(...tree({ "pyproject.toml": "[project]\n", "uv.lock": "" })).installCommand).toContain("uv sync");
+  });
+
+  it("Deno: tasks 가 있으면 그것을, 없으면 deno check·lint·fmt·test 를 짐작하고 CI 에 setup-deno 를 넣는다", () => {
+    expect(taskNames('{ // 주석\n "tasks": { "dev": "deno run main.ts", "test": { "command": "deno test -A", "dependencies": ["check"] }, "check": "deno check" }, "imports": { "x": "y" } }')).toEqual(["dev", "test", "check"]);
+    const d = detect(...tree({ "deno.json": '{ "tasks": { "test": "deno test -A" } }', "deno.lock": "", "main_test.ts": "" }));
+    expect(d).toMatchObject({ stack: "deno", installCommand: "deno install", checkCommand: "deno check", lintCommand: "deno lint && deno fmt --check", testCommand: "deno task test" });
+    expect(detect(...tree({ "deno.jsonc": "{}", "main.ts": "" })).testCommand).toBe("");
+    expect(detect(...tree({ "deno.jsonc": "{}", "src/util.test.ts": "" })).testCommand).toBe("deno test --allow-all");
+    const ci = ciWorkflow(d);
+    expect(ci).toContain("denoland/setup-deno@v2");
+    expect(ci).toContain("deno-version: v2.x");
+    expect(ci).toContain("- run: deno install");
+  });
+
+  it("Terraform: 상태 저장소 없이 validate·fmt(·tflint), terraform test 는 넣지 않는다. 하위 폴더 infra/ 도", () => {
+    const t = detect(...tree({ "main.tf": 'terraform { required_version = ">= 1.6" }', ".terraform-version": "1.9.5\n", ".tflint.hcl": "" }));
+    expect(t).toMatchObject({
+      stack: "terraform",
+      terraformVersion: "1.9.5",
+      checkCommand: "terraform init -backend=false -input=false && terraform validate",
+      lintCommand: "terraform fmt -check -recursive && tflint --init && tflint --recursive",
+      testCommand: "",
+    });
+    const ci = ciWorkflow(t);
+    expect(ci).toContain("hashicorp/setup-terraform@v4");
+    expect(ci).toContain('terraform_version: "1.9.5"');
+    expect(ci).toContain("terraform-linters/setup-tflint@v4");
+    const app = detect(...tree({ "package.json": JSON.stringify({ scripts: { test: "vitest" } }), "infra/main.tf": "", "infra/modules/vpc/main.tf": "" }));
+    expect(app.parts).toEqual([expect.objectContaining({ dir: "infra", stack: "terraform", lintCommand: "terraform fmt -check -recursive" })]);
+    expect(ciWorkflow(app)).toContain("working-directory: infra");
+  });
+
+  it("Dockerfile 은 CI 에서 hadolint 로 (오류만 실패)", () => {
+    const o = detect(...tree({ "package.json": JSON.stringify({ scripts: { test: "x" } }), Dockerfile: "FROM node:22", "api/Dockerfile.prod": "FROM x", "api/go.mod": "module a", "web/x.txt": "" }));
+    expect(o.dockerfiles).toEqual(["Dockerfile", "api/Dockerfile.prod"]);
+    const ci = ciWorkflow(o);
+    expect(ci).toContain("  dockerfile-lint:");
+    expect(ci).toContain("dockerfile: api/Dockerfile.prod");
+    expect(ci).toContain("failure-threshold: error");
+    expect(detect(...tree({ "package.json": "{}" })).dockerfiles).toBeUndefined();
   });
 
   it("Windows 의 git 훅은 ./mvnw·vendor/bin/phpunit 을 cmd 가 읽는 모양으로 바꿔 돌린다", async () => {

@@ -4,7 +4,7 @@
  * control-plane/claude-kit 브랜치에 커밋 하나로 올리고 PR 을 연다. 머지는 사람이 한다.
  * 권한: 보기·넣기 모두 repo.manage (팀장).
  */
-import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
+import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan, PROJECT_FILE, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import type { GithubAppClient } from "../github/app-client.js";
@@ -29,6 +29,8 @@ export const InstallKit = z.object({
 const PROBE = [
   "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lockb", "bun.lock", ".nvmrc", "package-lock.json", "npm-shrinkwrap.json",
   "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "requirements-dev.txt", "uv.lock", ".python-version",
+  "poetry.lock", "pdm.lock", "Pipfile", "Pipfile.lock", "deno.json", "deno.jsonc", "deno.lock",
+  ".terraform-version", ".terraform.lock.hcl", ".tflint.hcl",
   "go.mod", ".golangci.yml", ".golangci.yaml", ".golangci.toml", "Cargo.toml",
   "pom.xml", "build.gradle", "build.gradle.kts", ".java-version", "global.json",
   "Gemfile", "Rakefile", ".ruby-version", "composer.json",
@@ -37,11 +39,11 @@ const PROBE = [
   "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml", ".husky/pre-push",
   "drizzle.config.ts", "drizzle.config.js", "prisma/schema.prisma", "supabase/config.toml", "alembic.ini", "knexfile.js",
 ];
-/** 파일 이름 목록이 필요한 폴더 (맨 위: .NET 프로젝트 파일·빌드 래퍼, 다른 CI 워크플로, husky, 시험 폴더) */
-const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec", "test"];
+/** 파일 이름 목록이 필요한 폴더 (맨 위: .NET 프로젝트 파일·빌드 래퍼·Terraform·Dockerfile, 다른 CI 워크플로, husky, 시험 폴더) */
+const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec", "test", "src"];
 /** 하위 폴더(여러 언어 저장소)에서 읽는 파일: 언어 짐작에 쓰는 것만 */
 const PART_PROBE = PROBE.filter((p) => !p.includes("/") && !/^(\.?lefthook|\.husky)/.test(p));
-const PART_LIST = ["", "tests", "spec", "test"];
+const PART_LIST = ["", "tests", "spec", "test", "src"];
 
 /** GitLab 에는 GitHub Actions 파일을 넣지 않는다 (GitLab CI 는 다음 단계) */
 function forHost<T extends { path: string }>(kind: "github" | "gitlab", files: T[]): T[] {
@@ -99,7 +101,7 @@ export class KitService {
     };
     const top = subdirs(list, "").slice(0, 40);
     await level(top);
-    const marked = (d: string) => STACK_MARKERS.some((m) => exists(`${d}/${m}`) !== null) || list(d).some((f) => /\.(sln|slnx|csproj|fsproj)$/i.test(f));
+    const marked = (d: string) => STACK_MARKERS.some((m) => exists(`${d}/${m}`) !== null) || list(d).some((f) => PROJECT_FILE.test(f));
     await level(top.filter((d) => !marked(d)).flatMap((d) => subdirs(list, d).map((s) => `${d}/${s}`)).slice(0, 60));
     const text = new Map<string, string>();
     await Promise.all(
