@@ -1,0 +1,45 @@
+# 데스크톱 설치 프로그램 (scripts/package.mjs 가 pack/ 을 채운 뒤 부른다)
+appId: dev.controlplane.desktop
+productName: Control Plane
+copyright: Control Plane
+directories:
+  app: pack
+  output: release
+# main·preload 는 이미 한 파일로 묶여 있다. 작업 공간의 의존성(@cp/agent·DB 드라이버 등)을 또 넣지 않고 node-pty 만 둔다
+files:
+  - "**/*"
+  - "!node_modules/**"
+  - "node_modules/node-pty/**"
+  - "!node_modules/node-pty/{src,deps,scripts,typings,binding.gyp,**/*.pdb}"
+  - "!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**"
+  - "!node_modules/node-pty/third_party/conpty/*/win10-arm64/**"
+# 네이티브 모듈(.node·.exe·.dll)은 asar 밖에 둔다
+asarUnpack:
+  - node_modules/node-pty/**
+# 기획서 → 티켓 초안 스킬 (main.ts 의 SKILL_FILE)
+extraResources:
+  - from: ../../skills/ticket-template
+    to: skills/ticket-template
+# 이미 미리 빌드된 node-pty 만 있으므로 다시 빌드하지 않는다
+npmRebuild: false
+nodeGypRebuild: false
+# 초대 링크 controlplane://open?project=…&api=…
+protocols:
+  - name: Control Plane
+    schemes: [controlplane]
+win:
+  icon: assets/icon.ico
+  target: nsis
+  # 코드 서명 인증서가 없어 서명하지 않는다 (처음 실행 때 SmartScreen 경고가 뜬다)
+  signAndEditExecutable: true
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Control Plane
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
+  artifactName: Control-Plane-Setup-${version}.${ext}
+publish: null

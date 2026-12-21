@@ -4,7 +4,7 @@
  * 고른 서버는 server.json 에 남는다 (CP_SERVER_FILE 로 시험 폴더에)
  */
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,6 +66,9 @@ test("이 PC에서 서버를 켜는 시작 화면에서도 «팀 서버에 연�
   const env = { ...process.env, CP_SERVER_FILE: file, CP_SERVER_PORTS: "4391,5191", CP_NO_RELAY: "1", CP_PGLITE_DIR: mkdtempSync(join(tmpdir(), "cp-pglite-e2e-")) } as Record<string, string>;
   delete env.CP_API_URL;
   delete env.CP_WEB_URL;
+  // 앱이 켜는 서버의 로그: 이번 실행에서 붙은 부분만 본다
+  const log = join(desktopDir, ".dev", "servers.log");
+  const logFrom = existsSync(log) ? statSync(log).size : 0;
   const local = await electron.launch({ executablePath: electronPath, args: [desktopDir], env });
   try {
     const page = await local.firstWindow();
@@ -76,18 +79,16 @@ test("이 PC에서 서버를 켜는 시작 화면에서도 «팀 서버에 연�
     await page.getByRole("button", { name: "연결" }).click();
     await page.waitForURL(/localhost:5174/);
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ kind: "remote", api: "http://localhost:4100" });
-    // 켜던 서버(4391)는 다 켜진 뒤 꺼진다: 한 번은 떴다가(앱이 켠 것) 꺼지는 것을 본다
-    const seen: string[] = [];
+    // 켜던 서버(4391)는 다 켜진 뒤 바로 꺼진다. 떠 있는 때가 짧아 직접 부르면 놓치므로, 켜졌다는 것은 로그로 보고
     await expect
-      .poll(
-        async () => {
-          const s = await fetch("http://localhost:4391/health").then(() => "up", () => "down");
-          if (seen.at(-1) !== s) seen.push(s);
-          return seen.join(">");
-        },
-        { timeout: 180_000, intervals: [200] },
-      )
-      .toMatch(/up>down$/);
+      .poll(() => readFileSync(log).subarray(logFrom).toString("utf8"), { timeout: 180_000, intervals: [1000] })
+      .toContain("API: http://localhost:4391");
+    // 꺼졌는지는 포트로 본다 (127.0.0.1·::1 둘 다)
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      await expect
+        .poll(() => fetch(`http://${host}:4391/health`).then(() => "up", () => "down"), { timeout: 30_000, intervals: [500] })
+        .toBe("down");
+    }
   } finally {
     await local.close();
   }

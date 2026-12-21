@@ -37,12 +37,16 @@ const SERVER_FILE = () => process.env.CP_SERVER_FILE ?? join(app.getPath("userDa
 /** 저장소 폴더 (apps/desktop/dist 에서 세 단계 위) */
 const REPO_ROOT = join(__dirname, "..", "..", "..");
 let servers: Launched | undefined;
+/** 앱 파일이 있는 곳: 개발 실행은 apps/desktop (dist 의 위), 설치한 앱은 묶은 main.js 옆 */
+const APP_DIR = app.isPackaged ? __dirname : join(__dirname, "..");
 const SKILL_FILE =
   process.env.CP_SKILL_FILE ??
-  join(__dirname, "..", "..", "..", "skills", "ticket-template", "SKILL.md");
+  (app.isPackaged
+    ? join(process.resourcesPath, "skills", "ticket-template", "SKILL.md")
+    : join(__dirname, "..", "..", "..", "skills", "ticket-template", "SKILL.md"));
 const allowedOrigin = () => new URL(WEB_URL).origin;
 /** 앱 아이콘. Windows는 작은 크기가 따로 들어 있는 .ico, 나머지는 1024px PNG */
-const APP_ICON = join(__dirname, "..", "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
+const APP_ICON = join(APP_DIR, "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 /** 티켓 작업 폴더를 받는 곳. 기본값: 문서\Control Plane */
 const workspaceRoot = () => process.env.CP_WORKSPACE_DIR ?? join(app.getPath("documents"), "Control Plane");
 
@@ -138,6 +142,7 @@ function useChoice(win: BrowserWindow, c: ServerChoice) {
 
 const SERVER_SCREEN = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
+html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}
 main{width:min(560px,90vw)} h1{font-size:18px;margin:0 0 4px} p{margin:0 0 12px;color:#b6b8be} label{display:block;margin:12px 0 4px;font-weight:600}
 input{box-sizing:border-box;width:100%;background:#16171a;color:#e6e7ea;border:1px solid #33363c;border-radius:6px;padding:8px 10px;font:inherit}
 .hint{color:#8b8e95;font-size:12px;margin:4px 0 0} .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
@@ -230,6 +235,7 @@ function openApp(win: BrowserWindow) {
 
 const SPLASH = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
 body{margin:0;height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
+html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}
 main{width:min(560px,90vw)} h1{font-size:18px;margin:0 0 12px} #s{color:#b6b8be} #notes{color:#e0b25c;font-size:13px}
 #err{display:none;border:1px solid #5a2a2a;background:#2a1517;border-radius:8px;padding:14px 16px;margin-top:12px}
 #err p{margin:0 0 10px} .row{display:flex;gap:8px;flex-wrap:wrap} button{background:#1c1e22;color:#e6e7ea;border:1px solid #33363c;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
@@ -692,7 +698,8 @@ ipcMain.handle("workspace:open", async (e, args: { projectId: string; ticketId: 
 // 초대 링크: 설치된 앱만 controlplane:// 을 맡는다 (개발 실행은 레지스트리를 건드리지 않는다)
 if (app.isPackaged) {
   if (!app.requestSingleInstanceLock()) app.quit();
-  app.setAsDefaultProtocolClient(PROTOCOL);
+  // CP_NO_PROTOCOL=1: 시험에서 설치하지 않은 앱이 레지스트리의 링크 연결을 바꾸지 않게 (설치 프로그램이 등록한다)
+  if (process.env.CP_NO_PROTOCOL !== "1") app.setAsDefaultProtocolClient(PROTOCOL);
 }
 /** 이미 떠 있는 앱에 링크가 오면 그 프로젝트로 */
 function openLink(url: string | undefined) {

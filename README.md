@@ -29,6 +29,11 @@
 
 `start-desktop.cmd`를 더블클릭하면 내장 DB로 API와 웹을 띄운 뒤 Electron 창을 엽니다.
 
+**설치 프로그램 (Windows)**: `pnpm --filter @cp/desktop package` → `apps/desktop/release/Control-Plane-Setup-<버전>.exe`.
+팀원은 이 파일만 받아 설치하면 됩니다(저장소·pnpm 불필요). 설치하면 시작 메뉴·바탕 화면 바로 가기와 초대 링크(`controlplane://`) 연결이 생기고,
+처음 실행하면 서버 주소 화면이 뜹니다. 코드 서명을 하지 않아 처음 실행 때 Windows SmartScreen 이 "추가 정보 → 실행"을 묻습니다.
+설치 없이 확인만 하려면 `package --dir` (→ `release/win-unpacked`), 점검 시험은 `npx playwright test -c playwright.desktop.config.ts tests-desktop/packaged.spec.ts`.
+
 **팀원 PC (팀 서버에 붙기)**: 서버를 켜는 시작 화면에서 **팀 서버에 연결**을 누르고, 팀장이 알려 준
 서버(API) 주소(예: `http://192.168.0.10:4310`)를 넣습니다. 웹 화면 주소는 서버가 알려 줍니다(`/auth/config` 의 `webUrl` = `CORS_ORIGINS` 첫 주소).
 고른 서버는 앱 사용자 폴더의 `server.json` 에 남아 다음부터 바로 붙습니다. 바꾸려면 시작하기 → 데스크톱 앱 → **서버 주소 바꾸기**.

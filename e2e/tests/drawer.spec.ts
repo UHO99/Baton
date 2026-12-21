@@ -30,9 +30,14 @@ test("서랍: 빈 곳 닫기 · 다른 카드 · 화면을 바꿔도 유지 · �
   // 서랍이 다 들어오고(0.3초) 본문이 다 좁아질 때까지 기다린다: 서랍 왼쪽 = 1400 - 440
   const settled = async () => {
     await expect.poll(async () => Math.round((await drawer.boundingBox())!.x)).toBe(960);
-    await expect.poll(async () => Math.round((await page.locator(".main-col").boundingBox())!.x + (await page.locator(".main-col").boundingBox())!.width)).toBe(960);
+    const body = page.locator(".main-col > main").first();
+    await expect.poll(async () => Math.round((await body.boundingBox())!.x + (await body.boundingBox())!.width)).toBe(960);
   };
   await settled();
+  // 머리말은 온 폭 그대로이고(알림 버튼이 오른쪽 끝), 서랍은 그 아래에서 시작한다
+  expect(Math.round((await page.locator("header.topbar").boundingBox())!.width)).toBe(1400 - 232);
+  expect(Math.round((await drawer.boundingBox())!.y)).toBe(48);
+  expect((await page.getByRole("button", { name: /^알림/ }).first().boundingBox())!.x).toBeGreaterThan(1200);
   const drawerLeft = 960;
   const board = page.locator(".board");
   await board.evaluate((el) => (el.scrollLeft = el.scrollWidth));
