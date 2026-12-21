@@ -110,7 +110,7 @@ describe("공통 키트 PR", () => {
     gh.state.refs[REPO]!.main = "d".repeat(40);
 
     const st = (await call(LEAD, "GET", `/projects/${P}/kit`)).json;
-    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "6", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
+    expect(st).toMatchObject({ repo: REPO, installed: null, latest: "7", pull: null, options: { packageManager: "pnpm", checkCommand: "pnpm run typecheck", testCommand: "pnpm run test", lintCommand: "" } });
     const by = Object.fromEntries(st.files.map((f: any) => [f.path, f.action]));
     expect(by).toMatchObject({ "CLAUDE.md": "merge", ".claude/KIT.md": "create", ".githooks/pre-push": "create", ".github/workflows/ci.yml": "create" });
   });
@@ -210,7 +210,7 @@ describe("저장소 연결 뒤 한 번에 설정", () => {
     expect(s.protection.suggested).toEqual({ approvals: 1, bypass: { admins: false, actions: true, deployKeys: false, users: [] } });
     expect(s.protection.reasons.join(" ")).toContain("release.yml (git push)");
     expect(s.protection.reasons.join(" ")).not.toContain("tags.yml");
-    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "6", pull: { number: expect.any(Number) } });
+    expect(s.kit).toMatchObject({ ok: true, installed: null, latest: "7", pull: { number: expect.any(Number) } });
     expect(s.webhook).toEqual({ lastWebhookAt: null });
   });
 

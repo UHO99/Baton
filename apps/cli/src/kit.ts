@@ -1,15 +1,26 @@
 /**
- * cplane kit [폴더] [--only claude,githooks,ci,pr] [--dry-run] [--json]
+ * cplane kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab] [--dry-run] [--json]
  * 공통 Claude Code 키트(규칙·스킬·에이전트·훅, push 전 검사, CI, PR 틀)를 프로젝트 폴더에 넣는다.
  * 이미 있는 settings.json·CLAUDE.md·.gitattributes 는 합치고, kit.json·다른 ci.yml·CODEOWNERS 는 건드리지 않는다.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { changes, detect, type KitModule, MODULES, plan, usesHooksPath } from "@cp/kit";
+import { changes, detect, type Host, type KitModule, MODULES, plan, usesHooksPath } from "@cp/kit";
 
-export const KIT_HELP = `  kit [폴더] [--only claude,githooks,ci,pr] [--dry-run]
-                                    공통 키트(규칙·스킬·에이전트·훅·push 전 검사·CI·PR 틀)를 프로젝트에 넣기`;
+export const KIT_HELP = `  kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab] [--dry-run]
+                                    공통 키트(규칙·스킬·에이전트·훅·push 전 검사·CI·PR 틀)를 프로젝트에 넣기
+                                    (GitLab 저장소면 .gitlab-ci.yml·MR 틀. 원격 주소로 짐작하고, 다르면 --host)`;
+
+/** 저장소가 GitHub 인지 GitLab 인지: --host, 그다음 .gitlab-ci.yml, 그다음 origin 주소 */
+export function guessHost(root: string, flag: string | true | undefined): Host | null {
+  if (flag === "github" || flag === "gitlab") return flag;
+  if (flag !== undefined) return null;
+  if (existsSync(join(root, ".gitlab-ci.yml"))) return "gitlab";
+  if (existsSync(join(root, ".github"))) return "github";
+  const url = spawnSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8" }).stdout?.trim() ?? "";
+  return /gitlab/i.test(url) ? "gitlab" : "github";
+}
 
 const ACTION = { create: "새로", update: "고침", merge: "합침", same: "그대로", skip: "건너뜀" } as const;
 
@@ -35,7 +46,12 @@ export function kitCommand(dir: string, flags: Record<string, string | true>, ou
       return [];
     }
   };
-  const opts = detect(read, list);
+  const host = guessHost(root, flags.host);
+  if (!host) {
+    err("--host 는 github 또는 gitlab 입니다");
+    return 1;
+  }
+  const opts = detect(read, list, host);
   if (typeof flags.only === "string") {
     const want = flags.only.split(",").map((s) => s.trim()) as KitModule[];
     const bad = want.filter((m) => !(m in MODULES));
@@ -45,13 +61,13 @@ export function kitCommand(dir: string, flags: Record<string, string | true>, ou
     }
     opts.modules = want;
   }
-  const files = plan(opts, read, list);
+  const files = plan(opts, read, list, host);
   const todo = changes(files);
   if (flags.json === true) {
-    out(JSON.stringify({ dir: root, options: opts, files: files.map(({ path, action, note }) => ({ path, action, note })) }, null, 2));
+    out(JSON.stringify({ dir: root, host, options: opts, files: files.map(({ path, action, note }) => ({ path, action, note })) }, null, 2));
     if (flags["dry-run"]) return 0;
   } else {
-    out(`키트 넣기: ${root}`);
+    out(`키트 넣기: ${root} (${host === "gitlab" ? "GitLab" : "GitHub"})`);
     out(`  짐작: ${opts.stack === "node" || !opts.stack ? opts.packageManager : opts.stack}${opts.hookManager ? ` · 훅 도구 ${opts.hookManager}` : ""} · 타입 검사 ${opts.checkCommand || "(없음)"} · 린트 ${opts.lintCommand || "(없음)"} · 시험 ${opts.testCommand || "(없음)"}${opts.dbGuard ? " · DB 쓰기 막기 켬" : ""}`);
     for (const p of opts.parts ?? []) out(`  폴더 ${p.dir}/: ${p.stack ?? "node"} · 타입 검사 ${p.checkCommand || "(없음)"} · 린트 ${p.lintCommand || "(없음)"} · 시험 ${p.testCommand || "(없음)"}`);
     for (const f of files) if (f.action !== "same") out(`  ${ACTION[f.action].padEnd(3)} ${f.path}${f.note ? `  - ${f.note}` : ""}`);

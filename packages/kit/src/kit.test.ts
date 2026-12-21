@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { changes, ciWorkflow, detect, installedVersion, mergeSettings, plan, taskNames, usesHooksPath } from "./index.js";
+import { changes, ciWorkflow, detect, gitlabCi, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 /** 파일 묶음 → [읽기, 목록(하위 폴더는 끝에 /)] */
@@ -40,7 +40,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("6");
+    expect(installedVersion(reader(repo))).toBe("7");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -57,7 +57,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "6", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "7", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -188,7 +188,7 @@ describe("짐작과 계획", () => {
     expect(y).toContain("java-version: \"17\"");
     const cfg = JSON.parse(plan(o, reader({})).find((f) => f.path === ".claude/kit.json")!.text);
     expect(cfg.parts.map((x: { dir: string }) => x.dir)).toEqual(["backend", "services/billing", "web"]);
-    expect(cfg.version).toBe("6");
+    expect(cfg.version).toBe("7");
 
     // Rails + 화면 폴더: 루트는 Ruby, frontend 는 Node 로 따로
     const rails = detect(...tree({ Gemfile: "gem 'rspec-rails'\n", "frontend/package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "frontend/pnpm-lock.yaml": "" }));
@@ -209,7 +209,7 @@ describe("짐작과 계획", () => {
     const [read, list] = tree({ "api/go.mod": "module a\n", "web/package.json": JSON.stringify({ scripts: { test: "x" } }) });
     const o = detect(read, list);
     const add = JSON.parse(plan(o, reader({ ".claude/kit.json": '{"version":"3","checkCommand":"make"}' })).find((f) => f.path === ".claude/kit.json")!.text);
-    expect(add).toMatchObject({ checkCommand: "make", version: "6", parts: [{ dir: "api" }, { dir: "web" }] });
+    expect(add).toMatchObject({ checkCommand: "make", version: "7", parts: [{ dir: "api" }, { dir: "web" }] });
     const mine = '{"version":"3","parts":[{"dir":"api","testCommand":"make test"}]}';
     const keep = JSON.parse(plan(o, reader({ ".claude/kit.json": mine })).find((f) => f.path === ".claude/kit.json")!.text);
     expect(keep.parts).toEqual([{ dir: "api", testCommand: "make test" }]);
@@ -293,6 +293,58 @@ describe("짐작과 계획", () => {
     const app = detect(...tree({ "package.json": JSON.stringify({ scripts: { test: "vitest" } }), "infra/main.tf": "", "infra/modules/vpc/main.tf": "" }));
     expect(app.parts).toEqual([expect.objectContaining({ dir: "infra", stack: "terraform", lintCommand: "terraform fmt -check -recursive" })]);
     expect(ciWorkflow(app)).toContain("working-directory: infra");
+  });
+
+  it("GitLab: .gitlab-ci.yml·MR 틀·.gitlab/CODEOWNERS 를 넣고 .github/ 는 넣지 않는다. 남의 .gitlab-ci.yml 은 그대로", () => {
+    const repo = { "package.json": JSON.stringify({ packageManager: "pnpm@10.1.0", scripts: { typecheck: "tsc", lint: "eslint .", test: "vitest" } }), "pnpm-lock.yaml": "", "infra/main.tf": "", Dockerfile: "FROM x" };
+    const [r, l] = tree(repo);
+    const o = detect(r, l, "gitlab");
+    expect(o.modules).toEqual(["claude", "githooks", "ci", "pr"]);
+    const files = plan(o, r, l, "gitlab");
+    const paths = files.map((f) => f.path);
+    expect(paths).toEqual(expect.arrayContaining([".gitlab-ci.yml", ".gitlab/merge_request_templates/Default.md", ".gitlab/CODEOWNERS"]));
+    expect(paths.some((p) => p.startsWith(".github/"))).toBe(false);
+    expect(files.find((f) => f.path === ".gitlab/CODEOWNERS")!.text).toContain("/.gitlab/");
+    const ci = files.find((f) => f.path === ".gitlab-ci.yml")!.text;
+    expect(ci).toContain('    - if: $CI_PIPELINE_SOURCE == "merge_request_event"');
+    expect(ci).toContain("    on_new_commit: interruptible");
+    expect(ci).toMatch(/^typecheck:\n  # 타입 검사\n  image: "node:22"\n[\s\S]*?    - "npm install -g corepack && corepack enable"\n    - "pnpm install --frozen-lockfile"\n  script:\n    - "pnpm run typecheck"/m);
+    expect(ci).toMatch(/^test:\n[\s\S]*?    TZ: "Asia\/Seoul"/m);
+    // 폴더별: infra 는 Terraform 이미지(entrypoint 비움)에서 cd 하고
+    expect(ci).toMatch(/^infra-lint:\n  # infra 린트\n  image:\n    name: "hashicorp\/terraform:latest"\n    entrypoint: \[""\]\n[\s\S]*?    - cd "infra"/m);
+    expect(ci).toContain('    - "hadolint --failure-threshold error Dockerfile"');
+    expect(modulesFor("gitlab").ci.label).toBe("GitLab CI");
+    expect(modulesFor("github").ci.label).toBe("GitHub Actions CI");
+
+    // 이미 다른 .gitlab-ci.yml 이 있으면 ci 는 기본으로 빼고, 골라도 건드리지 않는다. 루트 CODEOWNERS 가 있으면 만들지 않는다
+    const [r2, l2] = tree({ ...repo, ".gitlab-ci.yml": "stages: [build]\n", CODEOWNERS: "* @a\n" });
+    expect(detect(r2, l2, "gitlab").modules).toEqual(["claude", "githooks", "pr"]);
+    const f2 = plan({ ...o, modules: ["ci", "pr"] }, r2, l2, "gitlab");
+    expect(f2.find((f) => f.path === ".gitlab-ci.yml")).toMatchObject({ action: "skip" });
+    expect(f2.some((f) => f.path === ".gitlab/CODEOWNERS")).toBe(false);
+    // 키트가 넣은 것은 고친다
+    const [r3, l3] = tree({ ...repo, ".gitlab-ci.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
+    expect(plan({ ...o, modules: ["ci"] }, r3, l3, "gitlab").find((f) => f.path === ".gitlab-ci.yml")).toMatchObject({ action: "update" });
+  });
+
+  it("GitLab CI: 언어마다 이미지와 준비 명령, Xcode 는 macOS 러너 태그", () => {
+    const img = (files: Record<string, string>) => [...gitlabCi(detect(...tree(files))).matchAll(/^  image: "([^"]+)"/gm)].map((m) => m[1]);
+    expect(img({ "pyproject.toml": "[tool.poetry]\n[tool.poetry.group.dev.dependencies]\npytest='*'\n", "poetry.lock": "" })).toEqual(["python:3.12"]);
+    expect(img({ "pom.xml": "<project></project>", mvnw: "" })).toEqual(["eclipse-temurin:21", "eclipse-temurin:21"]);
+    expect(img({ "pom.xml": "<project></project>" })[0]).toBe("maven:3-eclipse-temurin-21");
+    expect(img({ "global.json": '{"sdk":{"version":"9.0.100"}}', "a.sln": "" })[0]).toBe("mcr.microsoft.com/dotnet/sdk:9.0");
+    expect(img({ "deno.json": "{}", "main_test.ts": "" })).toEqual(["denoland/deno:latest", "denoland/deno:latest", "denoland/deno:latest"]);
+    expect(img({ "go.mod": "module a", ".golangci.yml": "" })).toEqual(["golang:latest", "golangci/golangci-lint:latest", "golang:latest"]);
+    expect(img({ "package.json": JSON.stringify({ scripts: { test: "bun test" } }), "bun.lock": "" })).toEqual(["oven/bun:1"]);
+    const php = gitlabCi(detect(...tree({ "composer.json": JSON.stringify({ require: { php: "^8.2" }, "require-dev": { "phpunit/phpunit": "*" } }) })));
+    expect(php).toContain('image: "php:8.2-cli"');
+    expect(php).toContain("getcomposer.org/installer");
+    const ios = gitlabCi(detect(...tree({ "Shop.xcodeproj/project.pbxproj": "" })));
+    expect(ios).toContain("  tags:\n    - saas-macos-medium-m1");
+    expect(ios).not.toMatch(/^  image:/m);
+    expect(ios).toContain("timeout: 40 minutes");
+    const tf = gitlabCi(detect(...tree({ "main.tf": "", ".tflint.hcl": "" })));
+    expect(tf).toContain("tflint_linux_amd64.zip");
   });
 
   it("Dockerfile 은 CI 에서 hadolint 로 (오류만 실패)", () => {

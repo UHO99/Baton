@@ -4,7 +4,7 @@
  * control-plane/claude-kit 브랜치에 커밋 하나로 올리고 PR 을 연다. 머지는 사람이 한다.
  * 권한: 보기·넣기 모두 repo.manage (팀장).
  */
-import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, plan, PROJECT_FILE, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
+import { changes, detect, installedVersion, KIT_VERSION, type KitModule, MODULES, modulesFor, plan, PROJECT_FILE, type Read, STACK_MARKERS, subdirs, usesHooksPath } from "@cp/kit";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import type { GithubAppClient } from "../github/app-client.js";
@@ -45,10 +45,6 @@ const LIST_DIRS = ["", ".github/workflows", ".husky", "tests", "spec", "test", "
 const PART_PROBE = PROBE.filter((p) => !p.includes("/") && !/^(\.?lefthook|\.husky)/.test(p));
 const PART_LIST = ["", "tests", "spec", "test", "src"];
 
-/** GitLab 에는 GitHub Actions 파일을 넣지 않는다 (GitLab CI 는 다음 단계) */
-function forHost<T extends { path: string }>(kind: "github" | "gitlab", files: T[]): T[] {
-  return kind === "gitlab" ? files.filter((f) => !f.path.startsWith(".github/")) : files;
-}
 
 export class KitService {
   constructor(
@@ -80,7 +76,9 @@ export class KitService {
   private async reader(actor: Actor) {
     const { gh, link } = await this.ctx(actor);
     const head = await gh.branchSha(link.defaultBranch);
-    const want = new Set([...PROBE, ...plan({ ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] }, () => null).map((f) => f.path)]);
+    const all = { ...detect(() => null), modules: Object.keys(MODULES) as KitModule[] };
+    // 두 곳(GitHub·GitLab)의 키트 파일과, GitLab 이 CODEOWNERS 를 찾는 곳
+    const want = new Set([...PROBE, ...plan(all, () => null).map((f) => f.path), ...plan(all, () => null, undefined, "gitlab").map((f) => f.path), "CODEOWNERS", "docs/CODEOWNERS"]);
     const first = await gh.treeOf(head, { paths: want, dirs: LIST_DIRS });
     const files = new Map(first.files);
     const dirs = new Set(first.dirs);
@@ -117,8 +115,8 @@ export class KitService {
     const { read, list, link, gh } = await this.reader(actor).catch((e) => {
       throw e instanceof HostError ? invalid(this.why(e)) : e;
     });
-    const options = detect(read, list);
-    const files = forHost(link.kind, plan(options, read, list));
+    const options = detect(read, list, link.kind);
+    const files = plan(options, read, list, link.kind);
     const pull = await gh.findPull(KIT_BRANCH, link.defaultBranch).catch(() => null);
     return {
       host: link.kind,
@@ -127,7 +125,7 @@ export class KitService {
       installed: installedVersion(read),
       latest: KIT_VERSION,
       options,
-      modules: MODULES,
+      modules: modulesFor(link.kind),
       files: files.map(({ path, action, note }) => ({ path, action, note: note ?? null })),
       pull,
     };
@@ -138,8 +136,8 @@ export class KitService {
       throw e instanceof HostError ? invalid(this.why(e)) : e;
     });
     const { read, list, link, gh, head } = r;
-    const options = { ...detect(read, list), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as ReturnType<typeof detect>;
-    const todo = changes(forHost(link.kind, plan(options, read, list)));
+    const options = { ...detect(read, list, link.kind), ...Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) } as ReturnType<typeof detect>;
+    const todo = changes(plan(options, read, list, link.kind));
     if (!todo.length) return { ok: true, pull: null, files: [], message: `${link.defaultBranch} 에 이미 최신 키트가 있습니다` };
     try {
       await gh.createBranch(KIT_BRANCH, head);
@@ -160,7 +158,7 @@ export class KitService {
         body: [
           `Control Plane 이 만든 ${link.pr} 입니다. 머지하면 이 저장소에서 Claude Code 를 쓸 때 공통 규칙·스킬·안전 훅이 켜집니다.`,
           "",
-          ...input.modules.map((m) => `- **${MODULES[m].label}**: ${MODULES[m].detail}`),
+          ...input.modules.map((m) => `- **${modulesFor(link.kind)[m].label}**: ${modulesFor(link.kind)[m].detail}`),
           "",
           "| 파일 | 변경 |",
           "|---|---|",

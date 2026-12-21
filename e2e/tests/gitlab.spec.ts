@@ -54,6 +54,17 @@ test("GitLab 연결 → 보호 브랜치 → 키트 MR 버튼 → 티켓 draft �
   // 키트는 GitLab 이면 MR 로
   const kit = page.getByRole("region", { name: "Claude 공통 키트" });
   await expect(kit.getByRole("button", { name: "MR 열기" })).toBeVisible();
+  await expect(kit.getByText("GitLab CI", { exact: true })).toBeVisible();
+  await expect(kit.getByText("MR 틀", { exact: true })).toBeVisible();
+  await kit.getByRole("button", { name: /바뀔 파일 \d+개 보기/ }).click();
+  const files = kit.getByRole("list", { name: "바뀔 파일" });
+  await expect(files.getByText(".gitlab-ci.yml", { exact: true })).toBeVisible();
+  await expect(files.getByText(".gitlab/merge_request_templates/Default.md", { exact: true })).toBeVisible();
+  await expect(files.getByText(/^\.github\//)).toHaveCount(0);
+  if (process.env.SHOT_DIR) {
+    await kit.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/gitlab-kit.png`, fullPage: false });
+  }
 
   // 티켓: 담당자를 정하면 GitLab 에 draft 브랜치를 만든다
   await page.getByRole("button", { name: "티켓", exact: true }).click();

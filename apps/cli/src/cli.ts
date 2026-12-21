@@ -58,7 +58,7 @@ function parse(argv: string[]) {
     else if (a.startsWith("--")) {
       const [k, v] = a.slice(2).split("=", 2);
       if (v !== undefined) flags[k!] = v;
-      else if (["api", "as", "name", "days", "only", ...DB_FLAGS].includes(k!) && argv[i + 1] && !argv[i + 1]!.startsWith("-")) flags[k!] = argv[++i]!;
+      else if (["api", "as", "name", "days", "only", "host", ...DB_FLAGS].includes(k!) && argv[i + 1] && !argv[i + 1]!.startsWith("-")) flags[k!] = argv[++i]!;
       else flags[k!] = true;
     } else args.push(a);
   }

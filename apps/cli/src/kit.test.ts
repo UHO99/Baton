@@ -37,4 +37,23 @@ describe("cplane kit", () => {
     const e = io();
     expect(await main(["kit", d, "--only", "nope"], e.io)).toBe(1);
   });
+
+  it("GitLab 저장소(origin 이 GitLab)에는 .gitlab-ci.yml·MR 틀을 넣고 .github/ 는 만들지 않는다", async () => {
+    const d = mkdtempSync(join(tmpdir(), "cpkit-gl-"));
+    execFileSync("git", ["init", "-q"], { cwd: d });
+    execFileSync("git", ["remote", "add", "origin", "https://gitlab.example.test/team/shop.git"], { cwd: d });
+    writeFileSync(join(d, "go.mod"), "module shop\n");
+    const a = io();
+    expect(await main(["kit", d], a.io)).toBe(0);
+    expect(a.out.join("\n")).toContain("(GitLab)");
+    expect(readFileSync(join(d, ".gitlab-ci.yml"), "utf8")).toContain('image: "golang:latest"');
+    expect(existsSync(join(d, ".gitlab", "merge_request_templates", "Default.md"))).toBe(true);
+    expect(existsSync(join(d, ".github"))).toBe(false);
+    const b = io();
+    expect(await main(["kit", d, "--host", "bitbucket"], b.io)).toBe(1);
+    // --host 로 바꿀 수 있다
+    const c = io();
+    expect(await main(["kit", d, "--host", "github", "--dry-run"], c.io)).toBe(0);
+    expect(c.out.join("\n")).toContain(".github/workflows/ci.yml");
+  });
 });

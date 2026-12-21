@@ -347,19 +347,25 @@ describe("읽기 토큰 · 키트 · 끊기", () => {
     expect(shop().deployTokens).toHaveLength(1);
   });
 
-  it("키트는 GitLab MR 로 넣고, GitHub Actions 파일은 넣지 않는다", async () => {
+  it("키트는 GitLab MR 로 넣고, GitHub Actions 대신 .gitlab-ci.yml·MR 틀을 넣는다", async () => {
     const st = await call(LEAD, "GET", `/projects/${P}/kit`);
     expect(st.status).toBe(200);
     expect(st.json).toMatchObject({ host: "gitlab", repo: "team/shop", pull: null });
     expect(st.json.files.some((f: any) => f.path.startsWith(".github/"))).toBe(false);
-    const r = await call(LEAD, "POST", `/projects/${P}/kit`, { modules: ["claude", "ci"] });
+    expect(st.json.files.map((f: any) => f.path)).toEqual(expect.arrayContaining([".gitlab-ci.yml", ".gitlab/merge_request_templates/Default.md", ".gitlab/CODEOWNERS"]));
+    expect(st.json.modules.ci.label).toBe("GitLab CI");
+    expect(st.json.options.modules).toContain("ci");
+    const r = await call(LEAD, "POST", `/projects/${P}/kit`, { modules: ["claude", "ci", "pr"] });
     expect(r.status).toBe(201);
     expect(r.json.message).toMatch(/^MR !\d+을 열었습니다/);
     const m = shop().mrs.find((x) => x.source_branch === "control-plane/claude-kit")!;
     expect(m).toMatchObject({ target_branch: "main", state: "opened" });
     expect(m.description).toContain("Control Plane 이 만든 MR");
+    expect(m.description).toContain("**GitLab CI**");
     expect(fileAt("control-plane/claude-kit", ".claude/KIT.md")).toBeDefined();
     expect(Object.keys(gl.state.commits[shop().branches["control-plane/claude-kit"]!]!.files).some((p) => p.startsWith(".github/"))).toBe(false);
+    expect(fileAt("control-plane/claude-kit", ".gitlab-ci.yml")?.text).toContain('$CI_PIPELINE_SOURCE == "merge_request_event"');
+    expect(fileAt("control-plane/claude-kit", ".gitlab/merge_request_templates/Default.md")).toBeDefined();
     expect((await call(LEAD, "GET", `/projects/${P}/kit`)).json.pull).toMatchObject({ number: m.iid });
   });
 

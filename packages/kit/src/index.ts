@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "6";
+export const KIT_VERSION = "7";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
@@ -27,6 +27,23 @@ export const MODULES = {
   pr: { label: "PR 틀", detail: "PR 템플릿과 CODEOWNERS 틀" },
 } as const;
 export type KitModule = keyof typeof MODULES;
+/** 저장소가 있는 곳 (CI·PR 틀 파일이 달라진다) */
+export type Host = "github" | "gitlab";
+/** 화면에 보이는 묶음 이름 (GitLab 이면 GitLab CI·MR 틀) */
+export function modulesFor(host: Host = "github"): Record<KitModule, { label: string; detail: string }> {
+  if (host === "github") return MODULES;
+  return {
+    ...MODULES,
+    ci: { label: "GitLab CI", detail: ".gitlab-ci.yml: MR 마다 타입·린트·시험을 따로" },
+    pr: { label: "MR 틀", detail: "MR 기본 설명 틀(.gitlab/merge_request_templates/Default.md)과 CODEOWNERS 틀" },
+  };
+}
+const KIT_MARK = "Control Plane 키트";
+/** GitLab: 키트가 넣지 않은 .gitlab-ci.yml 이 있는지 */
+const otherGitlabCi = (read: Read) => {
+  const cur = read(".gitlab-ci.yml");
+  return cur !== null && !cur.includes(KIT_MARK);
+};
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
 export type Stack = "node" | "python" | "go" | "rust" | "java" | "dotnet" | "ruby" | "php" | "cpp" | "dart" | "swift" | "deno" | "terraform";
@@ -147,8 +164,10 @@ export function partCandidates(read: Read, list: List): string[] {
 }
 
 /** 저장소를 보고 옵션을 짐작한다 (루트, 그리고 루트와 다른 언어의 하위 폴더) */
-export function detect(read: Read, list: List = noList): KitOptions {
+export function detect(read: Read, list: List = noList, host: Host = "github"): KitOptions {
   const root = detectOne(read, list);
+  // GitLab 이면 다른 CI 는 .gitlab-ci.yml 로 본다
+  if (host === "gitlab") root.modules = otherGitlabCi(read) ? ["claude", "githooks", "pr"] : ["claude", "githooks", "ci", "pr"];
   const rootMarked = hasMarker(read, list);
   const workspaces = read("pnpm-workspace.yaml") !== null || /"workspaces"\s*:/.test(read("package.json") ?? "");
   const parts: KitPart[] = [];
@@ -687,11 +706,118 @@ export function ciWorkflow(o: KitOptions): string {
   ].join("\n");
 }
 
+/** GitLab CI: 언어마다 이미지와 준비 명령 */
+function gitlabSetup(o: Omit<KitPart, "dir">, cmd: string): { image: string; entrypoint?: boolean; tags?: string[]; setup: string[] } {
+  const stack = o.stack ?? "node";
+  const apt = (pkgs: string) => `apt-get update -qq && apt-get install -y -qq ${pkgs} > /dev/null`;
+  switch (stack) {
+    case "node": {
+      if (o.packageManager === "bun") return { image: "oven/bun:1", setup: ["bun install --frozen-lockfile"] };
+      const install = o.noLockfile ? "npm install" : { pnpm: "pnpm install --frozen-lockfile", npm: "npm ci", yarn: "yarn install --frozen-lockfile", bun: "" }[o.packageManager];
+      const pm = o.packageManager === "pnpm" ? [o.pinnedPackageManager ? "npm install -g corepack && corepack enable" : "npm install -g pnpm@10"] : o.packageManager === "yarn" && o.pinnedPackageManager ? ["npm install -g corepack && corepack enable"] : [];
+      return { image: `node:${o.nodeVersion}`, setup: [...pm, install] };
+    }
+    case "python":
+      return { image: `python:${o.pythonVersion ?? "3.12"}`, setup: [o.installCommand ?? "pip install -e ."] };
+    case "go":
+      return { image: /golangci-lint/.test(cmd) ? "golangci/golangci-lint:latest" : "golang:latest", setup: [] };
+    case "rust":
+      return { image: "rust:latest", setup: ["rustup component add clippy"] };
+    case "java": {
+      const v = o.javaVersion ?? "21";
+      if (o.android) return { image: "ghcr.io/cirruslabs/android-sdk:35", setup: [] };
+      if (o.javaBuild === "gradle") return { image: /\.\/gradlew/.test(cmd) ? `eclipse-temurin:${v}` : `gradle:jdk${v}`, setup: [] };
+      return { image: /\.\/mvnw/.test(cmd) ? `eclipse-temurin:${v}` : `maven:3-eclipse-temurin-${v}`, setup: [] };
+    }
+    case "dotnet":
+      return { image: `mcr.microsoft.com/dotnet/sdk:${(o.dotnetVersion ?? "8.0.x").replace(/\.x$/, "")}`, setup: [o.installCommand ?? "dotnet restore"] };
+    case "ruby":
+      return { image: `ruby:${o.rubyVersion ?? "3.3"}`, setup: ["bundle install"] };
+    case "php":
+      return {
+        image: `php:${o.phpVersion ?? "8.3"}-cli`,
+        setup: [apt("git unzip"), "curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer", o.installCommand ?? "composer install --no-interaction --prefer-dist --no-progress"],
+      };
+    case "cpp":
+      return { image: "gcc:latest", setup: /cmake/.test(cmd) ? [apt("cmake")] : [] };
+    case "dart":
+      return { image: o.flutter ? "ghcr.io/cirruslabs/flutter:stable" : "dart:stable", setup: [o.installCommand ?? "dart pub get"] };
+    case "swift":
+      // Xcode 는 GitLab 의 macOS 러너 (gitlab.com Premium 이상, 사내 GitLab 은 macOS 러너를 따로 등록)
+      if (o.runner === "macos-latest") return { image: "", tags: ["saas-macos-medium-m1"], setup: [] };
+      return { image: /swiftlint/.test(cmd) ? "ghcr.io/realm/swiftlint:latest" : "swift:latest", setup: [] };
+    case "deno":
+      return { image: "denoland/deno:latest", setup: o.installCommand ? [o.installCommand] : [] };
+    case "terraform":
+      return {
+        image: `hashicorp/terraform:${o.terraformVersion || "latest"}`,
+        entrypoint: true,
+        setup: /tflint/.test(cmd)
+          ? ["wget -qO /tmp/tflint.zip https://github.com/terraform-linters/tflint/releases/latest/download/tflint_linux_amd64.zip && unzip -qo /tmp/tflint.zip -d /usr/local/bin"]
+          : [],
+      };
+  }
+}
+
+/** .gitlab-ci.yml: MR 마다 타입 검사·린트·시험을 따로 (폴더별 검사·Dockerfile 린트 포함) */
+export function gitlabCi(o: KitOptions): string {
+  const s = (v: string) => JSON.stringify(v);
+  const job = (p: Omit<KitPart, "dir">, dir: string, id: string, name: string, cmd: string, env: Record<string, string> = {}) => {
+    if (!cmd) return [];
+    const g = gitlabSetup(p, cmd);
+    const vars = Object.entries(env);
+    return [
+      "",
+      `${dir ? `${dir.replace(/[^A-Za-z0-9_-]/g, "-")}-` : ""}${id}:`,
+      `  # ${dir ? `${dir} ` : ""}${name}`,
+      ...(g.image ? (g.entrypoint ? [`  image:`, `    name: ${s(g.image)}`, `    entrypoint: [""]`] : [`  image: ${s(g.image)}`]) : []),
+      ...(g.tags ? ["  tags:", ...g.tags.map((t) => `    - ${t}`)] : []),
+      `  timeout: ${p.runner === "macos-latest" || p.android ? 40 : 20} minutes`,
+      ...(vars.length ? ["  variables:", ...vars.map(([k, v]) => `    ${k}: ${s(v)}`)] : []),
+      ...(dir || g.setup.length ? ["  before_script:", ...(dir ? [`    - cd ${s(dir)}`] : []), ...g.setup.map((x) => `    - ${s(x)}`)] : []),
+      "  script:",
+      `    - ${s(cmd)}`,
+    ];
+  };
+  const three = (p: Omit<KitPart, "dir">, dir = "") => [
+    ...job(p, dir, "typecheck", "타입 검사", p.checkCommand, (p.stack ?? "node") === "node" ? { NODE_OPTIONS: "--max-old-space-size=4096" } : {}),
+    ...job(p, dir, "lint", "린트", p.lintCommand),
+    ...job(p, dir, "test", "시험", p.testCommand, { TZ: o.timezone }),
+  ];
+  const docker = o.dockerfiles?.length
+    ? [
+        "",
+        "dockerfile-lint:",
+        "  # Dockerfile 린트 (오류만 실패, 경고는 표시만)",
+        "  image: hadolint/hadolint:latest-debian",
+        "  timeout: 10 minutes",
+        "  script:",
+        ...o.dockerfiles.map((f) => `    - ${s(`hadolint --failure-threshold error ${f}`)}`),
+      ]
+    : [];
+  const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker];
+  return [
+    `# ${KIT_MARK}가 넣은 CI. MR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).`,
+    "# 명령은 .claude/kit.json 과 같게 두세요. 같은 MR 에 새 커밋이 오면 앞의 파이프라인은 멈춥니다.",
+    "workflow:",
+    "  auto_cancel:",
+    "    on_new_commit: interruptible",
+    "  rules:",
+    '    - if: $CI_PIPELINE_SOURCE == "merge_request_event"',
+    '    - if: $CI_PIPELINE_SOURCE == "web"',
+    "",
+    "default:",
+    "  interruptible: true",
+    ...(jobs.length ? jobs : ["", "noop:", "  script:", `    - ${s("echo .claude/kit.json 에 검사 명령을 적고 이 파일을 다시 만드세요")}`]),
+    "",
+  ].join("\n");
+}
+
 const CLAUDE_IMPORT = "@.claude/KIT.md";
 const ATTR = ["# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf"];
 
 /** 넣을 파일 목록 */
-export function plan(o: KitOptions, read: Read, list: List = noList): PlannedFile[] {
+export function plan(o: KitOptions, read: Read, list: List = noList, host: Host = "github"): PlannedFile[] {
   const out: PlannedFile[] = [];
   const put = (path: string, text: string, extra: Partial<PlannedFile> = {}) => {
     const cur = read(path);
@@ -769,14 +895,22 @@ export function plan(o: KitOptions, read: Read, list: List = noList): PlannedFil
       });
     }
   }
-  if (has("ci")) {
+  if (has("ci") && host === "gitlab") {
+    const p = ".gitlab-ci.yml";
+    if (otherGitlabCi(read)) out.push({ path: p, text: read(p)!, action: "skip", note: "이미 다른 .gitlab-ci.yml 이 있어 건드리지 않습니다. 키트 검사를 쓰려면 그 파일에 같은 일을 더하세요" });
+    else put(p, gitlabCi(o));
+  } else if (has("ci")) {
     const p = ".github/workflows/ci.yml";
     const cur = read(p);
     const others = otherWorkflows(read, list).filter((n) => n !== "ci.yml");
     if (cur !== null && !cur.includes("Control Plane 키트")) out.push({ path: p, text: cur, action: "skip", note: "이미 다른 ci.yml 이 있어 건드리지 않습니다" });
     else put(p, ciWorkflow(o), others.length ? { note: `다른 워크플로(${others.join(", ")})가 이미 있어 같은 검사가 두 번 돌 수 있습니다. 겹치면 하나를 끄세요` } : {});
   }
-  if (has("pr")) {
+  if (has("pr") && host === "gitlab") {
+    own(".gitlab/merge_request_templates/Default.md", FILES[".github/pull_request_template.md"]!);
+    // GitLab 은 CODEOWNERS 를 루트·docs/·.gitlab/ 순서로 찾고 처음 것만 쓴다
+    if (["CODEOWNERS", "docs/CODEOWNERS", ".gitlab/CODEOWNERS"].every((f) => read(f) === null)) put(".gitlab/CODEOWNERS", FILES[".github/CODEOWNERS"]!.replace("/.github/", "/.gitlab/"));
+  } else if (has("pr")) {
     own(".github/pull_request_template.md", FILES[".github/pull_request_template.md"]!);
     if (read(".github/CODEOWNERS") === null) put(".github/CODEOWNERS", FILES[".github/CODEOWNERS"]!);
   }
