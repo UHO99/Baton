@@ -1,7 +1,7 @@
 import { can, canViewLogs, type TicketStatus } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { AGENT_LABEL, client, type Member, type Project, type Spec, type Ticket, type TicketSpec } from "./api";
+import { AGENT_LABEL, ApiError, client, type Member, type Project, type Spec, type Ticket, type TicketSpec } from "./api";
 import { ReportView } from "./Reports";
 import { Submissions } from "./Submissions";
 import { TicketTimeline } from "./TicketTimeline";
@@ -173,7 +173,15 @@ function TicketPanelBody({
       setEditing(false);
       refresh();
     },
-    onError,
+    onError: (e: Error) => {
+      // 그새 다른 사람이 고쳤다: 최신 버전을 불러오고, 쓰던 글은 그대로 둔다
+      if (e instanceof ApiError && e.status === 409) {
+        void qc.invalidateQueries({ queryKey: ["ticket", ticketId] });
+        onError(new Error("그새 다른 사람이 이 티켓 내용을 고쳤습니다. 쓰던 글은 그대로 두었습니다. 다시 «저장»하면 지금 글로 덮어쓰고, «취소»하면 바뀐 내용을 봅니다"));
+        return;
+      }
+      onError(e);
+    },
   });
   // 기획서 연결 후보: 팀장이 고치는 중일 때만 읽는다
   const specList = useQuery({ queryKey: ["specs", project.id, me.userId], queryFn: () => api.specs(project.id), enabled: editing && me.role === "lead" });
@@ -317,7 +325,8 @@ function TicketPanelBody({
       {t.assigneeId === me.userId && (t.status === "assigned" || t.status === "in_progress") && <WorkGuide ticket={t} spec={spec ?? null} host={hostLabel} />}
       {editing ? (
         <ContentForm
-          key={`${t.id}:${t.version}`}
+          // 다른 사람이 티켓을 바꿔(상태·담당자·AI 이력) 다시 불러와도 쓰던 글이 지워지지 않게 티켓 번호에만 묶는다
+          key={t.id}
           ticket={t}
           specs={me.role === "lead" ? (specList.data ?? []) : null}
           saving={edit.isPending}
@@ -326,7 +335,7 @@ function TicketPanelBody({
         />
       ) : (
         <>
-          {t.description && <p className="ticket-desc">{t.description}</p>}
+          {t.description && <p className="ticket-desc">{linkify(t.description)}</p>}
           {t.acceptanceCriteria.length > 0 && (
             <>
               <h4>완료 조건</h4>
@@ -632,6 +641,19 @@ function BranchHealth(props: {
 }
 
 /** 티켓을 만든 기획서 원문. 길면 접어 두고 펼쳐 본다 */
+/** 설명 속 주소(원본 이슈 링크 등)는 눌러서 연다 */
+function linkify(text: string) {
+  return text.split(/(https?:\/\/[^\s<>"')\]]+)/g).map((part, i) =>
+    i % 2 ? (
+      <a key={i} href={part} target="_blank" rel="noreferrer">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 /** 티켓 내용 고치기: 제목·설명·완료 조건(한 줄에 하나). 팀장이면 기획서 연결도 */
 function ContentForm({
   ticket: t,

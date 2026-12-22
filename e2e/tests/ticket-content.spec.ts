@@ -17,7 +17,9 @@ test("서랍에서 티켓 내용을 고치고 기획서를 연결하면, 하위 
   const specTitle = `배지 기획 ${stamp}`;
   expect((await request.post(`${API}/projects/${P}/specs`, { headers: h(planner), data: { title: specTitle, body: "## 배지\n상태 배지는 대기·진행·막힘·끝 4가지" } })).status()).toBe(201);
   const title = `상태 배지 확인 ${stamp}`;
-  expect((await request.post(`${API}/projects/${P}/tickets`, { headers: h(lead), data: { title, topics: [] } })).status()).toBe(201);
+  const created = await request.post(`${API}/projects/${P}/tickets`, { headers: h(lead), data: { title, topics: [] } });
+  expect(created.status()).toBe(201);
+  const tk = await created.json();
   await page.reload();
 
   await page.getByRole("button", { name: title }).click();
@@ -28,6 +30,11 @@ test("서랍에서 티켓 내용을 고치고 기획서를 연결하면, 하위 
   await form.getByLabel("설명").fill("Herdr 탭 상태를 티켓 배지로 보인다");
   await form.getByLabel("완료 조건 (한 줄에 하나)").fill("배지 4종이 보인다\n새로 고침 없이 바뀐다");
   await form.getByLabel("기획서 연결").selectOption({ label: specTitle });
+  // 쓰는 도중에 다른 곳에서 티켓이 바뀌어(화면이 다시 불러와도) 쓰던 글은 남는다
+  await request.patch(`${API}/projects/${P}/tickets/${tk.id}/status`, { headers: h(lead), data: { status: "on_hold", version: tk.version } });
+  await page.waitForTimeout(2500);
+  await expect(drawer).toContainText("보류");
+  await expect(form.getByLabel("설명")).toHaveValue("Herdr 탭 상태를 티켓 배지로 보인다");
   await form.getByRole("button", { name: "저장" }).click();
 
   await expect(form).toHaveCount(0);

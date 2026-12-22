@@ -173,6 +173,8 @@ describe("GitHub 이슈", () => {
     const t = await ticketOf(k1.key);
     expect(t).toMatchObject({ status: "assigned", assigneeId: DEV, priority: "high", topics: ["결제>환불"], acceptanceCriteria: ["사유 5종", "기타는 직접 입력"] });
     expect(t.description).toContain("환불할 때 사유를 고른다");
+    // 완료 조건으로 옮긴 체크 목록은 설명에 다시 넣지 않는다
+    expect(t.description).not.toContain("[ ]");
     expect(t.description).toContain(`원본: GitHub ${FULL} #1 - https://github.com/${FULL}/issues/1`);
     expect(t.description).toContain("라벨: priority: high, frontend");
     const t4 = await ticketOf(r.json.created.find((c: any) => c.title === "모르는 사람이 맡은 이슈").key);

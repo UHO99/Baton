@@ -139,6 +139,24 @@ describe("실시간 갱신", () => {
     expect(after.dev.unread).toBe(before.dev);
   });
 
+  it("팀장이 내 티켓 내용을 고치거나 기획서를 이으면 담당자에게 알림. 담당자가 직접 고친 것은 알리지 않는다", async () => {
+    const t = (await call(LEAD, "POST", `/projects/${P}/tickets`, { title: "내용 알림" })).json;
+    const a = (await call(LEAD, "POST", `/projects/${P}/tickets/${t.id}/assign`, { assigneeId: DEV })).json;
+    await rt.tick();
+    const before = (await call(DEV, "GET", `/projects/${P}/notifications`)).json.unread;
+    const e1 = (await call(DEV, "PATCH", `/projects/${P}/tickets/${t.id}`, { description: "내가 고침", version: a.version })).json;
+    await rt.tick();
+    expect((await call(DEV, "GET", `/projects/${P}/notifications`)).json.unread).toBe(before);
+    const spec = (await call(PLANNER, "POST", `/projects/${P}/specs`, { title: "알림 기획", body: "본문" })).json;
+    const e2 = (await call(LEAD, "PATCH", `/projects/${P}/tickets/${t.id}`, { acceptanceCriteria: ["하나"], version: e1.version })).json;
+    await call(LEAD, "PATCH", `/projects/${P}/tickets/${t.id}`, { sourceSpecId: spec.id, version: e2.version });
+    await rt.tick();
+    await rt.tick();
+    const after = (await call(DEV, "GET", `/projects/${P}/notifications`)).json;
+    expect(after.unread).toBe(before + 2);
+    expect(after.items.slice(0, 2).map((i: any) => i.type).sort()).toEqual(["edited", "spec_linked"]);
+  });
+
   it("읽음 표시: 하나만, 또는 전부. 남의 알림은 건드리지 못한다", async () => {
     const mine = (await call(PLANNER, "GET", `/projects/${P}/notifications`)).json;
     expect(mine.unread).toBeGreaterThan(1);

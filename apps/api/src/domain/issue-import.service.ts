@@ -453,7 +453,9 @@ export class IssueImportService {
       const matched = matchTopics(i.labels, topics);
       const rest = i.labels.filter((l) => !matched.some((t) => t.toLowerCase() === l.toLowerCase()));
       const footer = [`원본: ${NAME[src.kind]} ${src.kind === "jira" ? "" : `${src.name} `}${i.ref} - ${i.url}`, rest.length ? `라벨: ${rest.join(", ")}` : ""].filter(Boolean).join("\n");
-      const description = `${cut(i.body.trim(), 19_000)}${i.body.trim() ? "\n\n---\n" : ""}${footer}`;
+      // 완료 조건으로 옮긴 체크 목록 줄은 본문에서 뺀다 (두 번 보이지 않게)
+      const body = (i.criteria.length ? i.body.replace(/^\s*[-*]\s+\[[ xX]\]\s+.+$\n?/gm, "") : i.body).replace(/\n{3,}/g, "\n\n").trim();
+      const description = `${cut(body, 19_000)}${body ? "\n\n" : ""}${footer}`;
       let t;
       try {
         t = await this.db.transaction(async (tx) => {

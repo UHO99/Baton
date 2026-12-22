@@ -35,6 +35,9 @@ const TO_ASSIGNEE = new Set([
   "deployed",
   "agent_blocked",
   "agent_done",
+  // 팀장이 내 티켓의 내용을 고치거나 기획서를 이으면 담당자가 알아야 한다 (자기가 고친 것은 알리지 않는다)
+  "edited",
+  "spec_linked",
 ]);
 
 /**
