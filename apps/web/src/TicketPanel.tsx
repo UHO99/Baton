@@ -322,7 +322,7 @@ function TicketPanelBody({
           )}
         </p>
       )}
-      {t.assigneeId === me.userId && (t.status === "assigned" || t.status === "in_progress") && <WorkGuide ticket={t} spec={spec ?? null} host={hostLabel} />}
+      {t.assigneeId === me.userId && (t.status === "assigned" || t.status === "in_progress") && <WorkGuide ticket={t} spec={spec ?? null} host={hostLabel} repo={github.isPending || gitlab.isPending || azure.isPending || bitbucket.isPending ? null : repoLinked} />}
       {editing ? (
         <ContentForm
           // 다른 사람이 티켓을 바꿔(상태·담당자·AI 이력) 다시 불러와도 쓰던 글이 지워지지 않게 티켓 번호에만 묶는다
@@ -756,7 +756,18 @@ function SpecSource({ spec }: { spec: TicketSpec }) {
 }
 
 /** 내가 맡은 티켓을 열면 맨 위에: 무엇을 먼저 보고 어떻게 시작하는지 */
-function WorkGuide({ ticket: t, spec, host }: { ticket: Ticket & { acceptanceCriteria: string[] }; spec: TicketSpec | null; host: string }) {
+function WorkGuide({
+  ticket: t,
+  spec,
+  host,
+  repo,
+}: {
+  ticket: Ticket & { acceptanceCriteria: string[] };
+  spec: TicketSpec | null;
+  host: string;
+  /** 저장소가 연결됐는지 (불러오는 중이면 null) */
+  repo: boolean | null;
+}) {
   const [copied, setCopied] = useState(false);
   const cmd = `cplane start ${t.key}`;
   const readable = spec && !spec.hidden ? spec : null;
@@ -782,7 +793,9 @@ function WorkGuide({ ticket: t, spec, host }: { ticket: Ticket & { acceptanceCri
         ) : null}
         {t.acceptanceCriteria.length > 0 && <li>완료 조건 {t.acceptanceCriteria.length}개를 모두 채우면 끝입니다.</li>}
         <li>
-          {!t.branch ? (
+          {!t.branch && repo === false ? (
+            <>아직 이 프로젝트에 저장소가 연결되지 않아 브랜치를 만들 수 없습니다. 팀장에게 설정에서 저장소를 연결해 달라고 하세요.</>
+          ) : !t.branch ? (
             <>아래 {host} 칸에서 draft 브랜치를 만든 뒤 시작합니다.</>
           ) : window.cp ? (
             <>아래 «내 PC로 가져오기» 또는 «Herdr에서 작업 시작»으로 시작합니다.</>

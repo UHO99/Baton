@@ -56,6 +56,9 @@ export function taskList(md: string): string[] {
   return [...md.matchAll(/^\s*[-*]\s+\[[ xX]\]\s+(.+?)\s*$/gm)].map((m) => m[1]!).filter(Boolean);
 }
 
+/** 체크 목록 줄을 뺀 본문 (그 줄들은 완료 조건으로 옮긴다) */
+const withoutTasks = (md: string) => md.replace(/^\s*[-*]\s+\[[ xX]\]\s+.+$\n?/gm, "");
+
 const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
 /** Azure·Jira 가 주는 HTML → 읽을 수 있는 글 (목록은 - 로) */
 export function htmlToText(html: string | null | undefined): string {
@@ -419,7 +422,8 @@ export class IssueImportService {
           labels: i.labels,
           priority: i.priority,
           criteria: i.criteria.length,
-          excerpt: cut(i.body.replace(/\s+/g, " ").trim(), 160),
+          // 미리보기도 가져온 뒤 설명과 같게: 완료 조건으로 옮길 체크 목록 줄은 뺀다
+          excerpt: cut((i.criteria.length ? withoutTasks(i.body) : i.body).replace(/\s+/g, " ").trim(), 160),
           assignee: i.assignee?.[0] ?? null,
           assigneeMember: m ? { id: m.id, name: m.name } : null,
           importedAs: done.get(i.externalId) ?? null,
@@ -454,7 +458,7 @@ export class IssueImportService {
       const rest = i.labels.filter((l) => !matched.some((t) => t.toLowerCase() === l.toLowerCase()));
       const footer = [`원본: ${NAME[src.kind]} ${src.kind === "jira" ? "" : `${src.name} `}${i.ref} - ${i.url}`, rest.length ? `라벨: ${rest.join(", ")}` : ""].filter(Boolean).join("\n");
       // 완료 조건으로 옮긴 체크 목록 줄은 본문에서 뺀다 (두 번 보이지 않게)
-      const body = (i.criteria.length ? i.body.replace(/^\s*[-*]\s+\[[ xX]\]\s+.+$\n?/gm, "") : i.body).replace(/\n{3,}/g, "\n\n").trim();
+      const body = (i.criteria.length ? withoutTasks(i.body) : i.body).replace(/\n{3,}/g, "\n\n").trim();
       const description = `${cut(body, 19_000)}${body ? "\n\n" : ""}${footer}`;
       let t;
       try {

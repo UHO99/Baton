@@ -160,6 +160,8 @@ describe("GitHub 이슈", () => {
     const one = r.json.items.find((i: any) => i.ref === "#1");
     expect(one).toMatchObject({ externalId: `${FULL}#1`, title: "환불 사유 고르기", priority: "high", criteria: 2, assignee: "demo-dev", assigneeMember: { id: DEV, name: "개발자" }, importedAs: null });
     expect(r.json.items.find((i: any) => i.ref === "#4").assigneeMember).toBeNull();
+    // 미리보기에도 완료 조건으로 옮길 체크 목록 줄은 보이지 않는다
+    expect(one.excerpt).not.toContain("[ ]");
   });
 
   it("가져오면 제목·본문·완료 조건·토픽·우선순위가 옮겨지고, 담당자가 멤버면 할당된다. 다시 가져와도 하나만 생긴다", async () => {
