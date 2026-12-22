@@ -91,7 +91,7 @@ test("터미널: cmd 에서 명령이 돌고, «Claude 시작»이 안내서를 
   await panel.keyboard.type("echo cp-assist-%USERNAME:~0,0%ok\r");
   await expect.poll(termText, { timeout: 15_000 }).toContain("cp-assist-ok");
   await panel.getByRole("button", { name: "Claude 시작" }).click();
-  await expect.poll(termText, { timeout: 15_000 }).toMatch(/claude --append-system-prompt-file "[^"]*control-plane-assistant[^"]*terminal-[^"]+\.md"/);
+  await expect.poll(termText, { timeout: 15_000 }).toMatch(/claude --permission-mode manual --append-system-prompt-file "[^"]*control-plane-assistant[^"]*terminal-[^"]+\.md"/);
   // 실제 Claude Code 가 켜졌다 (처음 여는 폴더라 믿을지 묻는다)
   await expect.poll(termText, { timeout: 30_000 }).toMatch(/Trust this folder|Claude Code/);
   if (SHOTS) await shoot("assistant-terminal");

@@ -193,8 +193,11 @@ export function shellCommand(platform: NodeJS.Platform, env: NodeJS.ProcessEnv):
   return { file: env.SHELL || "/bin/bash", args: ["-l"] };
 }
 
-/** 터미널의 셸에 쳐 넣을 Claude 시작 줄 (경로는 앱이 만든 임시 파일) */
+/**
+ * 터미널의 셸에 쳐 넣을 Claude 시작 줄 (경로는 앱이 만든 임시 파일).
+ * 권한은 manual(= 예전 이름 default): 사용자 설정이 auto 여도 파일 수정·명령 실행 전에 매번 묻는다
+ */
 export function claudeStartLine(platform: NodeJS.Platform, promptFile: string): string {
   const q = platform === "win32" ? `"${promptFile.replace(/"/g, "")}"` : `'${promptFile.replace(/'/g, "'\\''")}'`;
-  return `claude --append-system-prompt-file ${q}${platform === "win32" ? "\r" : "\n"}`;
+  return `claude --permission-mode manual --append-system-prompt-file ${q}${platform === "win32" ? "\r" : "\n"}`;
 }

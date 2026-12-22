@@ -65,8 +65,8 @@ describe("터미널", () => {
     expect(shellCommand("win32", {})).toEqual({ file: "cmd.exe", args: [] });
     expect(shellCommand("linux", { SHELL: "/bin/zsh" })).toEqual({ file: "/bin/zsh", args: ["-l"] });
   });
-  it("Claude 시작 줄: 경로를 따옴표로 감싸 공백이 있어도 된다", () => {
-    expect(claudeStartLine("win32", "C:\\Users\\A B\\p.md")).toBe('claude --append-system-prompt-file "C:\\Users\\A B\\p.md"\r');
-    expect(claudeStartLine("linux", "/tmp/it's.md")).toBe("claude --append-system-prompt-file '/tmp/it'\\''s.md'\n");
+  it("Claude 시작 줄: 매번 묻는 권한(manual)으로, 경로를 따옴표로 감싸 공백이 있어도 된다", () => {
+    expect(claudeStartLine("win32", "C:\\Users\\A B\\p.md")).toBe('claude --permission-mode manual --append-system-prompt-file "C:\\Users\\A B\\p.md"\r');
+    expect(claudeStartLine("linux", "/tmp/it's.md")).toBe("claude --permission-mode manual --append-system-prompt-file '/tmp/it'\\''s.md'\n");
   });
 });
