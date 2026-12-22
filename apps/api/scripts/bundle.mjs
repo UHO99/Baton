@@ -73,8 +73,10 @@ for (const f of ["db-pipeline-workflow.yml", "db-pipeline-gitlab.yml", "db-pipel
 }
 
 // 4) CI 에서 내려받는 cplane 한 파일
+// 늘 새로 빌드한다: 예전 dist 가 남아 있으면 오래된 CLI 가 묶음에 들어간다 (CLI 를 고쳐도 반영되지 않던 문제)
 const cplane = join(root, "apps", "cli", "dist", "cplane.cjs");
-if (!existsSync(cplane)) execFileSync("pnpm", ["--filter", "@cp/cli", "build"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+execFileSync("pnpm", ["--filter", "@cp/cli", "build"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+if (!existsSync(cplane)) throw new Error("cplane.cjs 를 만들지 못했습니다 (apps/cli 빌드를 확인하세요)");
 cpSync(cplane, join(out, "cplane.cjs"));
 
 // 5) 웹 화면: 화면을 내보낸 서버를 부르도록 (VITE_API_URL=same-origin)
