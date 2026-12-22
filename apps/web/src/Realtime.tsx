@@ -136,9 +136,31 @@ export function Bell({ project, me, onOpen }: { project: Project; me: Member; on
     onSuccess: (d) => qc.setQueryData(["notifications", project.id, me.userId], d),
   });
   const unread = list.data?.unread ?? 0;
+  const wrap = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  // 열린 동안: Esc 나 바깥을 누르면 닫는다 (Esc 는 알림 버튼으로 초점을 돌려준다)
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      btn.current?.focus();
+    };
+    const onDown = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("mousedown", onDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("mousedown", onDown, true);
+    };
+  }, [open]);
   return (
-    <div className="bell">
+    <div className="bell" ref={wrap}>
       <button
+        ref={btn}
         aria-label={`알림 ${unread}개 안 읽음`}
         aria-expanded={open}
         onClick={() => {

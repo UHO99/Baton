@@ -31,7 +31,8 @@
   --fg: #e6e7ea;
   --fg-2: #b6b8be;
   --muted: #8b8e96;       /* 보조 글자 */
-  --dim: #5f626a;         /* 자리 표시·빈 상태 */
+  --fg-3: var(--muted);   /* 옛 이름 (키트 칩) */
+  --dim: #7e818a;         /* 자리 표시·빈 상태 (바탕·카드 위 4.5:1 이상, WCAG AA) */
 
   /* 강조·주 단추 */
   --accent: #76a8ff;                    /* Herdr 강조 파랑 (상태 점·링크·초점) */
@@ -149,6 +150,9 @@ button.link {
   font-weight: inherit; text-align: left; color: var(--accent); white-space: normal; justify-content: flex-start;
 }
 button.link:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 2px; }
+/* 글자 단추는 낮아서(16~19px) 누르기 어렵다: 보이는 모양은 그대로, 누르는 곳만 위아래 4px 넓힌다 (WCAG 2.5.8, 24px) */
+button.link { position: relative; }
+button.link::after { content: ""; position: absolute; inset: -4px -2px; }
 .hint button.link, p button.link, .row button.link, label button.link { display: inline; margin: 0 0 0 4px; }
 
 /* 작은 단추가 모이는 자리 */
@@ -743,6 +747,8 @@ ul.changes li.column_changed, ul.changes li.enum_changed { color: var(--yellow);
 .mm-legend-item.st-on_hold::before { background: #c48a1e; }
 .erd-bar-push { flex: 1; }
 .react-flow__minimap { border-radius: 8px; border: 1px solid var(--line); overflow: hidden; }
+/* 오른쪽 아래의 도우미 «?» 단추(.fab, 아래 20px + 44px)에 가리지 않게 캔버스의 오른쪽 아래 패널(확대·축소, 전체 보기)을 올린다 */
+.react-flow__panel.bottom.right { margin-bottom: 72px; }
 .react-flow__node.draggable .mm-ticket { cursor: grab; }
 
 /* ───────────── 18. 티켓 타임라인 ───────────── */
@@ -1089,7 +1095,7 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 
 /* 프로젝트: 사이드바 + 버튼, 설정 카드 */
 .side-head-row { display: flex; align-items: center; justify-content: space-between; }
-.side-add { width: 22px; height: 22px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); border-radius: 6px; }
+.side-add { width: 24px; height: 24px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); border-radius: 6px; }
 .side-add:hover { background: var(--surface); color: var(--fg); }
 .side-add svg { width: 14px; height: 14px; }
 .proj-form { display: grid; grid-template-columns: 140px minmax(200px, 360px) max-content; gap: 12px; align-items: end; justify-content: start; }
