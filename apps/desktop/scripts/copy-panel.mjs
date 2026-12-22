@@ -16,6 +16,8 @@ mkdirSync(join(out, "vendor"), { recursive: true });
 cpSync(join(desktop, "assistant"), out, { recursive: true });
 const xterm = dirname(require.resolve("@xterm/xterm/package.json"));
 const fit = dirname(require.resolve("@xterm/addon-fit/package.json"));
+const links = dirname(require.resolve("@xterm/addon-web-links/package.json"));
 cpSync(join(xterm, "lib", "xterm.js"), join(out, "vendor", "xterm.js"));
 cpSync(join(xterm, "css", "xterm.css"), join(out, "vendor", "xterm.css"));
 cpSync(join(fit, "lib", "addon-fit.js"), join(out, "vendor", "addon-fit.js"));
+cpSync(join(links, "lib", "addon-web-links.js"), join(out, "vendor", "addon-web-links.js"));

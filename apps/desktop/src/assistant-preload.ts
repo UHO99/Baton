@@ -11,7 +11,8 @@ contextBridge.exposeInMainWorld("assistant", {
   info: () => ipcRenderer.invoke("assistant:info"),
   onInfo: (cb: (info: unknown) => void) => on("assistant:info", cb),
   hide: () => ipcRenderer.invoke("assistant:hide"),
-  size: (big: boolean) => ipcRenderer.invoke("assistant:size", big),
+  /** big: 크게 보기, wide: 터미널 탭의 넓은 폭 */
+  size: (s: { big: boolean; wide: boolean }) => ipcRenderer.invoke("assistant:size", s),
   term: {
     available: () => ipcRenderer.invoke("assistant:term:available"),
     open: (cols: number, rows: number) => ipcRenderer.invoke("assistant:term:open", cols, rows),

@@ -58,7 +58,7 @@ test("묶은 앱: 처음 실행하면 서버 주소를 묻고, 연결하면 웹 
         icon: fs.existsSync(path.join(app.getAppPath(), "assets", "icon.ico")),
         // 도우미: 사용 안내서·로컬 패널 화면·xterm·패널 preload
         guide: fs.existsSync(path.join(process.resourcesPath, "guide", "guide.md")),
-        panel: ["assistant/index.html", "assistant/panel.js", "assistant/vendor/xterm.js", "assistant/vendor/addon-fit.js", "assistant-preload.js"].every((f) =>
+        panel: ["assistant/index.html", "assistant/panel.js", "assistant/vendor/xterm.js", "assistant/vendor/addon-fit.js", "assistant/vendor/addon-web-links.js", "assistant-preload.js"].every((f) =>
           fs.existsSync(path.join(app.getAppPath(), f)),
         ),
       };

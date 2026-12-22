@@ -46,7 +46,11 @@ interface ChatProc {
   timer?: NodeJS.Timeout;
 }
 
-const PANEL = { width: 560, height: 520, margin: 16, bottom: 84, top: 56 };
+/**
+ * 패널 크기. 보이는 상자 둘레에 그림자 자리(shadow)를 두고 그 자리는 투명하게 그린다 (panel.css body 여백과 같은 값).
+ * 터미널 탭은 Claude Code 가 80칸 넘게 쓰도록 넓게(wide)
+ */
+const PANEL = { width: 560, wide: 760, height: 520, margin: 16, bottom: 84, top: 56, shadow: 14 };
 const clampDim = (n: unknown, lo: number, hi: number, d: number) => (typeof n === "number" && Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.floor(n))) : d);
 const promptDir = () => join(tmpdir(), "control-plane-assistant");
 
@@ -55,6 +59,7 @@ export function setupAssistant(deps: AssistantDeps) {
   let host: BrowserWindow | null = null;
   let visible = false;
   let big = false;
+  let wide = false;
   let info: AssistantInfo = {};
   let term: Pty | null = null;
   let chat: ChatProc | null = null;
@@ -87,9 +92,10 @@ export function setupAssistant(deps: AssistantDeps) {
   const layout = () => {
     if (!view || !host || host.isDestroyed()) return;
     const [w, h] = host.getContentSize() as [number, number];
-    const width = Math.max(320, Math.min(big ? Math.round(w * 0.62) : PANEL.width, w - PANEL.margin * 2));
+    const width = Math.max(320, Math.min(big ? Math.round(w * 0.62) : wide ? PANEL.wide : PANEL.width, w - PANEL.margin * 2));
     const height = Math.max(240, Math.min(big ? h - PANEL.top - PANEL.bottom : PANEL.height, h - PANEL.top - PANEL.bottom));
-    view.setBounds({ x: w - width - PANEL.margin, y: h - height - PANEL.bottom, width, height });
+    const s = PANEL.shadow;
+    view.setBounds({ x: w - width - PANEL.margin - s, y: h - height - PANEL.bottom - s, width: width + s * 2, height: height + s * 2 });
   };
 
   const stopTerm = () => {
@@ -118,7 +124,8 @@ export function setupAssistant(deps: AssistantDeps) {
     view = new WebContentsView({
       webPreferences: { preload: join(__dirname, "assistant-preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
-    view.setBackgroundColor("#111215");
+    // 투명: 둥근 모서리와 그림자는 panel.css 가 그린다
+    view.setBackgroundColor("#00000000");
     const wc = view.webContents;
     // 로컬 화면 밖으로는 가지 않는다. 링크는 기본 브라우저로
     wc.on("will-navigate", (e, url) => {
@@ -170,11 +177,13 @@ export function setupAssistant(deps: AssistantDeps) {
     setVisible(false);
     return { visible };
   });
-  ipcMain.handle("assistant:size", (e, wantBig: unknown) => {
+  ipcMain.handle("assistant:size", (e, want: unknown) => {
     assertPanel(e);
-    big = wantBig === true;
+    const o = (want && typeof want === "object" ? want : {}) as { big?: unknown; wide?: unknown };
+    big = o.big === true;
+    wide = o.wide === true;
     layout();
-    return { big };
+    return { big, wide };
   });
   ipcMain.handle("assistant:info", (e) => {
     assertPanel(e);

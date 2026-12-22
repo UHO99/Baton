@@ -69,8 +69,11 @@ test("도우미 열기: 로컬 패널이 뜨고, 웹 화면과 패널의 함수�
 });
 
 test("터미널: cmd 에서 명령이 돌고, «Claude 시작»이 안내서를 덧붙인 시작 줄을 넣는다", async () => {
+  // 채팅 폭(560 + 그림자 자리 14×2) → 터미널 탭은 넓게(760 + 28): Claude Code 가 80칸 넘게 쓴다
+  expect(await panel.evaluate(() => window.innerWidth)).toBe(588);
   await panel.getByRole("tab", { name: "터미널" }).click();
   await expect(panel.locator("#cwd")).toHaveText(workspace);
+  await expect.poll(() => panel.evaluate(() => window.innerWidth)).toBe(788);
   await panel.locator(".xterm").click();
   await panel.keyboard.type("echo cp-assist-%USERNAME:~0,0%ok\r");
   await expect.poll(termText, { timeout: 15_000 }).toContain("cp-assist-ok");

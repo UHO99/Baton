@@ -1,14 +1,29 @@
 /* 웹 화면(styles.css)의 다크 테마 값을 그대로 쓴다 */
 :root {
-  --canvas: #111215; --surface: #17181b; --raised: #1e1f23; --field: #0c0d0f; --hover: #212226;
-  --line: #222327; --fg: #e6e7ea; --muted: #8b8e96; --dim: #5f626a; --accent: #76a8ff; --red: #f07178;
-  --solid: #e6e7ea; --solid-fg: #111214; --claude: #d97757;
+  --chrome: #0d0e10; --canvas: #111215; --surface: #17181b; --raised: #1e1f23; --popover: #25272b; --field: #0c0d0f; --hover: #212226;
+  --line: #222327; --line-2: #303237; --fg: #e6e7ea; --muted: #8b8e96; --dim: #5f626a; --accent: #76a8ff; --red: #f07178;
+  --solid: #e6e7ea; --solid-fg: #111214; --claude: #d97757; --term: #0f1013;
   --sans: "Pretendard Variable", Pretendard, "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  /* 그림자 자리: assistant-panel.ts PANEL.shadow 와 같은 값 */
+  --shadow-gap: 14px;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { display: flex; flex-direction: column; background: var(--canvas); color: var(--fg); font: 13px/1.55 var(--sans); border: 1px solid #34363b; border-radius: 10px; overflow: hidden; }
+/* 창은 투명하고, 안쪽 상자(.frame)가 둥근 모서리와 그림자를 그린다 */
+body { background: transparent; padding: var(--shadow-gap); color: var(--fg); font: 13px/1.55 var(--sans); }
+.frame { height: 100%; display: flex; flex-direction: column; background: var(--canvas); border: 1px solid #34363b; border-radius: 12px; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 8px 12px -6px rgba(0, 0, 0, .7); }
+
+/* 스크롤바: 화살표 없는 얇은 둥근 막대. 평소엔 어둡게, 마우스를 올리면 조금 밝게 (웹 화면과 같은 색).
+   표준 scrollbar-color 를 쓰면 Windows 에서 위아래 화살표가 붙어서 -webkit- 방식으로 그린다 */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a2c31; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; min-height: 32px; }
+:hover::-webkit-scrollbar-thumb { background-color: #3a3c42; }
+::-webkit-scrollbar-thumb:hover { background-color: #4a4c53; }
+
 button { font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 button:hover { background: var(--hover); }
 button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -17,14 +32,18 @@ button:disabled { opacity: .5; cursor: default; }
 .solid:hover { background: #fff; }
 .ghost { background: transparent; }
 .icon { background: transparent; border: 0; padding: 2px 6px; color: var(--muted); }
+.icon:hover { color: var(--fg); }
 header { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
 [role="tablist"] { display: flex; gap: 2px; }
 [role="tab"] { background: transparent; border: 0; color: var(--muted); padding: 4px 10px; }
+[role="tab"]:hover { color: var(--fg); background: transparent; }
 [role="tab"][aria-selected="true"] { color: var(--fg); background: var(--raised); }
 .where { flex: 1; min-width: 0; color: var(--dim); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 section[hidden] { display: none; }
-.log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+
+/* ── 채팅 ── */
+.log { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .hello { color: var(--muted); }
 .hello b { color: var(--fg); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -43,10 +62,20 @@ section[hidden] { display: none; }
 @keyframes blink { 50% { opacity: 0; } }
 form { border-top: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 textarea { resize: none; width: 100%; background: var(--field); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
-.row, .bar { display: flex; align-items: center; gap: 8px; }
+.row { display: flex; align-items: center; gap: 8px; }
 .row .hint { flex: 1; }
 .hint { color: var(--dim); font-size: 11.5px; }
-.bar { padding: 6px 8px; border-bottom: 1px solid var(--line); }
-.bar .hint { flex: 1; text-align: right; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.term { flex: 1; min-height: 0; padding: 4px 0 4px 6px; background: #0f1013; }
+
+/* ── 터미널: 도구 줄과 터미널을 한 바탕(--term)으로, 선 하나로만 나눈다 ── */
+#pane-term { background: var(--term); }
+.bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.bar .hint { flex: 1; min-width: 0; text-align: right; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--mono); font-size: 11px; }
+.claude { display: inline-flex; align-items: center; gap: 7px; background: transparent; border-color: var(--line-2); padding: 3px 10px; font-size: 12px; }
+.claude:hover { background: var(--raised); border-color: rgba(217, 119, 87, .55); }
+.claude .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--claude); box-shadow: 0 0 0 3px rgba(217, 119, 87, .18); }
+.bar .ghost { font-size: 12px; padding: 3px 10px; }
+/* 글자가 테두리에 붙지 않게 사방 여백. 여백은 바깥 상자에 두어 xterm 이 칸 수를 정확히 잰다 */
+.term-wrap { flex: 1; min-height: 0; padding: 10px 6px 8px 12px; }
+.term { width: 100%; height: 100%; }
+.xterm .xterm-viewport { background-color: var(--term) !important; }
 .msg { margin: 12px; color: var(--muted); }

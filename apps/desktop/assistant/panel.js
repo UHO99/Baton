@@ -1,6 +1,6 @@
 // 도우미 패널 (앱에 들어 있는 로컬 화면). window.assistant 는 assistant-preload.ts 가 준다.
 // 답은 innerHTML 을 쓰지 않고 DOM 을 직접 만들어 그린다 (Claude 의 답에 HTML 이 섞여도 실행되지 않게).
-/* global Terminal, FitAddon */
+/* global Terminal, FitAddon, WebLinksAddon */
 "use strict";
 const api = window.assistant;
 const $ = (id) => document.getElementById(id);
@@ -15,6 +15,8 @@ function show(name) {
     tabs[k].setAttribute("aria-selected", String(k === name));
     panes[k].hidden = k !== name;
   }
+  // 터미널 탭은 Claude Code 가 80칸 넘게 쓰도록 넓게
+  void api.size({ big, wide: name === "term" }).then(fitSoon);
   if (name === "term") void openTerm();
   else $("q").focus();
 }
@@ -24,7 +26,7 @@ tabs.term.onclick = () => show("term");
 let big = false;
 $("big").onclick = async () => {
   big = !big;
-  await api.size(big);
+  await api.size({ big, wide: current === "term" });
   $("big").title = big ? "작게 보기" : "크게 보기";
   $("big").setAttribute("aria-label", $("big").title);
   fitSoon();
@@ -183,6 +185,30 @@ $("reset").onclick = async () => {
 };
 
 // ── 터미널 ──
+// 앱 색으로 맞춘 ANSI 16색 (styles.css: --green·--yellow·--red·--accent·--purple)
+const THEME = {
+  background: "#0f1013",
+  foreground: "#d9dade",
+  cursor: "#76a8ff",
+  cursorAccent: "#0f1013",
+  selectionBackground: "#76a8ff40",
+  black: "#1e1f23",
+  red: "#f07178",
+  green: "#5cc98a",
+  yellow: "#e3b341",
+  blue: "#76a8ff",
+  magenta: "#b392f0",
+  cyan: "#5ec4c8",
+  white: "#c9cbd0",
+  brightBlack: "#5f626a",
+  brightRed: "#ff8f95",
+  brightGreen: "#7ad9a1",
+  brightYellow: "#f0c860",
+  brightBlue: "#9cc0ff",
+  brightMagenta: "#c9adf7",
+  brightCyan: "#82d6d9",
+  brightWhite: "#f4f5f7",
+};
 let term = null;
 let fit = null;
 let opened = false;
@@ -209,9 +235,21 @@ async function openTerm() {
       termMsg("이 PC 에서 터미널 모듈을 불러오지 못했습니다. 앱을 다시 설치해 보세요.");
       return;
     }
-    term = new Terminal({ fontFamily: "Cascadia Mono, Consolas, monospace", fontSize: 13, cursorBlink: true, theme: { background: "#0f1013", foreground: "#e6e7ea", cursor: "#76a8ff", selectionBackground: "#76a8ff55" } });
+    term = new Terminal({
+      fontFamily: '"Cascadia Mono", Consolas, "Malgun Gothic", monospace',
+      fontSize: 13,
+      lineHeight: 1.2,
+      cursorBlink: true,
+      cursorStyle: "bar",
+      cursorWidth: 2,
+      cursorInactiveStyle: "outline",
+      scrollback: 5000,
+      theme: THEME,
+    });
     fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
+    // 주소를 누르면 기본 브라우저로 (창 열기는 main 이 막고 shell.openExternal 로 넘긴다)
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => window.open(uri)));
     term.open($("term"));
     // Windows 습관: Ctrl+V 붙여넣기, 고른 글이 있으면 Ctrl+C 복사 (없으면 중단)
     term.attachCustomKeyEventHandler((ev) => {
