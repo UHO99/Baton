@@ -34,7 +34,7 @@ test("팀장이 티켓을 맡기면 기획자 화면에 새로 고침 없이 카
 
   // 새로 고침 없이: 카드가 '할당됨' 칸에, 알림 토스트와 숫자
   await expect(page.locator("article", { hasText: title })).toBeVisible({ timeout: 10_000 });
-  const toast = page.locator(".toast");
+  const toast = page.locator(".toast:not(.leaving)");
   await expect(toast).toContainText(`${t.key}의 담당자로 지정했습니다`, { timeout: 10_000 });
   await expect(page.getByRole("button", { name: "알림 1개 안 읽음" })).toBeVisible();
 

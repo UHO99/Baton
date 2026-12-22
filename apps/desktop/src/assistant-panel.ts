@@ -146,12 +146,20 @@ export function setupAssistant(deps: AssistantDeps) {
     });
   };
 
+  let hideTimer: NodeJS.Timeout | undefined;
+  /** 보이기·숨기기. 패널 화면이 들어오고 나가는 움직임(panel.css)을 보이고, 숨길 때는 움직임이 끝난 뒤 숨긴다 */
   const setVisible = (on: boolean) => {
     visible = on;
-    if (view) view.setVisible(on);
+    clearTimeout(hideTimer);
     if (on) {
+      view?.setVisible(true);
       layout();
       view?.webContents.focus();
+      send("assistant:anim", "in");
+    } else if (view) {
+      send("assistant:anim", "out");
+      const v = view;
+      hideTimer = setTimeout(() => !visible && v.setVisible(false), info.motion === "reduce" ? 0 : 160);
     }
     tellHost();
   };

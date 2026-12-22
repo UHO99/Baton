@@ -17,6 +17,9 @@ describe("도우미 맥락 다듬기", () => {
     expect(sanitizeInfo({ view: "x".repeat(500) }).view).toHaveLength(40);
     expect(sanitizeInfo("문자열")).toEqual({});
     expect(sanitizeInfo({ ticket: { key: "", title: "빈 키" } })).toEqual({});
+    // 움직임 설정은 정해진 두 값만
+    expect(sanitizeInfo({ motion: "reduce" })).toEqual({ motion: "reduce" });
+    expect(sanitizeInfo({ motion: "fast" })).toEqual({});
   });
 
   it("한 줄 요약과 프롬프트에 지금 상황이 데이터로 들어간다", () => {

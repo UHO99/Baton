@@ -82,6 +82,14 @@
   --t-fast: 120ms;
   --t-med: 180ms;
   --t-slow: 240ms;
+  /* Mac 느낌 움직임: 들어올 때는 살짝 넘쳤다 자리 잡는 용수철, 나갈 때는 짧게 가속하며 사라진다.
+     용수철 = 감쇠 진동을 linear() 로 옮긴 값 (spring: 작은 것 3.8% 넘침 · soft: 큰 것 0.5% 넘침) */
+  --ease-spring: linear(0, 0.0645, 0.2113, 0.3873, 0.5591, 0.7082, 0.8269, 0.9144, 0.974, 1.0108, 1.0303, 1.0378, 1.0376, 1.033, 1.0265, 1.0197, 1.0136, 1.0085, 1.0046, 1.0019, 1.0001, 0.9991, 0.9986, 0.9985, 1);
+  --ease-spring-soft: linear(0, 0.0512, 0.1672, 0.3078, 0.4485, 0.5763, 0.6852, 0.7737, 0.8429, 0.8951, 0.9332, 0.9602, 0.9785, 0.9905, 0.9979, 1.0021, 1.0042, 1.005, 1.0049, 1.0044, 1.0037, 1.003, 1.0024, 1.0018, 1);
+  --ease-exit: cubic-bezier(.4, 0, 1, 1);
+  --t-pop: 300ms;   /* 작은 겹창이 들어올 때 (용수철이라 끝 100ms 는 거의 멈춰 있다) */
+  --t-sheet: 380ms; /* 서랍·가운데 창 */
+  --t-exit: 150ms;  /* 사라질 때 */
 }
 
 /* ───────────── 2. 바탕 ───────────── */
@@ -754,6 +762,9 @@ html[data-motion="reduce"] .loading::before { width: 100%; opacity: .5; backgrou
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes viewIn { from { opacity: 0; transform: translate3d(0, 4px, 0); } to { opacity: 1; transform: none; } }
 @keyframes popIn { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+/* 사라질 때 (exit.tsx 의 <Leave> 가 남긴 사본에 .leaving 을 붙인다) */
+@keyframes popOut { to { opacity: 0; transform: scale(.97); } }
+@keyframes toastOut { to { opacity: 0; transform: translate3d(0, 6px, 0) scale(.98); } }
 @keyframes rowFlash { to { background: var(--accent-bg); } }
 /* 시작하기의 "가기"로 온 카드: 잠깐 테두리를 밝힌다 */
 @keyframes cardFlash { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 30%, 70% { box-shadow: 0 0 0 2px var(--accent); } }
@@ -762,7 +773,7 @@ html[data-motion="reduce"] .loading::before { width: 100%; opacity: .5; backgrou
 @keyframes slideIn { from { opacity: 0; transform: translate3d(32px, 0, 0); } to { opacity: 1; transform: none; } }
 @keyframes slideOut { to { opacity: 0; transform: translate3d(32px, 0, 0); } }
 @keyframes fadeOut { to { opacity: 0; } }
-@keyframes toastIn { from { opacity: 0; transform: translate3d(0, 10px, 0); } to { opacity: 1; transform: none; } }
+@keyframes toastIn { from { opacity: 0; transform: translate3d(0, 14px, 0) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 50% { opacity: .3; } }
 
 /* 화면을 바꿀 때 본문만 한 번 */
@@ -772,32 +783,40 @@ html[data-motion="reduce"] .loading::before { width: 100%; opacity: .5; backgrou
    antd 값 그대로 = 패널 전체 폭만큼 오른쪽(translateX(100%))에서 들어오며 불투명도 .7 → 1, 0.3s ease. 닫을 때는 거꾸로 0.3s.
    움직이는 것은 늘 붙어 있는 바깥 틀(.panel-wrap). 안의 패널은 «불러오는 중 → 내용»으로 바뀌며 새로 붙기 때문에
    패널에 걸면 내용이 올 때 다시 움직인다. 틀이 fixed 라 transform 이 걸려도 안쪽 기준이 틀 자신이 되어 잘리지 않는다 */
-@keyframes drawerIn { from { transform: translate3d(100%, 0, 0); opacity: .7; } to { transform: none; opacity: 1; } }
-@keyframes drawerOut { from { transform: none; opacity: 1; } to { transform: translate3d(100%, 0, 0); opacity: .7; } }
-.panel-wrap { position: fixed; top: var(--header-h); right: 0; bottom: 0; z-index: 25; width: 440px; max-width: 100vw; animation: drawerIn .3s ease both; will-change: transform; }
+/* Mac 느낌: 들어올 때 용수철(살짝 넘쳤다 자리), 나갈 때 짧게 가속. 불투명도는 거의 그대로 둔다 */
+@keyframes drawerIn { from { transform: translate3d(100%, 0, 0); opacity: .9; } to { transform: none; opacity: 1; } }
+@keyframes drawerOut { from { transform: none; opacity: 1; } to { transform: translate3d(100%, 0, 0); opacity: .9; } }
+.panel-wrap { position: fixed; top: var(--header-h); right: 0; bottom: 0; z-index: 25; width: 440px; max-width: 100vw; animation: drawerIn var(--t-sheet) var(--ease-spring-soft) both; will-change: transform; }
 .panel-wrap > .panel { position: absolute; inset: 0; width: auto; z-index: auto; }
-.panel-wrap.closing { animation: drawerOut .3s ease both; pointer-events: none; }
+.panel-wrap.closing { animation: drawerOut 240ms var(--ease-exit) both; pointer-events: none; }
 /* 서랍은 머리말 아래에서 열린다. 머리말(제목·알림, 데스크톱은 창 버튼 띠)은 온 폭 그대로 두고,
    넓은 화면이면 그 아래 본문만 서랍 폭만큼 좁혀 가리지 않는다 (보드의 가려지던 열은 가로로 넘겨 본다).
    예전에는 머리말까지 좁아져 서랍 위가 빈 검은 띠가 되고 알림 버튼이 가운데로 밀렸다.
    좁은 화면(1100px 미만)은 본문이 너무 좁아져서 위에 겹친다 */
-.main-col > :not(.topbar) { transition: margin-right .3s ease; }
+/* 본문이 좁아지는 것은 넘치면 줄이 흔들리므로 용수철 대신 부드럽게 멈추는 곡선 (실측: 카드 60장에서도 60fps) */
+.main-col > :not(.topbar) { transition: margin-right var(--t-sheet) cubic-bezier(.2, .8, .2, 1); }
 @media (min-width: 1100px) { .shell.drawer-open .main-col > :not(.topbar) { margin-right: 440px; } }
 html[data-motion-user="reduce"] .main-col > * { transition: none; }
 .panel-error { position: fixed; left: calc(var(--side-w) + 20px); bottom: 16px; z-index: 30; max-width: 520px; }
 .palette-back { animation: fadeIn var(--t-med) ease both; }
-.palette { animation: popIn var(--t-slow) var(--ease-zoom) both; transform-origin: top center; }
-.bell-list { animation: popIn var(--t-slow) var(--ease-zoom) both; transform-origin: top right; }
-.term-overlay { animation: popIn var(--t-slow) var(--ease-zoom) both; }
-.toast { animation: toastIn var(--t-slow) var(--ease-out) both; }
+.palette { animation: popIn var(--t-pop) var(--ease-spring) both; transform-origin: top center; }
+.bell-list { animation: popIn var(--t-pop) var(--ease-spring) both; transform-origin: top right; }
+.term-overlay { animation: popIn var(--t-sheet) var(--ease-spring-soft) both; }
+.toast { animation: toastIn var(--t-pop) var(--ease-spring) both; transform-origin: bottom right; }
+/* 사라지는 사본 (<Leave>): 누를 수 없고, 짧게 가속하며 사라진다 */
+.leaving { pointer-events: none !important; }
+.ghost-text::before { content: attr(data-t); }
+.palette-back.leaving, .modal-back.leaving { animation: fadeOut var(--t-exit) var(--ease-exit) both; }
+.palette-back.leaving .palette, .modal-back.leaving .modal, .bell-list.leaving, .select-pop.leaving { animation: popOut var(--t-exit) var(--ease-exit) both; }
+.toast.leaving { animation: toastOut var(--t-exit) var(--ease-exit) both; }
 .error, .warning { animation: fadeIn var(--t-med) ease both; }
 
 /* 움직임 줄이기: Windows 「애니메이션 효과」를 끄면 Chromium 이 prefers-reduced-motion 으로 알린다.
    예전엔 이때 모든 움직임을 껐더니 서랍이 «갑자기» 나타났다. 이제는 미끄러짐·확대만 빼고 짧은 페이드는 남긴다.
    html[data-motion] 은 main.tsx 가 정한다 (사이드바 아래 「움직임」 설정 · 시스템 따름이 기본). */
-html[data-motion="reduce"] .palette, html[data-motion="reduce"] .bell-list,
-html[data-motion="reduce"] .term-overlay, html[data-motion="reduce"] .toast, html[data-motion="reduce"] .modal,
-html[data-motion="reduce"] .select-pop {
+html[data-motion="reduce"] .palette, html[data-motion="reduce"] .bell-list:not(.leaving),
+html[data-motion="reduce"] .term-overlay, html[data-motion="reduce"] .toast:not(.leaving), html[data-motion="reduce"] .modal,
+html[data-motion="reduce"] .select-pop:not(.leaving) {
   animation-name: fadeIn !important; animation-duration: 140ms !important; animation-timing-function: ease !important;
 }
 /* 서랍은 키트처럼 Windows 설정과 상관없이 미끄러진다. 「움직임 → 줄이기」를 직접 고른 사람에게만 짧은 페이드 */
@@ -807,6 +826,10 @@ html[data-motion="reduce"] .main-col > main, html[data-motion="reduce"] .main-co
 html[data-motion="reduce"] .pill-run::before, html[data-motion="reduce"] .agent-working::before,
 html[data-motion="reduce"] .dstatus-building::before, html[data-motion="reduce"] .live.off::before { animation-iteration-count: 2; }
 html[data-motion="reduce"] .react-flow__node.mm-anim { transition: none !important; }
+/* 줄이기: 사라질 때도 짧은 페이드만 */
+html[data-motion="reduce"] .leaving, html[data-motion="reduce"] .leaving .palette, html[data-motion="reduce"] .leaving .modal {
+  animation: fadeOut 100ms ease both !important;
+}
 
 /* 서버에 닿지 못했을 때: 오류 띠 + [다시 연결] (키트 §1.7: 실패는 0건과 다르게 말한다) */
 .unreachable { display: grid; gap: 12px; justify-items: start; max-width: 560px; padding: 24px; }
@@ -823,7 +846,7 @@ select.is-open { border-color: var(--accent); background-image: url("data:image/
 .select-pop {
   position: fixed; z-index: 1000; overflow-y: auto; padding: 4px;
   background: var(--popover); border: 1px solid #34363b; border-radius: var(--r-lg); box-shadow: var(--shadow-pop);
-  animation: popIn var(--t-med) var(--ease-zoom) both; transform-origin: top left;
+  animation: popIn 240ms var(--ease-spring) both; transform-origin: top left;
 }
 .select-pop.up { transform-origin: bottom left; }
 .select-opt {
@@ -863,7 +886,7 @@ textarea::-webkit-resizer { background: transparent; }
 .modal {
   display: flex; flex-direction: column; max-height: calc(100vh - 48px); overflow: hidden;
   background: var(--canvas); border: 1px solid #34363b; border-radius: var(--r-xl); box-shadow: var(--shadow-pop);
-  animation: popIn var(--t-slow) var(--ease-zoom) both; outline: none;
+  animation: popIn var(--t-sheet) var(--ease-spring-soft) both; outline: none;
 }
 .modal-head { display: flex; align-items: center; gap: 10px; height: 52px; flex: none; padding: 0 12px 0 20px; border-bottom: 1px solid var(--line); }
 .modal-head h2 { flex: 1; font-size: var(--fs-lg); font-weight: 700; }
@@ -1093,7 +1116,17 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
   background: var(--popover); border: 1px solid #34363b; color: var(--fg); font-size: 17px; font-weight: 600; box-shadow: var(--shadow-pop); }
 .fab:hover { background: var(--hover); border-color: var(--accent-ring); }
 .fab.on { background: var(--raised); color: var(--muted); }
+.fab { transition: background-color var(--t-fast) ease, border-color var(--t-fast) ease, transform var(--t-pop) var(--ease-spring); }
+.fab:active { transform: scale(.92); }
+@keyframes fabIco { from { opacity: 0; transform: rotate(-90deg) scale(.6); } to { opacity: 1; transform: none; } }
+.fab-ico { display: inline-block; animation: fabIco var(--t-pop) var(--ease-spring) both; }
+html[data-motion="reduce"] .fab-ico { animation: fadeIn 100ms ease both; }
 .fab-note { position: fixed; right: 20px; bottom: 74px; z-index: 40; max-width: 300px; background: var(--popover); border: 1px solid #34363b; border-radius: var(--r-lg); padding: 10px 12px; font-size: var(--fs-sm); box-shadow: var(--shadow-pop); }
 /* 버튼과 겹치지 않게: 알림 토스트는 왼쪽으로, 서랍 맨 아래는 여백을 둔다 */
 .toast { right: 76px; }
 .panel { padding-bottom: 76px; }
+
+/* Mac 느낌 반투명: 떠 있는 작은 겹창은 뒤가 흐리게 비친다 (가운데 창·서랍은 읽기 위해 불투명 그대로) */
+.palette, .bell-list, .select-pop, .toast, .tooltip {
+  background: rgba(37, 39, 43, .8); -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6);
+}

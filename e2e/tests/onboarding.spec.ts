@@ -64,7 +64,7 @@ test("기획서 알림: 기획자가 초안을 올리면 팀장 알림에 뜨고
   const t = { title: "알림 티켓", background: "배경", acceptanceCriteria: ["조건"], topics: [topics[0]], impact: ["front"], priority: "low", children: [] };
   expect((await request.post(`${API}/projects/${P}/specs/${spec.id}/drafts`, { headers: planner, data: { output: { ticket: t, questions: [] }, generatedBy: "manual" } })).status()).toBe(201);
   // 실시간으로 잠깐 뜨는 알림(토스트)도, 알림 목록도
-  await expect(page.locator(".toast")).toContainText(`기획서 "${title}"의 티켓 초안을 올렸습니다`);
+  await expect(page.locator(".toast:not(.leaving)")).toContainText(`기획서 "${title}"의 티켓 초안을 올렸습니다`);
   await page.getByRole("button", { name: /^알림 \d+개 안 읽음/ }).click();
   const item = page.getByRole("dialog", { name: "알림 목록" }).getByRole("button", { name: new RegExp(title) }).first();
   await expect(item).toContainText("결정해 주세요");

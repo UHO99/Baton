@@ -7,9 +7,14 @@ export type MotionPref = "system" | "full" | "reduce";
 const KEY = "cp.motion";
 const media = typeof window !== "undefined" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 
+/** 고르지 않았을 때: 데스크톱 앱은 «항상 켜기»(Windows 애니메이션 효과를 꺼 둔 PC 가 많아서), 브라우저는 «시스템 설정 따름» */
+export function defaultMotionPref(): MotionPref {
+  return typeof window !== "undefined" && window.cp?.isDesktop ? "full" : "system";
+}
+
 export function getMotionPref(): MotionPref {
   const v = localStorage.getItem(KEY);
-  return v === "full" || v === "reduce" ? v : "system";
+  return v === "full" || v === "reduce" || v === "system" ? v : defaultMotionPref();
 }
 
 export function systemReduces(): boolean {
@@ -25,7 +30,8 @@ function apply() {
 }
 
 export function setMotionPref(p: MotionPref) {
-  if (p === "system") localStorage.removeItem(KEY);
+  // 기본값과 같으면 지운다 (기본값이 바뀌면 따라가게). 데스크톱에서 «시스템 설정 따름»을 고른 것은 남긴다
+  if (p === defaultMotionPref()) localStorage.removeItem(KEY);
   else localStorage.setItem(KEY, p);
   apply();
 }

@@ -59,6 +59,10 @@ test("도우미 열기: 로컬 패널이 뜨고, 웹 화면과 패널의 함수�
   panel = await panelPage();
   await expect(page.getByRole("button", { name: "도우미 닫기" })).toHaveAttribute("aria-expanded", "true");
   await expect(panel.locator("#where")).toContainText("티켓 보드");
+  // 데스크톱 앱은 처음부터 «움직임: 항상 켜기». 패널은 오른쪽 아래에서 용수철로 자라며 들어온다
+  await expect(page.locator("html")).toHaveAttribute("data-motion", "full");
+  await expect(panel.locator(".frame")).toHaveClass(/anim-in/);
+  expect(await panel.locator(".frame").evaluate((el) => getComputedStyle(el).animationTimingFunction)).toMatch(/^linear\(/);
   // 웹 화면(팀 서버): 열기·닫기만. 패널: 웹 화면용 함수(workspace·agent 등)가 없다
   expect(await page.evaluate(() => Object.keys(window.cp!.assistant!).sort())).toEqual(["onVisible", "toggle"]);
   expect(await page.evaluate(() => "assistant" in window)).toBe(false);
@@ -96,9 +100,12 @@ test("터미널: cmd 에서 명령이 돌고, «Claude 시작»이 안내서를 
   await expect.poll(termText, { timeout: 30_000 }).toMatch(/Trust this folder|Claude Code/);
   if (SHOTS) await shoot("assistant-terminal");
   // 믿지 않음(Esc)으로 Claude 를 끝내면 셸로 돌아온다
+  // 질문이 그려진 직후에는 아직 키를 받지 못할 때가 있어, 끝날 때까지 Esc 를 다시 누른다
   await panel.locator(".xterm").click();
-  await panel.keyboard.press("Escape");
-  await expect.poll(termText, { timeout: 20_000 }).toContain("isn't trusted");
+  await expect(async () => {
+    await panel.keyboard.press("Escape");
+    await expect.poll(termText, { timeout: 3000 }).toContain("isn't trusted");
+  }).toPass({ timeout: 20_000 });
   await panel.keyboard.type("echo back-%USERNAME:~0,0%in-shell\r");
   await expect.poll(termText, { timeout: 20_000 }).toContain("back-in-shell");
 });
@@ -126,4 +133,14 @@ test("도우미 채팅: 이 PC 의 Claude Code 가 안내서로 답하고, 이�
 test("닫기: 웹 화면의 버튼으로 다시 누르면 패널이 접힌다", async () => {
   await page.getByRole("button", { name: "도우미 닫기" }).click();
   await expect(page.getByRole("button", { name: "도우미 열기" })).toHaveAttribute("aria-expanded", "false");
+  // 나가는 움직임을 보인 뒤에 숨는다
+  await expect(panel.locator(".frame")).toHaveClass(/anim-out/);
+  // 앱 창에 붙은 패널 보기(WebContentsView)가 그려지지 않게 된다
+  const drawn = () =>
+    app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .flatMap((w) => w.contentView.children)
+        .map((v) => v.getVisible()),
+    );
+  await expect.poll(drawn, { timeout: 3000 }).toEqual([false]);
 });

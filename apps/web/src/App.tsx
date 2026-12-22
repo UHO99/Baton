@@ -445,7 +445,7 @@ function Shell({
 function MotionSetting() {
   const [pref, setPref] = useState<MotionPref>(getMotionPref);
   return (
-    <label className="side-setting" title="창·목록이 나타날 때의 움직임. «시스템 설정 따름»은 Windows 애니메이션 효과가 꺼져 있으면 짧은 페이드로 줄입니다. 티켓 서랍은 «줄이기»를 고를 때만 줄입니다.">
+    <label className="side-setting" title="창·목록이 나타나고 사라질 때의 움직임. 데스크톱 앱은 처음에 «항상 켜기»입니다. «시스템 설정 따름»은 Windows 애니메이션 효과가 꺼져 있으면 짧은 페이드로 줄입니다. 티켓 서랍은 «줄이기»를 고를 때만 줄입니다.">
       <span>움직임</span>
       <select
         aria-label="움직임"

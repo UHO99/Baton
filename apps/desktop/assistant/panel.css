@@ -15,6 +15,13 @@ body { background: transparent; padding: var(--shadow-gap); color: var(--fg); fo
 .frame { height: 100%; display: flex; flex-direction: column; background: var(--canvas); border: 1px solid #34363b; border-radius: 12px; overflow: hidden;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 8px 12px -6px rgba(0, 0, 0, .7); }
 
+/* 들어오고 나가는 움직임 (웹 화면 styles.css 의 용수철 값과 같다) */
+@keyframes panelIn { from { opacity: 0; transform: translate3d(8px, 10px, 0) scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes panelOut { to { opacity: 0; transform: translate3d(4px, 6px, 0) scale(.97); } }
+.frame { transform-origin: bottom right; }
+.frame.anim-in { animation: panelIn 320ms linear(0, 0.0645, 0.2113, 0.3873, 0.5591, 0.7082, 0.8269, 0.9144, 0.974, 1.0108, 1.0303, 1.0378, 1.0376, 1.033, 1.0265, 1.0197, 1.0136, 1.0085, 1.0046, 1.0019, 1.0001, 0.9991, 0.9986, 0.9985, 1) both; }
+.frame.anim-out { animation: panelOut 150ms cubic-bezier(.4, 0, 1, 1) both; }
+
 /* 스크롤바: 화살표 없는 얇은 둥근 막대. 평소엔 어둡게, 마우스를 올리면 조금 밝게 (웹 화면과 같은 색).
    표준 scrollbar-color 를 쓰면 Windows 에서 위아래 화살표가 붙어서 -webkit- 방식으로 그린다 */
 ::-webkit-scrollbar { width: 10px; height: 10px; }

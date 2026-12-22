@@ -5,6 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { client, type Member, type Project } from "./api";
+import { Leave } from "./exit";
 import { Icon } from "./Icon";
 
 export interface PaletteView {
@@ -72,6 +73,7 @@ export function Palette({
   };
   if (!open) return null;
   return (
+    <Leave>
     <div className="palette-back" onMouseDown={() => setOpen(false)}>
       <div className="palette" role="dialog" aria-label="검색 또는 이동" onMouseDown={(e) => e.stopPropagation()}>
         <div className="palette-input">
@@ -112,5 +114,6 @@ export function Palette({
         </ul>
       </div>
     </div>
+    </Leave>
   );
 }

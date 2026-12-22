@@ -79,7 +79,7 @@ export function TicketPanel(props: Omit<Parameters<typeof TicketPanelBody>[0], "
   useEffect(() => {
     if (!props.ticketId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector(".modal, .select-pop, .palette")) props.onClose();
+      if (e.key === "Escape" && !document.querySelector(".modal:not(.leaving *), .select-pop:not(.leaving), .palette:not(.leaving *)")) props.onClose();
     };
     // 서랍 밖의 빈 곳을 누르면 닫는다. 버튼·링크·입력처럼 할 일이 있는 곳(다른 카드, 사이드바 메뉴 등)은 닫지 않고 그 일을 한다.
     // 서랍이 띄운 창(선택 목록·겹창)과 글을 고르려고 끈 경우도 닫지 않는다

@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld("assistant", {
   os: { platform: process.platform, build: Number(process.getSystemVersion().split(".")[2]) || 0 },
   info: () => ipcRenderer.invoke("assistant:info"),
   onInfo: (cb: (info: unknown) => void) => on("assistant:info", cb),
+  /** 패널이 들어오고("in") 나갈("out") 때 */
+  onAnim: (cb: (kind: "in" | "out") => void) => on("assistant:anim", cb),
   hide: () => ipcRenderer.invoke("assistant:hide"),
   /** big: 크게 보기, wide: 터미널 탭의 넓은 폭 */
   size: (s: { big: boolean; wide: boolean }) => ipcRenderer.invoke("assistant:size", s),

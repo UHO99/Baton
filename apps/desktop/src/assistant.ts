@@ -21,6 +21,8 @@ export interface AssistantInfo {
   ticket?: AssistantTicket;
   /** 내가 맡은 티켓 (최대 20개) */
   myTickets?: AssistantTicket[];
+  /** 웹 화면의 «움직임» 설정: 패널이 열리고 닫힐 때 움직일지 */
+  motion?: "full" | "reduce";
 }
 
 const str = (v: unknown, max = 200): string | undefined => {
@@ -55,6 +57,7 @@ export function sanitizeInfo(raw: unknown): AssistantInfo {
     const role = str(m.role, 20);
     if (name && role) info.me = { name, role };
   }
+  if (o.motion === "full" || o.motion === "reduce") info.motion = o.motion;
   const view = str(o.view, 40);
   if (view) info.view = view;
   const t = ticketOf(o.ticket);

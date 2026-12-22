@@ -36,6 +36,8 @@ export function AssistantFab({ project, me, view, ticketId }: { project: Project
       view,
       ticket: ticket && brief(ticket),
       myTickets: tickets.filter((t) => t.assigneeId === me.userId && t.status !== "done" && t.status !== "cancelled").map(brief),
+      // 패널도 사이드바의 «움직임» 설정을 따른다
+      motion: document.documentElement.dataset.motion === "reduce" ? "reduce" : "full",
     });
     setOpen(r.visible);
   };
@@ -48,7 +50,10 @@ export function AssistantFab({ project, me, view, ticketId }: { project: Project
         </div>
       )}
       <button className={`fab${open ? " on" : ""}`} onClick={() => void toggle()} aria-label={open ? "도우미 닫기" : "도우미 열기"} aria-expanded={open} title="도우미">
-        {open ? "✕" : "?"}
+        {/* 바뀔 때 살짝 돌며 나타난다 */}
+        <span key={open ? "x" : "q"} className="fab-ico" aria-hidden="true">
+          {open ? "✕" : "?"}
+        </span>
       </button>
     </>
   );

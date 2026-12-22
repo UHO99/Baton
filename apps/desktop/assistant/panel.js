@@ -56,11 +56,23 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ── 지금 상황 (웹 화면이 넘긴 것) ──
+let motion = "full";
 function setInfo(info) {
+  motion = info?.motion === "reduce" ? "reduce" : "full";
   const parts = [info?.project?.key, info?.view, info?.ticket?.key].filter(Boolean);
   $("where").textContent = parts.join(" · ");
 }
 api.onInfo(setInfo);
+// 들어오고 나가는 움직임: 오른쪽 아래 버튼 쪽에서 용수철로 자라고, 나갈 때는 짧게 줄며 사라진다
+const frame = document.querySelector(".frame");
+function animate(kind) {
+  frame.classList.remove("anim-in", "anim-out");
+  if (motion === "reduce") return;
+  void frame.offsetWidth; // 같은 움직임을 다시 시작하게
+  frame.classList.add(kind === "in" ? "anim-in" : "anim-out");
+}
+api.onAnim(animate);
+animate("in");
 void api.info().then(setInfo);
 
 // ── 마크다운 조금: 문단·목록·코드·제목·굵게·`코드` ──

@@ -8,6 +8,7 @@
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Leave } from "./exit";
 
 /* ───────────── 겹창 ───────────── */
 
@@ -47,7 +48,7 @@ export function Modal({
     const first = box.current?.querySelector<HTMLElement>("[data-autofocus], input:not([type=checkbox]), textarea, select");
     (first ?? box.current)?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector(".select-pop")) {
+      if (e.key === "Escape" && !document.querySelector(".select-pop:not(.leaving)")) {
         e.stopPropagation();
         close.current();
       }
@@ -60,6 +61,7 @@ export function Modal({
   }, []);
   return (
     <Portal>
+      <Leave>
       <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div
           ref={box}
@@ -82,6 +84,7 @@ export function Modal({
           {footer && <div className="modal-foot">{footer}</div>}
         </div>
       </div>
+      </Leave>
     </Portal>
   );
 }
@@ -277,6 +280,7 @@ function SelectEnhancer() {
   const selected = open.el.selectedIndex;
   return (
     <Portal>
+      <Leave>
       <div
         ref={pop}
         className={`select-pop${place?.up ? " up" : ""}`}
@@ -308,6 +312,7 @@ function SelectEnhancer() {
           </div>
         ))}
       </div>
+      </Leave>
     </Portal>
   );
 }

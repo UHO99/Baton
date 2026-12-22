@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TicketStatus } from "@cp/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Leave } from "./exit";
 import { Icon } from "./Icon";
 import { type AppNotification, client, type Member, type Project, readStream } from "./api";
 import { STATUS_LABEL } from "./TicketPanel";
@@ -150,6 +151,7 @@ export function Bell({ project, me, onOpen }: { project: Project; me: Member; on
         알림{unread > 0 && <span className="count">{unread > 99 ? "99+" : unread}</span>}
       </button>
       {open && (
+        <Leave>
         <div className="bell-list" role="dialog" aria-label="알림 목록">
           <div className="row">
             <strong>알림</strong>
@@ -178,6 +180,7 @@ export function Bell({ project, me, onOpen }: { project: Project; me: Member; on
             ))}
           </ul>
         </div>
+        </Leave>
       )}
     </div>
   );
@@ -201,6 +204,7 @@ export function useToasts(onOpen: (n: AppNotification) => void) {
     }
   };
   const view = toast ? (
+    <Leave>
     <div className="toast" role="status">
       <button
         onClick={() => {
@@ -214,6 +218,7 @@ export function useToasts(onOpen: (n: AppNotification) => void) {
         ×
       </button>
     </div>
+    </Leave>
   ) : null;
   return { show, view };
 }

@@ -63,6 +63,7 @@ interface CpDesktopApi {
         view: string;
         ticket?: { key: string; title: string; status: string };
         myTickets: { key: string; title: string; status: string }[];
+        motion?: "full" | "reduce";
       },
       open?: boolean,
     ): Promise<{ visible: boolean }>;
