@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { compareVersions } from "./server-config";
-import { addressCandidates, backupBeforeMigrations, isPublicAddress, loadTeamConfig, markMigrations, saveTeamConfig, TeamServer, type TeamServerState } from "./team-server";
+import { addressCandidates, backupBeforeMigrations, isPublicAddress, loadTeamConfig, markMigrations, parsePublicNetworks, publicNetworks, saveTeamConfig, TeamServer, type TeamServerState } from "./team-server";
 
 const tmp = mkdtempSync(join(tmpdir(), "cp-team-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -37,6 +37,21 @@ describe("주소 후보", () => {
     for (const u of ["http://192.168.0.10:4320", "http://10.0.0.1", "http://172.20.1.1", "http://100.64.0.1", "http://office-pc:4320", "http://127.0.0.1:4320"]) {
       expect(isPublicAddress(u), u).toBe(false);
     }
+  });
+});
+
+describe("Windows 네트워크 프로필", () => {
+  it("«공용»(0)인 연결 이름만 고른다. 하나뿐이면 객체로 오고, 깨졌으면 빈 목록", () => {
+    expect(parsePublicNetworks('[{"alias":"이더넷 2","c":0},{"alias":"Wi-Fi","c":1},{"alias":"회사","c":2}]')).toEqual(["이더넷 2"]);
+    expect(parsePublicNetworks('{"alias":"Wi-Fi","c":0}')).toEqual(["Wi-Fi"]);
+    expect(parsePublicNetworks('{"alias":"Wi-Fi","c":1}')).toEqual([]);
+    expect(parsePublicNetworks("")).toEqual([]);
+  });
+  it.runIf(process.platform === "win32")("이 PC 에서 실제로 읽힌다 (목록이 오고, 한글 이름이 깨지지 않는다)", async () => {
+    const n = await publicNetworks();
+    expect(Array.isArray(n)).toBe(true);
+    for (const x of n) expect(x).not.toMatch(/\uFFFD|\?\?/);
+    console.log("공용 네트워크:", n);
   });
 });
 

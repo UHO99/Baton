@@ -14,9 +14,12 @@ export interface TeamScreenModel {
   githubUrl?: string;
   /** 서버 주소 화면으로 돌아갈 수 있는지 (붙을 서버가 이미 있음) */
   canBack: boolean;
+  /** Windows 네트워크 프로필이 «공용»인 연결 이름 */
+  publicNets?: string[];
 }
 
 export const TEAM_SCREEN = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+html{color-scheme:dark} ::-webkit-scrollbar{width:10px} ::-webkit-scrollbar-thumb{background:#2a2c31;border-radius:5px;border:2px solid #0d0e10} ::-webkit-scrollbar-track{background:transparent}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
 html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}
 main{width:min(620px,92vw);padding:56px 0 32px} h1{font-size:18px;margin:0 0 4px} p{margin:0 0 12px;color:#b6b8be}
@@ -39,6 +42,7 @@ ul.hint{color:#8b8e95;font-size:12px;margin:16px 0 0;padding-left:18px} #copied{
 <input type="text" id="custom" aria-label="직접 넣을 주소" placeholder="예: http://192.168.0.10:4320"></fieldset>
 <div class="warn" id="pubWarn" role="note">이 주소는 인터넷에서 보일 수 있습니다. 팀 서버는 사내망·VPN 안에서만 쓰세요.</div>
 <div class="warn" id="ghWarn" role="note"></div>
+<div class="warn" id="netWarn" role="note"></div>
 <div id="setup" role="region" aria-label="처음 설정"><p>처음 설정 전입니다. 처음 설정 코드: <code id="code"></code></p>
 <p>«브라우저에서 처음 설정 열기»를 누르고, 이 코드와 팀장의 GitHub 아이디를 넣어 GitHub App 을 만드세요. 끝나면 팀 서버가 다시 켜지고 «이 팀 서버로 작업하기»가 나옵니다.</p>
 <p>사무실 PC 라면 팀장 PC 의 브라우저에서 팀 서버 주소를 열고 이 코드를 넣어도 됩니다.</p></div>
@@ -53,7 +57,7 @@ ul.hint{color:#8b8e95;font-size:12px;margin:16px 0 0;padding-left:18px} #copied{
 <button id="logB" onclick="act('log','')">로그 열기</button>
 <button id="stopB" onclick="act('stop','')">팀 서버 끄기</button>
 <button id="backB" onclick="act('back','')">돌아가기</button></div>
-<ul class="hint"><li>처음 켤 때 Windows 가 허용할지 물으면 «개인 네트워크»를 허용하세요.</li>
+<ul class="hint"><li>처음 켤 때 Windows 가 허용할지 물으면 «개인 네트워크»를 허용하세요. 이 PC 의 네트워크가 «공용»이면 먼저 «개인»으로 바꾸세요.</li>
 <li>이 PC 가 절전에 들어가면 팀원이 끊깁니다. 전원 설정에서 절전을 끄세요.</li>
 <li>사내망 http 는 암호화되지 않습니다. 믿을 수 있는 사내망·VPN 에서만 쓰세요.</li>
 <li>창을 닫아도 팀 서버는 트레이에서 계속 켜져 있습니다. 완전히 끄려면 트레이 아이콘에서 «팀 서버 끄고 종료».</li>
@@ -85,5 +89,5 @@ document.getElementById('startB').style.display=running?'none':'';document.getEl
 document.getElementById('useB').style.display=m.state==='on'?'':'none';document.getElementById('webB').style.display=m.state==='setup'?'':'none';document.getElementById('copyB').style.display=m.state==='on'||m.state==='setup'?'':'none';
 document.getElementById('backB').style.display=m.canBack?'':'none';
 document.getElementById('setup').style.display=m.state==='setup'?'block':'none';document.getElementById('code').textContent=m.setupCode||'(서버가 아직 만들지 않음)';
-showError(m.state==='failed'?m.message:'');warns(m)}
+showError(m.state==='failed'?m.message:'');warns(m);const nw=document.getElementById('netWarn'),pn=m.publicNets||[];nw.style.display=pn.length?'block':'none';nw.textContent=pn.length?'이 PC 의 네트워크('+pn.join(', ')+')가 «공용»입니다. 공용이면 팀원이 붙지 못하거나, 같은 망의 모르는 기기에도 열립니다. Windows 설정 → 네트워크 및 인터넷 → 그 연결 → 네트워크 프로필을 «개인»으로 바꾸세요.':''}
 </script></body></html>`;

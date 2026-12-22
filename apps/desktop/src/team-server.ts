@@ -5,7 +5,7 @@
  * - 종료 코드 0(처음 설정 뒤 다시 시작)이면 다시 띄우고, 그 밖은 3번까지 다시 띄운 뒤 멈춘다
  * - 새 마이그레이션이 든 판으로 처음 켤 때 DB 폴더를 backups/ 에 복사한다 (최근 3개)
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { NetworkInterfaceInfo } from "node:os";
@@ -63,6 +63,31 @@ export function isPrivateIPv4(ip: string): boolean {
 }
 
 /** 주소가 공인 IP 인지 (경고용). 이름이면 false */
+/**
+ * Windows 네트워크 프로필 중 «공용»인 연결 이름. 공용이면 방화벽이 팀원의 접속을 막거나(«개인»만 허용했을 때),
+ * 같은 망의 모르는 기기에도 열린다. Get-NetConnectionProfile 의 NetworkCategory: 0 공용, 1 개인, 2 도메인
+ */
+export function parsePublicNetworks(json: string): string[] {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  const rows = (Array.isArray(v) ? v : [v]) as { alias?: unknown; c?: unknown }[];
+  return rows.filter((r) => r && Number(r.c) === 0).map((r) => String(r.alias ?? "네트워크"));
+}
+
+/** 이 PC 의 «공용» 네트워크 (Windows 가 아니거나 알 수 없으면 빈 목록) */
+export function publicNetworks(): Promise<string[]> {
+  if (process.platform !== "win32") return Promise.resolve([]);
+  const ps =
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetConnectionProfile | Select-Object @{n='alias';e={$_.InterfaceAlias}}, @{n='c';e={[int]$_.NetworkCategory}} | ConvertTo-Json -Compress";
+  return new Promise((resolve) =>
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { timeout: 8000, windowsHide: true }, (err, out) => resolve(err ? [] : parsePublicNetworks(String(out).trim()))),
+  );
+}
+
 export function isPublicAddress(url: string): boolean {
   let host: string;
   try {

@@ -83,6 +83,8 @@ test("팀장 PC: 서버 주소 화면에서 이 PC를 팀 서버로 켜면 처�
   await page.getByRole("button", { name: "팀 서버 켜기" }).click();
   await expect(page.getByRole("status")).toHaveText(`처음 설정 전 · ${URL_}`, { timeout: 90_000 });
   await expect(page.getByRole("radio", { name: "직접 넣기" })).toBeChecked();
+  // 버튼 신호(cp:…)가 작업 표시줄의 창 제목에 보이지 않는다
+  expect(await lead.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getTitle())).toBe("Control Plane");
   const code = (await page.locator("#code").textContent())!.trim();
   expect(code).toMatch(/^[0-9A-F]{10}$/);
   await expect(page.getByRole("button", { name: "브라우저에서 처음 설정 열기" })).toBeVisible();

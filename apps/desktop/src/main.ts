@@ -26,7 +26,7 @@ import { type Launched, launchServers, repairDb, StartFailed } from "./servers";
 import { deepLinkFromArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
 import { compareVersions, initialChoice, loadChoice, normalizeOrigin, resolveServer, saveChoice, serverVersion, type ServerChoice, versionMessages } from "./server-config";
 import { hostname, networkInterfaces } from "node:os";
-import { addressCandidates, choosePort, loadTeamConfig, saveTeamConfig, TeamServer, type TeamServerConfig, type TeamServerState } from "./team-server";
+import { addressCandidates, choosePort, loadTeamConfig, publicNetworks, saveTeamConfig, TeamServer, type TeamServerConfig, type TeamServerState } from "./team-server";
 import { TEAM_SCREEN, type TeamScreenModel } from "./team-screen";
 
 /**
@@ -119,6 +119,10 @@ function createWindow() {
     },
   });
   mainWin = win;
+  // 앱이 만든 화면(서버 주소·팀 서버)은 버튼 신호를 제목 cp:… 으로 보낸다: 작업 표시줄의 창 제목은 바꾸지 않는다
+  win.on("page-title-updated", (e, title) => {
+    if (title.startsWith("cp:")) e.preventDefault();
+  });
   win.once("closed", () => {
     if (mainWin === win) mainWin = undefined;
   });
@@ -237,6 +241,7 @@ async function showTeamScreen(win: BrowserWindow) {
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(TEAM_SCREEN)}`);
   const port = teamCfg?.port ?? (await choosePort());
   const candidates = addressCandidates(networkInterfaces(), hostname(), port);
+  let publicNets: string[] = [];
   const model = (): TeamScreenModel => {
     const s = team.state;
     return {
@@ -248,11 +253,17 @@ async function showTeamScreen(win: BrowserWindow) {
       chosen: teamCfg?.publicUrl ?? candidates[0]?.url ?? "",
       githubUrl: teamCfg?.githubUrl,
       canBack: !!choice,
+      publicNets,
     };
   };
   const render = () => void call(win, "render", model());
   renderTeam = render;
   render();
+  // 네트워크 프로필은 몇 초 걸릴 수 있어 화면을 먼저 보이고 나중에 채운다
+  void publicNetworks().then((n) => {
+    publicNets = n;
+    if (renderTeam === render) render();
+  });
   const onTitle = async (_e: Electron.Event, title: string) => {
     const m = /^cp:(\w+):(.*):\d+$/.exec(title);
     if (!m) return;
