@@ -202,3 +202,22 @@ test("3단계: 화면 제목과 같은 카드 제목을 되풀이하지 않는�
   await expect(bar).toHaveCSS("border-top-width", "0px");
   await expect(bar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });
+
+test("새 티켓: 보내자마자 칸이 비고, 응답을 기다리는 사이 친 다음 제목이 지워지지 않는다", async ({ page }) => {
+  await page.goto("/");
+  // 만들기 응답을 늦춘다
+  await page.route("**/projects/*/tickets", async (r) => {
+    if (r.request().method() === "POST") await new Promise((ok) => setTimeout(ok, 800));
+    await r.continue();
+  });
+  const f = page.getByLabel("새 티켓 제목", { exact: true });
+  await f.fill("연달아 첫째");
+  await f.press("Enter");
+  // 응답(0.8초)을 기다리지 않고 바로 비어야 한다
+  await expect(f).toHaveValue("", { timeout: 300 });
+  await f.pressSequentially("연달아 둘째");
+  await expect(page.locator("article", { hasText: "연달아 첫째" })).toBeVisible();
+  await expect(f).toHaveValue("연달아 둘째");
+  await page.getByRole("button", { name: "추가" }).click();
+  await expect(page.locator("article", { hasText: "연달아 둘째" })).toBeVisible();
+});

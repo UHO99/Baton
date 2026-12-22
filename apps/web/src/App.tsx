@@ -499,6 +499,16 @@ function Shell({
         <h1>{title}</h1>
         <span className="crumb">{project.key} · {project.name}</span>
         <div className="top-actions">
+          {/* 본문이 아니라 제목 줄에: 보드가 창 높이에 맞춰져 있어 본문에 끼우면 보드가 밀린다 */}
+          {longOffline && (
+            <span
+              className="version-notice offline-notice"
+              role="status"
+              title="서버 PC(팀 서버)가 켜져 있는지 확인하세요. 다시 이어지면 이 표시는 저절로 사라지고 화면도 새로 읽습니다."
+            >
+              서버와 연결이 끊겼습니다 · 서버 PC 를 확인하세요
+            </span>
+          )}
           <VersionNotice />
           <ApprovalBadge key={`ab${me.userId}${project.id}`} project={project} me={me} onClick={() => setTab("deploys")} />
           <Bell key={me.userId + project.id} project={project} me={me} onOpen={openNotice} />
@@ -509,11 +519,6 @@ function Shell({
       {notMember && (
         <p className="error banner" role="alert">
           링크의 프로젝트에 아직 참여하지 않았습니다. 팀장에게 GitHub 아이디로 초대를 요청하세요. (지금은 {project.name} 을 엽니다)
-        </p>
-      )}
-      {longOffline && (
-        <p className="warn banner" role="status">
-          서버와 연결이 끊겼습니다. 서버 PC(팀 서버)가 켜져 있는지 확인하세요. 다시 이어지면 이 알림은 저절로 사라지고 화면도 새로 읽습니다.
         </p>
       )}
       {window.cp && <EnvCheck />}
@@ -688,13 +693,14 @@ function Board({
     },
     onError: err.onError,
   });
+  // 보낼 때 바로 칸을 비운다: 응답을 기다리는 사이 다음 제목을 치기 시작해도 지워지지 않게. 실패하면 칸이 비어 있을 때만 되돌린다
   const create = useMutation({
-    mutationFn: () => api.createTicket(project.id, { title, topics: topic ? [topic] : [] }),
-    onSuccess: () => {
-      setTitle("");
-      refresh();
+    mutationFn: (t: string) => api.createTicket(project.id, { title: t, topics: topic ? [topic] : [] }),
+    onSuccess: () => refresh(),
+    onError: (e: Error, t: string) => {
+      setTitle((cur) => cur || t);
+      err.onError(e);
     },
-    onError: err.onError,
   });
 
   const nameOf = (id: string | null) => project.members.find((m) => m.userId === id)?.name ?? "미할당";
@@ -860,11 +866,13 @@ function Board({
                   className="col-add"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    if (title.trim()) create.mutate();
+                    if (!title.trim()) return;
+                    create.mutate(title);
+                    setTitle("");
                   }}
                 >
                   <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="+ 새 티켓 (Enter)" aria-label="새 티켓 제목" />
-                  {title.trim() && <button disabled={create.isPending}>추가</button>}
+                  {title.trim() && <button>추가</button>}
                 </form>
               )}
               <div className="col-body">

@@ -180,7 +180,10 @@ test("팀장 창을 닫아도 팀 서버는 계속, 앱을 끝내면 팀 서버�
   expect(err).toContain("팀 서버에 연결되지 않았습니다. 팀 서버 PC 가 켜져 있는지 확인하세요");
 
   // 팀원 화면: 잠시 뒤 끊김을 설명하는 알림, 새로 고치면 서버 주소 화면에 알아들을 말로 (ERR_… 없이)
-  await expect(p.getByText("서버와 연결이 끊겼습니다. 서버 PC(팀 서버)가 켜져 있는지 확인하세요")).toBeVisible({ timeout: 20_000 });
+  const off = p.locator(".topbar .offline-notice");
+  await expect(off).toHaveText("서버와 연결이 끊겼습니다 · 서버 PC 를 확인하세요", { timeout: 20_000 });
+  // 제목 줄에 떠서 보드가 밀리지 않는다 (창 전체 스크롤이 생기지 않음)
+  expect(await p.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
   await p.reload().catch(() => {});
   await expect(p.getByRole("heading", { name: "서버 주소" })).toBeVisible({ timeout: 30_000 });
   await expect(p.getByRole("alert")).toHaveText(`${URL_} 에 연결하지 못했습니다: 서버가 꺼져 있습니다. 서버 PC 가 켜져 있는지 확인하세요. 서버가 다시 켜지면 저절로 다시 붙습니다.`);

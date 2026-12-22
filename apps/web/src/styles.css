@@ -269,7 +269,9 @@ header, .topbar { display: flex; gap: 10px; align-items: center; height: var(--h
 .topbar .crumb { color: var(--muted); font-size: var(--fs-sm); }
 .version-notice { display: inline-flex; align-items: center; height: var(--h); padding: 0 10px; font-size: var(--fs-sm); font-weight: 600; background: var(--yellow-bg); color: var(--yellow); border: 1px solid rgba(227, 179, 65, .3); border-radius: var(--r); white-space: nowrap; }
 .topbar .crumb::before { content: "/"; margin-right: 8px; color: var(--dim); }
-.top-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.top-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; min-width: 0; }
+/* 좁은 창에서는 끝을 줄임표로 (전체 글은 마우스를 올리면) */
+.offline-notice { display: block; line-height: calc(var(--h) - 2px); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 header .who, .who { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); }
 header .who { margin-left: auto; }
 .side-foot .who { flex-direction: column; align-items: stretch; }
@@ -629,7 +631,6 @@ ul.deploys { list-style: none; padding: 0; margin: 4px 0; }
 .invite-guide pre { margin: 0; padding: 10px 12px; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-all; }
 .invite-guide .row { align-items: center; }
 .error.banner { margin: 12px 24px 0; padding: 8px 12px; border-radius: var(--r); }
-.warn.banner { margin: 12px 24px 0; padding: 8px 12px; border-radius: var(--r); background: var(--yellow-bg); color: var(--yellow); border: 1px solid rgba(227, 179, 65, .3); font-size: var(--fs-sm); }
 /* GitHub App 자동 만들기: 설명 · 입력 줄 · 도움말 사이 간격 */
 .gh-setup { display: grid; gap: 8px; }
 .gh-setup > p { margin: 0; }
