@@ -17,7 +17,8 @@ body { background: transparent; padding: var(--shadow-gap); color: var(--fg); fo
 
 /* 들어오고 나가는 움직임 (웹 화면 styles.css 의 용수철 값과 같다) */
 @keyframes panelIn { from { opacity: 0; transform: translate3d(8px, 10px, 0) scale(.94); } to { opacity: 1; transform: none; } }
-@keyframes panelOut { to { opacity: 0; transform: translate3d(4px, 6px, 0) scale(.97); } }
+/* from 을 꼭 적는다: 쉬는 모습이 투명(opacity 0)이라, 빼면 투명에서 투명으로 가서 움직임 없이 사라진다 */
+@keyframes panelOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translate3d(4px, 6px, 0) scale(.97); } }
 /* 쉬는 모습은 투명: 들어오는 움직임(또는 줄이기의 .shown)이 있어야 보인다. 처음 그려질 때 번쩍이지 않게 */
 .frame { transform-origin: bottom right; opacity: 0; }
 .frame.shown { opacity: 1; }

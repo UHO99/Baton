@@ -131,8 +131,18 @@ test("도우미 채팅: 이 PC 의 Claude Code 가 안내서로 답하고, 이�
 });
 
 test("닫기: 웹 화면의 버튼으로 다시 누르면 패널이 접힌다", async () => {
+  // 나가기 시작한 첫 프레임에는 아직 보인다 (곧바로 사라지지 않고 흐려지며 나간다)
+  const firstOutOpacity = panel.evaluate(
+    () =>
+      new Promise<number>((done) => {
+        const f = document.querySelector(".frame")!;
+        const check = () => (f.classList.contains("anim-out") ? done(Number(getComputedStyle(f).opacity)) : requestAnimationFrame(check));
+        check();
+      }),
+  );
   await page.getByRole("button", { name: "도우미 닫기" }).click();
   await expect(page.getByRole("button", { name: "도우미 열기" })).toHaveAttribute("aria-expanded", "false");
+  expect(await firstOutOpacity).toBeGreaterThan(0.5);
   // 나가는 움직임을 보인 뒤에 숨는다
   await expect(panel.locator(".frame")).toHaveClass(/anim-out/);
   // 앱 창에 붙은 패널 보기(WebContentsView)가 그려지지 않게 된다
