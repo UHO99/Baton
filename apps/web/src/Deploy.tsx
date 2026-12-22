@@ -42,7 +42,6 @@ export function Deploys({ project, me, onOpenTicket }: { project: Project; me: M
     <main className="specs">
       <Approvals project={project} me={me} onOpenTicket={onOpenTicket} />
       <section className="card" aria-label="배포">
-        <h3>배포</h3>
         {targets.data?.length === 0 && (
           <p className="hint">배포 대상이 없습니다. {me.role === "lead" ? "설정 → 배포 대상에서 Vercel·Render·Netlify 프로젝트나 GitHub Actions 배포 워크플로를 연결하세요." : "팀장에게 배포 대상 연결을 요청하세요."}</p>
         )}
@@ -372,9 +371,15 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
         )}
         {(manual || editing) && (
           <div className="row">
-            <input aria-label="플랫폼 프로젝트 ID" placeholder={ID_HINT[form.provider]} title={ID_HINT[form.provider]} value={form.externalId} onChange={(e) => set("externalId", e.target.value)} size={28} />
+            <label>
+              ID{" "}
+              <input aria-label="플랫폼 프로젝트 ID" placeholder={ID_HINT[form.provider]} title={ID_HINT[form.provider]} value={form.externalId} onChange={(e) => set("externalId", e.target.value)} size={28} />
+            </label>
             {form.provider === "vercel" && (
-              <input aria-label="Vercel 팀 ID" placeholder="팀 ID(team_…) 또는 팀 주소 이름" value={form.teamId ?? ""} onChange={(e) => set("teamId", e.target.value)} size={16} />
+              <label>
+                팀{" "}
+                <input aria-label="Vercel 팀 ID" placeholder="team_… 또는 팀 주소 이름" value={form.teamId ?? ""} onChange={(e) => set("teamId", e.target.value)} size={16} />
+              </label>
             )}
           </div>
         )}
@@ -388,7 +393,10 @@ export function DeployTargets({ project, me }: { project: Project; me: Member })
             <option value="prod">prod</option>
           </select>
           {(form.provider === "github" || form.provider === "netlify") && (
-            <input aria-label="배포 브랜치" placeholder="브랜치만 (선택, 예: main)" value={form.teamId ?? ""} onChange={(e) => set("teamId", e.target.value)} size={14} />
+            <label>
+              브랜치{" "}
+              <input aria-label="배포 브랜치" placeholder="선택, 예: main" value={form.teamId ?? ""} onChange={(e) => set("teamId", e.target.value)} size={14} />
+            </label>
           )}
           <button disabled={save.isPending || !form.externalId || !form.name}>{editing ? "저장" : "연결"}</button>
           {editing ? (
@@ -651,24 +659,25 @@ function VercelConnect({ project, me, info, onChanged }: { project: Project; me:
       )}
       {open && (
         <form
-          className="row"
+          className="row fields"
           aria-label="Vercel Integration 정보"
           onSubmit={(e) => {
             e.preventDefault();
             save.mutate();
           }}
         >
-          <input aria-label="Integration slug" placeholder="slug (vercel.com/integrations/<이것>)" value={f.slug} onChange={(e) => setF({ ...f, slug: e.target.value })} size={22} />
-          <input aria-label="Client ID" placeholder="Client ID (oac_…)" value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })} size={20} />
-          <input
-            aria-label="Client Secret"
-            type="password"
-            autoComplete="off"
-            placeholder="Client Secret"
-            value={f.clientSecret}
-            onChange={(e) => setF({ ...f, clientSecret: e.target.value })}
-            size={20}
-          />
+          <label className="field">
+            <span>Integration slug</span>
+            <input aria-label="Integration slug" placeholder="vercel.com/integrations/<이것>" value={f.slug} onChange={(e) => setF({ ...f, slug: e.target.value })} size={22} />
+          </label>
+          <label className="field">
+            <span>Client ID</span>
+            <input aria-label="Client ID" placeholder="oac_…" value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })} size={20} />
+          </label>
+          <label className="field">
+            <span>Client Secret</span>
+            <input aria-label="Client Secret" type="password" autoComplete="off" value={f.clientSecret} onChange={(e) => setF({ ...f, clientSecret: e.target.value })} size={20} />
+          </label>
           <button disabled={save.isPending || !f.slug || !f.clientId || !f.clientSecret}>저장</button>
         </form>
       )}

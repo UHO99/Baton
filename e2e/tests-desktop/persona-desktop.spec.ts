@@ -97,7 +97,7 @@ test("팀장: 토픽을 골라 티켓을 만든다", async () => {
   await record("팀장 티켓 생성", async () => {
     await actAs("팀장 (팀장)");
     await page.getByLabel("토픽 필터").selectOption("결제");
-    await page.getByPlaceholder("새 티켓 제목 (팀장)").fill("결제 화면 개편");
+    await page.getByLabel("새 티켓 제목", { exact: true }).fill("결제 화면 개편");
     await page.getByRole("button", { name: "추가" }).click();
     await expect(article("결제 화면 개편")).toContainText("결제");
     await page.getByLabel("토픽 필터").selectOption("");
@@ -349,6 +349,7 @@ test("팀장: 초안을 승인하면 상위·하위 티켓이 생성된다", asy
 test("팀장: 설정 화면에서 티켓 템플릿을 본다", async () => {
   await record("팀장 템플릿 설정", async () => {
     await page.getByRole("button", { name: "설정", exact: true }).click();
+    await page.getByRole("tab", { name: "일반" }).click();
     const card = page.getByRole("region", { name: "티켓 템플릿" });
     await expect(card).toContainText("버전");
     const topics = await card.locator(".topic-list li").count();

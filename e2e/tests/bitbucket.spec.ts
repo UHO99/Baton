@@ -29,6 +29,7 @@ test("Bitbucket 연결 → 브랜치 제한 → 키트 PR 버튼 → 티켓 draf
   // 새 프로젝트는 시작하기가 열린다. 저장소는 설정에서
   await expect(page.getByRole("region", { name: "시작하기" })).toBeVisible();
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "저장소" }).click();
 
   const card = page.getByRole("region", { name: "Bitbucket 저장소" });
   await expect(card.getByRole("button", { name: "Bitbucket 연결" })).toBeDisabled();

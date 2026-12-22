@@ -299,6 +299,9 @@ body.desktop .term-overlay { top: 60px; }
 .toolbar form { display: flex; gap: 6px; margin-left: auto; }
 .toolbar form input { width: 240px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* 이름표가 위에 붙은 칸들을 한 줄에 둘 때: 단추는 칸 아래쪽에 맞춘다 */
+.row.fields { align-items: end; gap: 12px; }
+.row.fields > .field { flex: 1 1 160px; max-width: 280px; }
 .hint { color: var(--muted); font-size: var(--fs-sm); }
 .add-box { display: grid; gap: 12px; margin-top: 6px; padding: 16px; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .add-box h4 { margin: 0; color: var(--fg-2); }
@@ -439,7 +442,8 @@ tr.mark-changed td { background: rgba(227, 179, 65, .08); }
 .filter-bar .grow { flex: 1; min-width: 160px; }
 .filter-bar .sep { width: 1px; height: 20px; align-self: center; background: var(--line-2); }
 .filter-bar .push { margin-left: auto; }
-.card .filter-bar { background: var(--canvas); }
+/* 카드 안에서는 상자를 또 두르지 않는다 (카드 안 카드 없애기, 3단계) */
+.card .filter-bar { padding: 0; background: none; border: 0; border-radius: 0; }
 
 /* ───────────── 8. 보드 ───────────── */
 /* 티켓이 많아도 보드는 창 높이에 맞고, 칸마다 따로 스크롤한다 (필터 띠·칸 제목은 그대로 보인다) */
@@ -449,6 +453,10 @@ main.board-page { display: flex; flex-direction: column; height: calc(100vh - va
 .board section { display: flex; flex-direction: column; min-height: 0; background: rgba(255, 255, 255, .012); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 8px 0 0; }
 .board h3 { flex: none; display: flex; align-items: center; gap: 8px; font-size: var(--fs); font-weight: 600; color: var(--fg-2); margin: 4px 12px 10px; }
 /* 아래 여백: 오른쪽 아래 «?» 버튼에 마지막 카드가 가리지 않게 */
+.board .col-add { flex: none; display: flex; gap: 6px; margin: 0 8px 8px; }
+.board .col-add input { flex: 1; min-width: 0; height: var(--h-sm); background: transparent; border-style: dashed; }
+.board .col-add input:focus { background: var(--surface); border-style: solid; }
+.board .col-add button { height: var(--h-sm); }
 .board .col-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 56px; }
 .board .col-body:not(:has(article))::after { content: "비어 있음"; display: block; text-align: center; color: var(--dim); font-size: var(--fs-sm); margin-top: 40px; }
 .board .col-body:has(.more):not(:has(article))::after { content: none; }
@@ -1007,6 +1015,10 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -4px; }
 .report-tabs button:hover { color: var(--fg); background: transparent; }
 .report-tabs button.on { color: var(--fg); box-shadow: inset 0 -2px 0 var(--fg); }
 .report-tabs .hint { margin-left: auto; font-size: var(--fs-sm); }
+/* 설정 탭: 위에 붙어 있고, 패널은 카드를 세로로 쌓는다 */
+.settings-tabs { position: sticky; top: var(--header-h); z-index: 2; margin: 0 0 4px; background: var(--canvas); }
+.settings-panel { display: grid; gap: 16px; align-content: start; }
+.settings-panel .card-flash { scroll-margin-top: calc(var(--header-h) + 39px + 12px); }
 .report-editor { width: 100%; min-height: 460px; resize: vertical; font-family: var(--mono); font-size: var(--fs); line-height: 1.6; padding: 12px 16px; }
 /* 보고서 문서 모양: Slack·Notion 에 올라갈 모양과 같은 단위 (제목·소제목·목록·문단) */
 .report-doc { padding: 20px 24px 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--canvas); font-size: var(--fs-md); line-height: 1.65; color: var(--fg); animation: fadeIn var(--t-med) ease both; }
@@ -1098,6 +1110,25 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -4px; }
 
 /* 프로젝트: 사이드바 + 버튼, 설정 카드 */
 .side-head-row { display: flex; align-items: center; justify-content: space-between; }
+/* 사이드바 접기 단추 (로고 줄 오른쪽) */
+.brand .brand-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+.side-toggle { width: 24px; height: 24px; min-height: 24px; padding: 0; justify-content: center; background: transparent; border-color: transparent; color: var(--muted); }
+.side-toggle:hover:not(:disabled) { background: #18191c; color: var(--fg); }
+body.desktop .side-toggle { -webkit-app-region: no-drag; }
+/* 접힌 사이드바: 아이콘만. 이름은 화면에서만 숨기고 읽기 프로그램에는 남긴다 */
+.shell { transition: grid-template-columns var(--t-med) ease; }
+.shell.side-collapsed { --side-w: 56px; }
+.side-collapsed .sidebar { padding: 12px 8px; align-items: center; overflow-x: hidden; }
+.side-collapsed .brand { flex-direction: column; gap: 10px; padding: 4px 0 10px; }
+.side-collapsed .brand-name, .side-collapsed .nav-label, .side-collapsed .search-pill span, .side-collapsed .search-pill kbd {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+}
+.side-collapsed .search-pill { width: 40px; justify-content: center; padding: 0; }
+.side-collapsed .side-head, .side-collapsed .side-select, .side-collapsed .side-foot { display: none; }
+.side-collapsed nav { width: 100%; margin-top: 8px; }
+.side-collapsed .sidebar nav button { position: relative; justify-content: center; padding: 0; }
+.side-collapsed .sidebar nav button .badge { position: absolute; top: 2px; right: 4px; height: 14px; min-width: 14px; padding: 0 4px; font-size: var(--fs-xs); }
+html[data-motion="reduce"] .shell { transition: none; }
 .side-add { width: 24px; height: 24px; min-height: 0; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--muted); border-radius: 6px; }
 .side-add:hover { background: var(--surface); color: var(--fg); }
 .side-add svg { width: 14px; height: 14px; }

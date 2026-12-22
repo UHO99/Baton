@@ -44,6 +44,7 @@ test("설정에서 Jira 를 연결하고, 보드 «가져오기»에서 Jira 이
   expect((await request.post(`${API}/projects/${P}/gitlab/link`, { headers: { "x-user-id": lead, "x-cp-csrf": "1" }, data: { baseUrl: gl.url, project: "team/shop", token: GL_MAINTAINER } })).status()).toBe(201);
 
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "연동" }).click();
   const card = page.getByRole("region", { name: "Jira" });
   await card.scrollIntoViewIfNeeded();
   await card.getByLabel("Jira 주소").fill(jr.url);

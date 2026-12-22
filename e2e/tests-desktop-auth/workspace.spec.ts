@@ -99,7 +99,7 @@ test.beforeAll(async () => {
   });
   page = await app.firstWindow();
   await page.getByRole("region", { name: "로그인" }).getByRole("button", { name: "GitHub으로 로그인" }).click();
-  await expect(page.locator(".who")).toContainText("@demo-planner", { timeout: 30_000 });
+  await expect(page.locator(".side-foot .who")).toContainText("@demo-planner", { timeout: 30_000 });
 });
 
 test.afterAll(async () => {

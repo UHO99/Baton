@@ -36,19 +36,20 @@ test("로그인 전에는 로그인 화면이 나오고, GitHub으로 로그인�
   await expect(login).toContainText("저장소 권한은 요청하지 않고");
   await login.getByRole("button", { name: "GitHub으로 로그인" }).click();
   // 가짜 GitHub 기본 사용자 = demo-lead
-  await expect(page.locator(".who")).toContainText("김팀장 (@demo-lead)");
+  await expect(page.locator(".side-foot .who")).toContainText("김팀장 (@demo-lead)");
   await expect(page.getByLabel("개발용 사용자 전환")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "백로그", exact: true })).toBeVisible();
 });
 
 test("팀장: 쿠키 세션으로 티켓을 만들 수 있다 (CSRF 헤더 포함)", async () => {
-  await page.getByPlaceholder("새 티켓 제목 (팀장)").fill("로그인 후 첫 티켓");
+  await page.getByLabel("새 티켓 제목", { exact: true }).fill("로그인 후 첫 티켓");
   await page.getByRole("button", { name: "추가" }).click();
   await expect(page.locator("article", { hasText: "로그인 후 첫 티켓" })).toBeVisible();
 });
 
 test("팀장: 설정에서 아직 로그인한 적 없는 사람을 GitHub 아이디로 초대한다", async () => {
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "멤버" }).click();
   const members = page.getByRole("region", { name: "멤버" });
   await expect(members.locator("tr")).toHaveCount(3);
   await members.getByLabel("초대할 GitHub 아이디").fill("@newbie");
@@ -98,9 +99,9 @@ test("초대받은 신입: 안내 링크로 첫 로그인하면 바로 그 프�
   // 링크의 값은 한 번 쓰고 주소에서 지운다
   await expect(page.getByRole("heading", { name: "백로그", exact: true })).toBeVisible();
   expect(page.url()).not.toContain("project=");
-  await expect(page.locator(".who")).toContainText("신입사원 (@newbie)");
+  await expect(page.locator(".side-foot .who")).toContainText("신입사원 (@newbie)");
   await expect(page.getByRole("button", { name: "설정", exact: true })).toHaveCount(0);
-  await expect(page.getByPlaceholder("새 티켓 제목 (팀장)")).toHaveCount(0);
+  await expect(page.getByLabel("새 티켓 제목", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "기획서", exact: true }).click();
   await expect(page.getByLabel("기획 내용", { exact: true })).toBeVisible();
   // 기획서는 티켓 화면에서 여는 창이다. 닫고 나서 로그아웃
@@ -111,6 +112,7 @@ test("초대받은 신입: 안내 링크로 첫 로그인하면 바로 그 프�
 test("팀장 화면에서도 신입이 '로그인함'으로 바뀐다", async () => {
   await loginAs("demo-lead");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "멤버" }).click();
   const row = page.getByRole("region", { name: "멤버" }).locator("tr", { hasText: "@newbie" });
   await expect(row).toContainText("신입사원");
   await expect(row).not.toContainText("아직 로그인 안 함");

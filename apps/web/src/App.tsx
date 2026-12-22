@@ -1,6 +1,6 @@
 ﻿import { can, canViewLogs, TICKET_STATUSES, type TicketStatus } from "@cp/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AppNotification,
   authConfig,
@@ -18,7 +18,7 @@ import {
   AGENT_LABEL,
 } from "./api";
 import { DecisionBar } from "./DraftReview";
-import { GithubAppSetup, Settings } from "./TemplateSettings";
+import { GithubAppSetup, Settings, type SettingsGroup, settingsGroupOf } from "./TemplateSettings";
 import { ApprovalBadge, Deploys } from "./Deploy";
 import { DevAccounts } from "./DevAccounts";
 import { DbCopies } from "./DbCopies";
@@ -334,11 +334,20 @@ function Shell({
     setTab("board");
     setSpecsOpen(true);
   };
+  // 설정 화면에서 연 탭 묶음. GitHub·Vercel 설치에서 돌아오면 그 카드가 있는 묶음으로
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>(() =>
+    /[?&](vercel|vercel_error)=/.test(location.search) ? "deploy" : /[?&](github|github_error|github_pick|setup_error)=/.test(location.search) ? "repo" : "general",
+  );
+  const side = useSideCollapse();
+  const showRun = useRef(0);
   type Tab = typeof tab;
   /** 탭을 바꾼 뒤 그 카드가 그려지면 (불러오는 데 시간이 걸려도 3초까지 기다려) 화면 가운데로 옮기고 잠깐 강조한다 */
   const showCard = (card: string) => {
+    // 앞서 «가기»로 맞추던 카드가 있으면 그만 맞춘다 (두 카드가 서로 화면을 끌어당기지 않게)
+    const run = ++showRun.current;
     const until = Date.now() + 3000;
     const find = () => {
+      if (run !== showRun.current) return;
       const el = [...document.querySelectorAll<HTMLElement>("main section[aria-label], main [role=group][aria-label]")].find((e) => e.getAttribute("aria-label") === card);
       if (!el) {
         if (Date.now() < until) window.setTimeout(find, 60);
@@ -354,6 +363,7 @@ function Shell({
       const settle = Date.now() + 1500;
       let last = -1;
       const align = () => {
+        if (run !== showRun.current) return;
         const top = Math.round(el.getBoundingClientRect().top);
         if (top !== last) {
           last = top;
@@ -381,13 +391,16 @@ function Shell({
   const title = tab === "start" ? "시작하기" : (views.find((v) => v.id === tab)?.label ?? "");
 
   return (
-    <div className={`app shell${ticketId ? " drawer-open" : ""}`}>
+    <div className={`app shell${ticketId ? " drawer-open" : ""}${side.collapsed ? " side-collapsed" : ""}`}>
       <aside className="sidebar" aria-label="메뉴">
         <div className="brand">
           <span className="brand-dot" aria-hidden="true" />
-          Control Plane
+          <span className="brand-name">Control Plane</span>
+          <button className="side-toggle" aria-label={side.collapsed ? "메뉴 펼치기" : "메뉴 접기"} aria-expanded={!side.collapsed} title={side.collapsed ? "메뉴 펼치기" : "메뉴 접기 (아이콘만)"} onClick={side.toggle}>
+            <Icon name="sidebar" />
+          </button>
         </div>
-        <button className="search-pill" onClick={() => setPalette(true)} aria-label="검색 또는 이동 (Ctrl+K)">
+        <button className="search-pill" onClick={() => setPalette(true)} aria-label="검색 또는 이동 (Ctrl+K)" title={side.collapsed ? "검색 또는 이동 (Ctrl+K)" : undefined}>
           <Icon name="search" />
           <span>검색 또는 이동</span>
           <kbd>Ctrl K</kbd>
@@ -423,9 +436,9 @@ function Shell({
         <div className="side-head">보기</div>
         <nav>
           {shown.map((v) => (
-            <button key={v.id} className={tab === v.id ? "on" : ""} onClick={() => setTab(v.id)}>
+            <button key={v.id} className={tab === v.id ? "on" : ""} title={side.collapsed ? v.label : undefined} onClick={() => setTab(v.id)}>
               <Icon name={v.icon} />
-              {v.label}
+              <span className="nav-label">{v.label}</span>
             </button>
           ))}
           <StartTab key={me.userId + project.id} project={project} me={me} on={tab === "start"} onClick={() => setTab("start")} />
@@ -493,11 +506,13 @@ function Shell({
           go={(t, card) => {
             if (t === "specs") return openSpecs();
             setTab(t);
+            const g = t === "settings" && card ? settingsGroupOf(card) : undefined;
+            if (g) setSettingsGroup(g);
             if (card) showCard(card);
           }}
         />
       ) : tab === "settings" && can(me.role, "topic.manage") ? (
-        <Settings key={me.userId + project.id} project={project} me={me} />
+        <Settings key={me.userId + project.id} project={project} me={me} group={settingsGroup} setGroup={setSettingsGroup} />
       ) : (
         <Board key={me.userId + project.id} project={project} me={me} selected={ticketId} onSelect={openTicket} onSpecs={() => setSpecsOpen(true)} />
       )}
@@ -542,9 +557,10 @@ function StartTab({ project, me, on, onClick }: { project: Project; me: Member; 
   const q = useQuery({ queryKey: ["onboarding", project.id, me.userId], queryFn: () => api.onboarding(project.id), staleTime: 30_000 });
   const n = q.data?.remaining ?? 0;
   return (
-    <button className={on ? "on" : ""} onClick={onClick} aria-label={n ? `시작하기 (${n}개 남음)` : "시작하기"}>
+    <button className={on ? "on" : ""} onClick={onClick} aria-label={n ? `시작하기 (${n}개 남음)` : "시작하기"} title={n ? `시작하기 (${n}개 남음)` : "시작하기"}>
       <Icon name="flag" />
-      시작하기{n ? <span className="badge">{n}</span> : null}
+      <span className="nav-label">시작하기</span>
+      {n ? <span className="badge">{n}</span> : null}
     </button>
   );
 }
@@ -772,17 +788,6 @@ function Board({
             간단히
           </button>
           {can(me.role, "ticket.create") && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (title.trim()) create.mutate();
-              }}
-            >
-              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="새 티켓 제목 (팀장)" aria-label="새 티켓 제목" />
-              <button disabled={!title.trim() || create.isPending}>추가</button>
-            </form>
-          )}
-          {can(me.role, "ticket.create") && (
             <button aria-label="이슈 가져오기" title="연결된 저장소(GitHub·GitLab·Azure Boards)나 Jira 의 열린 이슈를 티켓으로 가져옵니다" onClick={() => setImporting(true)}>
               <Icon name="import" />
               가져오기
@@ -815,6 +820,18 @@ function Board({
               <h3>
                 {STATUS_LABEL[status]} <span className="col-count" aria-hidden="true">{total}</span>
               </h3>
+              {status === "backlog" && can(me.role, "ticket.create") && (
+                <form
+                  className="col-add"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (title.trim()) create.mutate();
+                  }}
+                >
+                  <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="+ 새 티켓 (Enter)" aria-label="새 티켓 제목" />
+                  {title.trim() && <button disabled={create.isPending}>추가</button>}
+                </form>
+              )}
               <div className="col-body">
                 {list.map(card)}
                 {status === "done" && older > 0 && (
@@ -1182,4 +1199,34 @@ function QuestionAnswers({
       )}
     </div>
   );
+}
+
+/**
+ * 사이드바 접기: 창이 1100px 보다 좁으면 아이콘만 보인다. 단추로 넓은 창에서도 접고 펼 수 있다 (고른 것은 기억).
+ * 창 폭이 기준을 넘나들면 고른 것을 지우고 다시 폭에 따른다.
+ */
+const SIDE_KEY = "cp.sidebar";
+function useSideCollapse() {
+  const mq = useMemo(() => window.matchMedia("(max-width: 1099px)"), []);
+  const [narrow, setNarrow] = useState(mq.matches);
+  const [pref, setPref] = useState<"open" | "closed" | null>(() => {
+    const v = localStorage.getItem(SIDE_KEY);
+    return v === "open" || v === "closed" ? v : null;
+  });
+  useEffect(() => {
+    const on = () => {
+      setNarrow(mq.matches);
+      setPref(null);
+      localStorage.removeItem(SIDE_KEY);
+    };
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [mq]);
+  const collapsed = pref ? pref === "closed" : narrow;
+  const toggle = () => {
+    const next = collapsed ? "open" : "closed";
+    setPref(next);
+    localStorage.setItem(SIDE_KEY, next);
+  };
+  return { collapsed, toggle };
 }

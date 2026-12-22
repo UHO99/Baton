@@ -17,6 +17,7 @@ const P: Record<string, string> = {
   report: "M5 3h14v18H5zM8 16v-3M12 16V9M16 16v-5M8 6h8",
   plus: "M12 5v14M5 12h14",
   import: "M12 3v12M7 10l5 5 5-5M4 17v3h16v-3",
+  sidebar: "M4 4h16v16H4zM9 4v16",
 };
 
 export function Icon({ name, size = 15 }: { name: keyof typeof P | string; size?: number }) {

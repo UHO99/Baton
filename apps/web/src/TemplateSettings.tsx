@@ -19,23 +19,60 @@ import { API_BASE, client, type Member, type Project, type ProjectMember, type P
 
 const ROLE_LABEL: Record<Role, string> = { lead: "팀장", developer: "개발자", planner: "기획자" };
 
-/** 팀장 전용 설정 화면: 멤버 + 티켓 템플릿 */
-export function Settings({ project, me }: { project: Project; me: Member }) {
+/** 설정 탭 묶음. cards 는 그 묶음에 든 카드의 aria-label (시작하기의 «바로 가기»가 어느 탭을 열지 고를 때 쓴다) */
+export const SETTINGS_GROUPS = [
+  { id: "general", label: "일반", cards: ["프로젝트", "티켓 템플릿"] },
+  { id: "repo", label: "저장소", cards: ["GitHub 저장소", "GitLab 저장소", "Azure DevOps 저장소", "Bitbucket 저장소", "Claude 공통 키트"] },
+  { id: "integrations", label: "연동", cards: ["Notion 연동", "Jira"] },
+  { id: "deploy", label: "배포", cards: ["배포 대상", "배포 승인 연결"] },
+  { id: "members", label: "멤버", cards: ["멤버"] },
+  { id: "audit", label: "감사 로그", cards: ["감사 로그"] },
+] as const;
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number]["id"];
+export const settingsGroupOf = (card: string): SettingsGroup | undefined => SETTINGS_GROUPS.find((g) => (g.cards as readonly string[]).includes(card))?.id;
+
+/** 팀장 전용 설정 화면: 탭 묶음으로 나눠 한 번에 한 묶음만 보인다 (긴 한 줄 화면 대신, UI 3단계) */
+export function Settings({ project, me, group, setGroup }: { project: Project; me: Member; group: SettingsGroup; setGroup: (g: SettingsGroup) => void }) {
   return (
-    <main className="specs">
-      <ProjectSettings key={project.id} project={project} me={me} />
-      <GithubRepo project={project} me={me} />
-      <GitlabRepo project={project} me={me} />
-      <AzureRepo project={project} me={me} />
-      <BitbucketRepo project={project} me={me} />
-      <ClaudeKit project={project} me={me} />
-      <DeployTargets project={project} me={me} />
-      <ApprovalSettings project={project} me={me} />
-      <Members project={project} me={me} />
-      <NotionTickets project={project} me={me} />
-      <JiraCard project={project} me={me} />
-      <TemplateSettings project={project} me={me} />
-      <AuditLog project={project} me={me} />
+    <main className="specs settings-page">
+      <div className="report-tabs settings-tabs" role="tablist" aria-label="설정 묶음">
+        {SETTINGS_GROUPS.map((g) => (
+          <button key={g.id} role="tab" id={`set-tab-${g.id}`} aria-selected={group === g.id} aria-controls="set-panel" className={group === g.id ? "on" : ""} onClick={() => setGroup(g.id)}>
+            {g.label}
+          </button>
+        ))}
+      </div>
+      <div className="settings-panel" role="tabpanel" id="set-panel" aria-labelledby={`set-tab-${group}`}>
+        {group === "general" && (
+          <>
+            <ProjectSettings key={project.id} project={project} me={me} />
+            <TemplateSettings project={project} me={me} />
+          </>
+        )}
+        {group === "repo" && (
+          <>
+            <GithubRepo project={project} me={me} />
+            <GitlabRepo project={project} me={me} />
+            <AzureRepo project={project} me={me} />
+            <BitbucketRepo project={project} me={me} />
+            <ClaudeKit project={project} me={me} />
+          </>
+        )}
+        {group === "integrations" && (
+          <>
+            <NotionTickets project={project} me={me} />
+            <JiraCard project={project} me={me} />
+          </>
+        )}
+        {group === "deploy" && (
+          <>
+            <DeployTargets project={project} me={me} />
+            <ApprovalSettings project={project} me={me} />
+          </>
+        )}
+        {group === "members" && <Members project={project} me={me} />}
+        {group === "audit" && <AuditLog project={project} me={me} />}
+      </div>
     </main>
   );
 }
@@ -756,10 +793,19 @@ export function GithubAppSetup() {
           {err}
         </p>
       )}
-      <div className="row">
-        <input aria-label="처음 설정 코드" placeholder="처음 설정 코드 (서버 창에 표시)" value={code} onChange={(e) => setCode(e.target.value)} required />{" "}
-        <input aria-label="내 GitHub 아이디" placeholder="내 GitHub 아이디 (팀장으로 등록)" value={admin} onChange={(e) => setAdmin(e.target.value)} required />{" "}
-        <input aria-label="조직 이름" placeholder="조직 이름 (개인 계정이면 비움)" value={owner} onChange={(e) => setOwner(e.target.value)} />{" "}
+      <div className="row fields">
+        <label className="field">
+          <span>처음 설정 코드</span>
+          <input aria-label="처음 설정 코드" placeholder="서버 창에 표시된 코드" value={code} onChange={(e) => setCode(e.target.value)} required />
+        </label>
+        <label className="field">
+          <span>내 GitHub 아이디 <small>팀장으로 등록</small></span>
+          <input aria-label="내 GitHub 아이디" placeholder="예: octocat" value={admin} onChange={(e) => setAdmin(e.target.value)} required />
+        </label>
+        <label className="field">
+          <span>조직 이름 <small>개인 계정이면 비움</small></span>
+          <input aria-label="조직 이름" value={owner} onChange={(e) => setOwner(e.target.value)} />
+        </label>
         <button className="primary" disabled={go.isPending}>
           {go.isPending ? "준비 중…" : "GitHub에서 만들기"}
         </button>

@@ -17,6 +17,7 @@ test("팀장: 설정의 감사 로그에서 거부된 시도까지 보고, 실�
   await page.goto("/");
   await page.getByLabel("개발용 사용자 전환").selectOption({ label: `${lead.name} (팀장)` });
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "감사 로그" }).click();
   const box = page.getByRole("region", { name: "감사 로그" });
   await expect(box.locator("tr", { hasText: `"${title}"` })).toContainText("티켓 만들기");
   const row = box.locator("tr", { hasText: `"${title} 몰래"` });

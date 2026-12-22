@@ -57,11 +57,11 @@ test("GitHub 로그인: 예전 설정의 팀장이 첫 프로젝트 팀장으로
 
   await page.goto(`${TEAM}/auth/github/start?redirect=${encodeURIComponent(`${TEAM}/`)}&login=team-boss`);
   await page.waitForURL(`${TEAM}/**`);
-  await expect(page.locator(".who")).toContainText("@team-boss");
+  await expect(page.locator(".side-foot .who")).toContainText("@team-boss");
   await expect(page.getByLabel("개발용 사용자 전환")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "백로그", exact: true })).toBeVisible();
 
-  await page.getByPlaceholder("새 티켓 제목 (팀장)").fill("팀 서버 첫 티켓");
+  await page.getByLabel("새 티켓 제목", { exact: true }).fill("팀 서버 첫 티켓");
   await page.getByRole("button", { name: "추가" }).click();
   await expect(page.locator("article", { hasText: "팀 서버 첫 티켓" })).toBeVisible();
 

@@ -116,3 +116,89 @@ test("styles.css 는 정한 글꼴 크기·굵기·간격만 쓴다 (2단계 기
   }
   expect(bad, "정한 간격이 아님").toEqual([]);
 });
+
+test("3단계 보드: 도구 줄이 한 줄이고, 새 티켓 칸은 백로그 칸 안에 있다", async ({ page }) => {
+  await asLead(page);
+  const tops = await page.locator(".toolbar").evaluate((bar) => [...bar.querySelectorAll(":scope > *, .toolbar-end > *")].map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
+  expect(Math.max(...tops) - Math.min(...tops), `도구 줄 세로 중심 ${tops}`).toBeLessThanOrEqual(4);
+  const backlog = page.locator(".board section").filter({ has: page.getByRole("heading", { name: "백로그", exact: true }) });
+  const input = backlog.getByLabel("새 티켓 제목", { exact: true });
+  await expect(input).toBeVisible();
+  await expect(backlog.getByRole("button", { name: "추가", exact: true })).toHaveCount(0);
+  const title = `백로그에서 만든 티켓 ${Date.now()}`;
+  await input.fill(title);
+  await input.press("Enter");
+  await expect(backlog.getByRole("button", { name: title })).toBeVisible();
+  await expect(input).toHaveValue("");
+});
+
+test("3단계 설정: 탭 묶음마다 그 카드만 보이고, 시작하기의 «가기»는 카드가 든 탭을 연다", async ({ page }) => {
+  await asLead(page);
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  const groups: Record<string, string[]> = {
+    일반: ["프로젝트", "티켓 템플릿"],
+    저장소: ["GitHub 저장소", "GitLab 저장소", "Azure DevOps 저장소", "Bitbucket 저장소", "Claude 공통 키트"],
+    연동: ["Notion 연동", "Jira"],
+    배포: ["배포 대상"],
+    멤버: ["멤버"],
+    "감사 로그": ["감사 로그"],
+  };
+  const all = Object.values(groups).flat();
+  for (const [tab, cards] of Object.entries(groups)) {
+    await page.getByRole("tab", { name: tab }).click();
+    await expect(page.getByRole("tab", { name: tab })).toHaveAttribute("aria-selected", "true");
+    for (const c of cards) await expect(page.getByRole("region", { name: c, exact: true })).toBeVisible();
+    for (const c of all.filter((x) => !cards.includes(x))) await expect(page.getByRole("region", { name: c, exact: true })).toHaveCount(0);
+  }
+  // 다른 화면에 갔다 와도 고른 탭이 남는다
+  await page.getByRole("button", { name: "티켓", exact: true }).click();
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "감사 로그" })).toHaveAttribute("aria-selected", "true");
+  // 시작하기 «저장소 연결 → 가기»는 저장소 탭을 연다 (지금 감사 로그 탭이어도)
+  await page.getByRole("button", { name: /^시작하기/ }).click();
+  await page.getByRole("list", { name: "필수 단계" }).locator("li", { hasText: "저장소 연결" }).getByRole("button", { name: "가기 →" }).click();
+  await expect(page.getByRole("tab", { name: "저장소" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("region", { name: "GitHub 저장소", exact: true })).toBeInViewport();
+});
+
+test("3단계 사이드바: 좁은 창에서는 아이콘만, 단추로 접고 펴며 고른 것은 새로 고쳐도 남는다", async ({ page }) => {
+  await asLead(page);
+  await page.evaluate(() => localStorage.removeItem("cp.sidebar"));
+  const side = page.locator(".sidebar");
+  const width = async () => Math.round((await side.boundingBox())!.width);
+  expect(await width()).toBeGreaterThan(200);
+  // 좁은 창 → 저절로 접힘, 메뉴 이름은 읽기 프로그램에 남아 눌러 갈 수 있다
+  await page.setViewportSize({ width: 1000, height: 760 });
+  await expect.poll(width).toBeLessThanOrEqual(56);
+  await expect(page.getByLabel("프로젝트")).toBeHidden();
+  await side.getByRole("button", { name: "마인드맵", exact: true }).click();
+  await expect(page.locator(".topbar h1")).toHaveText("마인드맵");
+  // 접힌 메뉴는 마우스를 올리면 이름 풍선이 뜬다 (화면 공통 풍선: title → data-tip)
+  await expect(side.getByRole("button", { name: "마인드맵", exact: true })).toHaveAttribute("data-tip", "마인드맵");
+  // 단추로 펼침 → 새로 고쳐도 펼친 채
+  await page.getByRole("button", { name: "메뉴 펼치기" }).click();
+  await expect.poll(width).toBeGreaterThan(200);
+  await page.reload();
+  await expect.poll(width).toBeGreaterThan(200);
+  // 넓은 창으로 돌아오면 고른 것을 지우고 폭에 따른다 → 넓은 창에서 직접 접기
+  await page.setViewportSize({ width: 1400, height: 860 });
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("cp.sidebar"))).toBeNull();
+  await page.getByRole("button", { name: "메뉴 접기" }).click();
+  await expect.poll(width).toBeLessThanOrEqual(56);
+  await page.getByRole("button", { name: "메뉴 펼치기" }).click();
+  await expect.poll(width).toBeGreaterThan(200);
+  await page.evaluate(() => localStorage.removeItem("cp.sidebar"));
+});
+
+test("3단계: 화면 제목과 같은 카드 제목을 되풀이하지 않는다, 카드 안 거르기 줄은 상자를 두르지 않는다", async ({ page }) => {
+  await asLead(page);
+  for (const v of ["배포", "개발 계정"]) {
+    await page.locator(".sidebar").getByRole("button", { name: v, exact: true }).click();
+    await expect(page.locator(".topbar h1")).toHaveText(v);
+    await expect(page.locator("main").getByRole("heading", { name: v, exact: true })).toHaveCount(0);
+  }
+  await page.locator(".sidebar").getByRole("button", { name: "배포", exact: true }).click();
+  const bar = page.locator(".card .filter-bar").first();
+  await expect(bar).toHaveCSS("border-top-width", "0px");
+  await expect(bar).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+});

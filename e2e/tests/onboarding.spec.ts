@@ -41,10 +41,13 @@ test("시작하기 점검표", async ({ page }) => {
   await card.getByRole("list", { name: "선택 단계" }).locator("li", { hasText: "Claude 공통 키트" }).getByRole("button", { name: "가기 →" }).click();
   const kit = page.getByRole("region", { name: "Claude 공통 키트" });
   await expect(kit).toHaveClass(/card-flash/);
-  // 카드 머리가 위 머리줄(48px) 바로 아래에 온다 (위 카드가 늦게 그려져도 다시 맞춘다)
-  await expect.poll(async () => Math.round((await kit.boundingBox())!.y), { timeout: 4000 }).toBe(64);
+  // 설정은 탭 묶음이라 그 카드가 든 «저장소» 탭이 열린다
+  await expect(page.getByRole("tab", { name: "저장소" })).toHaveAttribute("aria-selected", "true");
+  // 카드가 화면 안에 오고, 위에 붙은 설정 탭 줄에 가리지 않는다 (탭 묶음이 짧으면 맨 아래까지만 내려간다)
+  const tabsBottom = async () => { const b = (await page.getByRole("tablist", { name: "설정 묶음" }).boundingBox())!; return b.y + b.height; };
+  await expect(kit).toBeInViewport();
   await page.waitForTimeout(1600);
-  expect(Math.round((await kit.boundingBox())!.y)).toBe(64);
+  expect((await kit.boundingBox())!.y).toBeGreaterThanOrEqual(await tabsBottom());
   await expect(kit.getByRole("heading", { name: "Claude 공통 키트" })).toBeInViewport();
   await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/onboarding-go.png` : "test-results/onboarding-go.png" });
 });

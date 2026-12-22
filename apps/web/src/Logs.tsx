@@ -98,7 +98,6 @@ export function Logs({ project, me, preset }: { project: Project; me: Member; pr
     return (
       <main className="specs">
         <section className="card" aria-label="로그">
-          <h3>로그</h3>
           <p className="hint">볼 수 있는 배포 대상이 없습니다. 팀장이 설정 → 배포 대상에서 Vercel·Render 대상을 연결하면 여기서 로그를 볼 수 있습니다 (Netlify·GitHub Actions 는 배포 기록만). (운영 로그는 팀장만 봅니다)</p>
         </section>
       </main>

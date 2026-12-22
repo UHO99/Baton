@@ -44,7 +44,7 @@ test("데스크톱: 로그인 화면에서 GitHub 로그인을 마치면 보드�
   await expect(login).toContainText("기본 브라우저가 열립니다", { timeout: 30_000 });
   await shot("1-login");
   await login.getByRole("button", { name: "GitHub으로 로그인" }).click();
-  await expect(page.locator(".who")).toContainText("이기획 (@demo-planner)", { timeout: 30_000 });
+  await expect(page.locator(".side-foot .who")).toContainText("이기획 (@demo-planner)", { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "백로그", exact: true })).toBeVisible();
   await shot("2-board");
 });
@@ -58,7 +58,7 @@ test("데스크톱: 세션 쿠키는 HttpOnly라 화면 스크립트에서 읽�
 
 test("데스크톱: 앱을 다시 그려도(새로 고침) 로그인이 유지되고, 로그아웃하면 로그인 화면으로 간다", async () => {
   await page.reload();
-  await expect(page.locator(".who")).toContainText("@demo-planner");
+  await expect(page.locator(".side-foot .who")).toContainText("@demo-planner");
   await page.getByRole("button", { name: "로그아웃" }).click();
   await expect(page.getByRole("region", { name: "로그인" })).toBeVisible();
   await shot("3-logout");

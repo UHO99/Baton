@@ -20,7 +20,6 @@ export function DevAccounts({ project, me }: { project: Project; me: Member }) {
   return (
     <main className="specs">
       <section className="card" aria-label="개발 계정">
-        <h3>개발 계정</h3>
         <p className="hint">
           dev·사본(local-copy) 환경의 테스트 로그인 계정과 외부 서비스 샌드박스 계정입니다. 운영(prod) 계정은 등록할 수 없습니다. 비밀값은 암호화해 두고,
           [보기]·[복사]를 누를 때만 풀며 누가 언제 봤는지 감사 로그에 남습니다. {me.role === "planner" && "기획자는 사본 계정만 볼 수 있습니다."}

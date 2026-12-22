@@ -52,6 +52,7 @@ test.afterAll(async () => {
 test("팀장: GitHub App을 설치하고 돌아오면 설정 화면에서 결과를 본다", async () => {
   await loginAs("demo-lead");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "저장소" }).click();
   const gh = page.getByRole("region", { name: "GitHub 저장소" });
   await expect(gh).toContainText("아직 연결된 저장소가 없습니다");
   await gh.getByRole("button", { name: "GitHub App 설치" }).click();
@@ -101,7 +102,7 @@ test("팀장: 저장소를 연결하고 기본 브랜치 보호 규칙을 건다
 
 test("팀장: 티켓을 기획자에게 맡기고, 담당자가 정해지면 draft 브랜치를 만들 수 있다", async () => {
   await page.getByRole("button", { name: "티켓", exact: true }).click();
-  await page.getByPlaceholder("새 티켓 제목 (팀장)").fill("결제 시안 GitHub 연동");
+  await page.getByLabel("새 티켓 제목", { exact: true }).fill("결제 시안 GitHub 연동");
   await page.getByRole("button", { name: "추가" }).click();
   await page.getByRole("button", { name: "결제 시안 GitHub 연동" }).click();
   const panel = page.getByRole("complementary", { name: "티켓 상세" });
@@ -256,6 +257,7 @@ test("개발자: 마이그레이션이 든 제출은 스키마 변경을 미리 
 test("팀장: 이미 설치한 App을 다시 설치하지 않고 가져온다 (여럿이면 골라서)", async () => {
   await loginAs("demo-lead");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "저장소" }).click();
   const gh = page.getByRole("region", { name: "GitHub 저장소" });
   // 가짜 GitHub에서 multi-admin 계정으로 인증한 것처럼: 이 계정은 demo-org와 multi-admin 두 설치에 접근할 수 있다
   await page.route(/\/login\/oauth\/authorize\?/, (route) => {
@@ -334,6 +336,7 @@ test("팀장: 여러 언어 저장소면 키트 화면에 폴더별 검사(언�
   try {
     await loginAs("demo-lead");
     await page.getByRole("button", { name: "설정", exact: true }).click();
+    await page.getByRole("tab", { name: "저장소" }).click();
     const parts = page.getByRole("region", { name: "Claude 공통 키트" }).getByRole("region", { name: "폴더별 검사" });
     await expect(parts.getByRole("listitem")).toHaveCount(3);
     await expect(parts.getByRole("listitem").nth(0)).toContainText("backend/Java타입 ./mvnw -B -q test-compile");
@@ -362,6 +365,7 @@ test("팀장: 배포 대상을 연결하면, PR 머지 커밋이 든 성공 배�
 
   await loginAs("demo-lead");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "배포" }).click();
   const box = page.getByRole("region", { name: "배포 대상" });
   const form = box.getByRole("form", { name: "배포 대상 추가" });
   const deploy = (body: unknown) => fetch(`${DEPLOY}/_mock/deploy`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -413,6 +417,7 @@ test("팀장: GitHub Actions 배포 워크플로를 토큰 없이 연결하면, 
   await run({ workflow: "deploy-fly.yml", sha: MAIN, conclusion: "failure" });
   await loginAs("demo-lead");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "배포" }).click();
   const box = page.getByRole("region", { name: "배포 대상" });
   const form = box.getByRole("form", { name: "배포 대상 추가" });
   await form.getByLabel("배포 플랫폼").selectOption("github");
@@ -477,6 +482,7 @@ test("팀장: production에 승인 규칙을 걸면, GitHub이 물어 온 배포
   const GH = "http://127.0.0.1:4998";
   await loginAs("demo-lead");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "배포" }).click();
   const box = page.getByRole("region", { name: "배포 승인 연결" });
   await box.getByRole("button", { name: "승인 규칙 걸기" }).click();
   await expect(box.getByRole("status")).toContainText("production 환경에 승인 규칙을 걸었습니다");
@@ -534,6 +540,7 @@ test("팀장: DB 탭에서 DB 파이프라인을 버튼 한 번으로 설치하�
 test("팀장: Vercel Integration 정보를 넣고 'Vercel 연결'로 설치하면, 토큰 없이 연결을 골라 배포 대상을 만든다", async () => {
   await loginAs("demo-lead");
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "배포" }).click();
   const box = page.getByRole("region", { name: "배포 대상" });
   const vc = box.getByLabel("Vercel 연결", { exact: true });
   await vc.getByRole("button", { name: "넣기" }).click();
@@ -550,6 +557,7 @@ test("팀장: Vercel Integration 정보를 넣고 'Vercel 연결'로 설치하�
   // 이 창으로 돌아오면 연결 목록이 새로 고쳐진다
   await page.reload();
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "배포" }).click();
   await expect(box.getByRole("list", { name: "Vercel 연결 목록" })).toContainText("Mock Team");
   const form = box.getByRole("form", { name: "배포 대상 추가" });
   await form.getByLabel("배포 플랫폼").selectOption("vercel");

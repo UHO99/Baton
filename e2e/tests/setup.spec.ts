@@ -6,6 +6,7 @@ test("처음 설정: GitHub App 자동 만들기 양식", async ({ page, request
   const sw = page.getByLabel("개발용 사용자 전환");
   await sw.selectOption({ label: (await sw.locator("option", { hasText: "(팀장)" }).first().textContent())! });
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "저장소" }).click();
   const form = page.getByRole("form", { name: "GitHub App 자동 만들기" });
   await expect(form).toBeVisible();
   await form.getByLabel("처음 설정 코드").fill("WRONG123");

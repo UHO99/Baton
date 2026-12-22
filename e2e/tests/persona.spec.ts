@@ -66,7 +66,7 @@ test.afterAll(async () => {
 test("팀장: 토픽을 골라 티켓을 만든다", async () => {
   await actAs("팀장 (팀장)");
   await page.getByLabel("토픽 필터").selectOption("결제");
-  await page.getByPlaceholder("새 티켓 제목 (팀장)").fill("결제 화면 개편");
+  await page.getByLabel("새 티켓 제목", { exact: true }).fill("결제 화면 개편");
   await page.getByRole("button", { name: "추가" }).click();
   await expect(article("결제 화면 개편")).toContainText("결제");
   await page.getByLabel("토픽 필터").selectOption("");
@@ -111,7 +111,7 @@ test("기획자: 위임받은 티켓을 진행해 리뷰로 넘기고, 완료는
   await mine.getByRole("button", { name: "→ 리뷰" }).click();
   await expect(column("리뷰").locator("article")).toHaveCount(1);
   await expect(mine.getByRole("button", { name: "→ 완료" })).toHaveCount(0);
-  await expect(page.getByPlaceholder("새 티켓 제목 (팀장)")).toHaveCount(0);
+  await expect(page.getByLabel("새 티켓 제목")).toHaveCount(0);
 });
 
 test("기획자: 기획서를 내고, 잘못된 초안은 이유를 보고 고쳐서 올린다", async () => {

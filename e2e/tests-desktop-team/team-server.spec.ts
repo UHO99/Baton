@@ -112,13 +112,14 @@ test("팀장 PC: 이 팀 서버로 작업하기 → 로그인하면 첫 프로�
   await page.getByRole("button", { name: "이 팀 서버로 작업하기" }).click();
   await page.waitForURL(`${URL_}/**`);
   await page.getByRole("region", { name: "로그인" }).getByRole("button", { name: "GitHub으로 로그인" }).click();
-  await expect(page.locator(".who")).toContainText("@team-boss", { timeout: 30_000 });
+  await expect(page.locator(".side-foot .who")).toContainText("@team-boss", { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "백로그", exact: true })).toBeVisible();
-  await page.getByPlaceholder("새 티켓 제목 (팀장)").fill("팀 서버에서 만든 티켓");
+  await page.getByLabel("새 티켓 제목", { exact: true }).fill("팀 서버에서 만든 티켓");
   await page.getByRole("button", { name: "추가" }).click();
   await expect(page.locator("article", { hasText: "팀 서버에서 만든 티켓" })).toBeVisible();
 
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "멤버" }).click();
   const members = page.getByRole("region", { name: "멤버" });
   await members.getByLabel("초대할 GitHub 아이디").fill("team-dev");
   await members.getByLabel("초대할 역할").selectOption({ label: "개발자" });
@@ -135,7 +136,7 @@ test("팀원 PC: 같은 주소로 연결해 로그인하면 같은 티켓이 보
   const p = await mate.firstWindow();
   await p.waitForURL(`${URL_}/**`);
   await p.getByRole("region", { name: "로그인" }).getByRole("button", { name: "GitHub으로 로그인" }).click();
-  await expect(p.locator(".who")).toContainText("@team-dev", { timeout: 30_000 });
+  await expect(p.locator(".side-foot .who")).toContainText("@team-dev", { timeout: 30_000 });
   await p.getByRole("button", { name: "티켓", exact: true }).click().catch(() => {});
   await expect(p.locator("article", { hasText: "팀 서버에서 만든 티켓" })).toBeVisible();
   await expect(p.locator(".version-notice")).toHaveText("팀 서버와 버전이 다릅니다 (서버 0.1.0, 내 앱 0.1.3)");

@@ -172,7 +172,6 @@ export function Reports({ project, me }: { project: Project; me: Member }) {
           />
         ) : (
           <section className="card report-empty">
-            <h3>보고서</h3>
             <p className="hint">{list.isLoading ? "불러오는 중…" : "아직 만든 보고서가 없습니다. 팀장·개발자가 만들면 여기에 보입니다."}</p>
           </section>
         )}

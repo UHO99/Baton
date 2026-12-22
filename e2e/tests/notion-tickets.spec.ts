@@ -83,6 +83,7 @@ test("Notion 연동: 연결·동기화·티켓 상세, Notion 에서 만든 행�
   await expect(page.getByRole("button", { name: `노션 기록 ${stamp}` })).toBeVisible();
 
   await page.getByRole("button", { name: "설정", exact: true }).click();
+  await page.getByRole("tab", { name: "연동" }).click();
   const card = page.getByRole("region", { name: "Notion 연동" });
   await card.getByLabel("Notion 통합 토큰").fill("ntn_test");
   await card.getByLabel("상위 페이지").fill("1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d");

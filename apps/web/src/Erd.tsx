@@ -191,7 +191,6 @@ function ErdInner({ project, me, preset }: { project: Project; me: Member; prese
     return (
       <main className="specs">
         <section className="card" aria-label="ERD">
-          <h3>ERD</h3>
           <p className="hint">
             아직 올라온 dev DB 구조가 없습니다. 팀장이 <code>cplane db snapshot --source dev</code> 로 구조를 올리면(데이터 없이 테이블·칸·관계만) 여기에 그려집니다.
           </p>

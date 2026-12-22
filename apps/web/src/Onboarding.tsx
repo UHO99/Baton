@@ -20,7 +20,7 @@ export function Onboarding({ project, me, go }: { project: Project; me: Member; 
     <li key={i.id} className={i.done ? "ok" : ""}>
       <strong>{i.title}</strong> <span className="hint">{i.detail.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (d) => new Date(d).toLocaleString("ko-KR"))}</span>{" "}
       {!i.done && i.tab && (
-        <button className="link" onClick={() => go(i.tab!, i.card)}>
+        <button className="link" onClick={() => go(i.tab!, i.card ?? (i.id === "repo" || i.id === "protection" ? "GitHub 저장소" : undefined))}>
           가기 →
         </button>
       )}
@@ -34,7 +34,7 @@ export function Onboarding({ project, me, go }: { project: Project; me: Member; 
   return (
     <main className="specs">
       <section className="card" aria-label="시작하기">
-        <h3>시작하기 {q.data && (q.data.remaining ? `· 필수 ${q.data.remaining}개 남음` : "· 필수 설정 끝")}</h3>
+        <h3>{q.data ? (q.data.remaining ? `필수 ${q.data.remaining}개 남음` : "필수 설정 끝") : "\u00a0"}</h3>
         <p className="hint">{intro}</p>
         {q.isError && <p className="error">{(q.error as Error).message}</p>}
         <h4>필수</h4>
