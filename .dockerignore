@@ -1,0 +1,26 @@
+# 이미지 만들 때 보내지 않는 것 (Dockerfile 참고). 비밀(.env·키)과 큰 빌드 결과·기록은 절대 넣지 않는다
+.git
+**/node_modules
+**/dist
+**/.turbo
+**/.data
+**/.env
+**/.env.*
+apps/api/.keys
+apps/api/bundle
+apps/desktop/pack
+apps/desktop/release
+apps/desktop/.dev
+e2e/test-results*
+e2e/playwright-report*
+e2e/desktop-qa
+_to_delete
+logs
+.demo
+*.log
+*-log.txt
+herdr-shot-*.png
+qa-desktop-*.txt
+invite-log.txt
+env-template.txt
+packages/kit/src/files.generated.ts

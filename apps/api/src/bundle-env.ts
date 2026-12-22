@@ -5,6 +5,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const put = (k: string, v: string) => {
   if (!process.env[k]) process.env[k] = v;
 };
+// Render 같은 호스팅: 포트는 PORT 로, 바깥 주소는 RENDER_EXTERNAL_URL 로 알려 준다 (직접 적은 API_PORT·API_PUBLIC_URL 이 우선)
+if (process.env.PORT) put("API_PORT", process.env.PORT);
+if (process.env.RENDER_EXTERNAL_URL) put("API_PUBLIC_URL", process.env.RENDER_EXTERNAL_URL);
 put("CP_MIGRATIONS_DIR", join(here, "drizzle"));
 put("CP_WEB_DIR", join(here, "web"));
 put("CPLANE_BUNDLE_PATH", join(here, "cplane.cjs"));

@@ -2,7 +2,7 @@ import "reflect-metadata";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { NestFactory } from "@nestjs/core";
 import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
-import { createDb } from "./db/client.js";
+import { createDb, pendingMigrations } from "./db/client.js";
 import { seedIfEmpty } from "./db/demo-data.js";
 import { BODY_LIMIT, buildAppModule, configureApp } from "./http/app.module.js";
 import { startRelay } from "./github/relay.js";
@@ -35,8 +35,18 @@ const { db, close: closeDb } = await createDb(url).catch((e: Error & { cause?: {
 });
 // 디스크 없는 클라우드에서는 파일 키가 재배포 때 사라져 저장한 비밀값을 못 연다
 if (team && !url.startsWith("pglite:") && !process.env.CP_MASTER_KEY) {
-  console.error("\n[팀 서버] 클라우드 팀 서버에는 CP_MASTER_KEY 가 필요합니다. 안내서의 키 만들기를 보세요.\n");
+  console.error("\n[팀 서버] 클라우드 팀 서버에는 CP_MASTER_KEY(base64 32바이트)가 필요합니다. Render 는 render.yaml 로 만들면 저절로 넣습니다. 안내서(docs/team-server.md)를 보세요.\n");
   process.exit(1);
+}
+// Postgres 는 마이그레이션을 사람이 적용한다 (CLAUDE.md). 빠졌으면 표가 없다는 오류 대신 할 일을 알려 준다
+if (team && !url.startsWith("pglite:")) {
+  const m = await pendingMigrations(db);
+  if (m.applied < m.needed) {
+    console.error(`\n[팀 서버] DB 에 마이그레이션이 다 적용되지 않았습니다 (적용 ${m.applied} / 필요 ${m.needed}).`);
+    console.error("이 판의 저장소에서 DATABASE_URL 을 이 DB 의 바깥 주소로 두고 pnpm db:migrate 를 실행한 뒤 다시 배포하세요. 안내서(docs/team-server.md)의 «DB 준비»를 보세요.\n");
+    await closeDb();
+    process.exit(1);
+  }
 }
 // 처음 설정(GitHub App 등)은 DB 에 둔다. 예전 setup.json 은 한 번 옮긴다
 const { moved } = await initSetupStore(db);
@@ -85,7 +95,11 @@ try {
 }
 console.log(`API: ${team ? (process.env.API_PUBLIC_URL ?? `http://0.0.0.0:${port}`) : `http://localhost:${port}`} (DB: ${url.startsWith("pglite:") ? url : "postgres"})`);
 if (!process.env.GITHUB_APP_ID) {
-  console.log(`\nGitHub 연결 전입니다. 웹 화면의 설정 → "GitHub App 자동 만들기"에서 이 처음 설정 코드를 넣으세요: ${setupCode()}\n`);
+  console.log(
+    team
+      ? `\n처음 설정 코드: ${setupCode()}\n팀 서버 주소를 브라우저로 열고 «팀 서버 처음 설정»에서 이 코드를 넣으세요.\n`
+      : `\nGitHub 연결 전입니다. 웹 화면의 설정 → "GitHub App 자동 만들기"에서 이 처음 설정 코드를 넣으세요: ${setupCode()}\n`,
+  );
 }
 if (process.env.CP_RELAY_URL) startRelay(process.env.CP_RELAY_URL, `http://localhost:${port}/github/webhook`);
 

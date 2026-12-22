@@ -146,14 +146,14 @@ GitHub App 이 아직 없으면 서버는 **처음 설정 상태**로 켜진다.
 - `render.yaml`: 웹 서비스(Docker, `plan: free`) + Postgres(`plan: free`). **디스크 없음.**
   - 디스크가 없으므로 다시 배포하면 컨테이너 파일은 사라진다. 그래서 잃으면 안 되는 것을 파일에 두지 않는다:
     - 처음 설정(GitHub App 값) → **DB 의 서버 설정 표** (§5).
-    - 마스터 키 → 환경 변수 `CP_MASTER_KEY` (필수). 팀 서버 모드 + Postgres 인데 `CP_MASTER_KEY` 가 없으면 시작을 거부한다: "클라우드 팀 서버에는 CP_MASTER_KEY 가 필요합니다. 안내서의 키 만들기를 보세요". 값은 사용자가 만들어 Render 환경 변수에 넣는다(안내서에 만드는 명령).
+    - 마스터 키 → 환경 변수 `CP_MASTER_KEY` (필수). 팀 서버 모드 + Postgres 인데 `CP_MASTER_KEY` 가 없으면 시작을 거부한다: "클라우드 팀 서버에는 CP_MASTER_KEY(base64 32바이트)가 필요합니다. Render 는 render.yaml 로 만들면 저절로 넣습니다. 안내서(docs/team-server.md)를 보세요". (구현) 값은 `render.yaml` 의 `generateValue: true` 로 Render 가 만든다(base64 256비트 = 필요한 모양과 같음, Render 문서 blueprint-spec). 사용자는 대시보드에서 값을 보고 따로 적어 둔다(백업).
     - 처음 설정 코드는 잃어도 된다(다시 켜면 새로 만들어 로그에 찍음).
-  - `API_PUBLIC_URL` 은 사용자가 Render 주소(`https://<이름>.onrender.com`)나 자기 도메인으로 넣는다. `DATABASE_URL` 은 Render Postgres 에서 받는다.
+  - `API_PUBLIC_URL` 은 비어 있으면 Render 가 주는 `RENDER_EXTERNAL_URL`(`https://<이름>.onrender.com`)을 쓰고, 포트는 Render 의 `PORT`(기본 10000)를 쓴다(구현: `bundle-env.ts`). 자기 도메인이면 사용자가 `API_PUBLIC_URL` 을 넣는다. `DATABASE_URL` 은 Render Postgres 에서 받는다.
 - **무료 플랜의 한계** (안내서와 시작하기 화면에 적는다. 문서로 숫자를 다시 확인한다):
-  - 웹 서비스는 한동안 요청이 없으면 잠들고, 다음 요청 때 깨는 데 시간이 걸린다. 잠든 동안 1분마다 GitHub 확인과 실시간 알림이 멈춘다. 웹훅은 직접 받으므로 깨어나면 들어온다.
-  - 무료 Postgres 는 기간이 지나면 만료된다. 계속 쓰려면 유료로 올려야 한다.
+  - (Render 문서 2026-12 확인) 웹 서비스는 15분 동안 요청이 없으면 잠들고, 다음 요청 때 깨는 데 약 1분 걸린다. 잠든 동안 1분마다 GitHub 확인과 실시간 알림이 멈춘다. 웹훅은 직접 받으므로 깨어나면 들어온다.
+  - 무료 Postgres 는 만든 지 30일 뒤 만료되고, 14일 안에 유료로 올리지 않으면 지워진다. 작업 공간당 하나, 1GB.
   - 그래서 무료는 "써 보기"용, 계속 쓰려면 유료 플랜으로 올린다고 안내한다. 유료로 올려도 코드·설정은 그대로.
-- 마이그레이션: Postgres 는 자동 적용하지 않는다. 안내서에 "배포 전에 `DATABASE_URL=<Render 외부 주소> pnpm db:migrate` 를 직접"으로 적는다. **[근거: CLAUDE.md, KIT §4]**
+- 마이그레이션: Postgres 는 자동 적용하지 않는다. 안내서에 "배포 전에 `DATABASE_URL=<Render 외부 주소>?sslmode=require pnpm db:migrate` 를 직접"으로 적는다. **[근거: CLAUDE.md, KIT §4]** (Render 문서: 무료 플랜에는 preDeployCommand 가 없다.) 팀 서버 + Postgres 는 시작할 때 적용 수를 세어, 빠졌으면 "DB 에 마이그레이션이 다 적용되지 않았습니다 (적용 a / 필요 b)…"를 찍고 종료 코드 1 로 끝난다(배포 실패로 보임).
 - HTTPS 는 Render 가 준다. 그래서 쿠키는 `Secure` 로 나간다. **[근거: cookieSecure]**
 - 안내서 `docs/team-server.md`: B 와 A 의 처음 설정 순서, 팀원 초대, 백업, 주소 바꾸기, 자주 묻는 질문.
 

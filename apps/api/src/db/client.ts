@@ -1,6 +1,8 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -34,4 +36,17 @@ export async function createDb(url: string): Promise<{ db: Db; close: () => Prom
   const pool = new pg.Pool({ connectionString: url });
   const db = drizzle(pool, { schema }) as unknown as Db;
   return { db, close: () => pool.end() };
+}
+
+/**
+ * 적용 안 된 마이그레이션 수 (Postgres 는 자동 적용하지 않으므로, 팀 서버가 시작할 때 알려 주려고).
+ * 필요 = 마이그레이션 폴더의 기록(meta/_journal.json), 적용 = drizzle.__drizzle_migrations 의 줄 수 (표가 없으면 0)
+ */
+export async function pendingMigrations(db: Db, dir = MIGRATIONS_DIR): Promise<{ applied: number; needed: number }> {
+  const needed = (JSON.parse(readFileSync(join(dir, "meta", "_journal.json"), "utf8")) as { entries: unknown[] }).entries.length;
+  const applied = await db
+    .execute(sql`select count(*)::int as n from drizzle.__drizzle_migrations`)
+    .then((r) => Number((r as unknown as { rows: { n: number }[] }).rows[0]?.n ?? 0))
+    .catch(() => 0);
+  return { applied, needed };
 }

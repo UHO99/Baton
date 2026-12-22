@@ -760,7 +760,7 @@ export async function startMockGithub(
     }
     res.writeHead(404).end();
   });
-  await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
+  await new Promise<void>((r) => server.listen(port, process.env.MOCK_GITHUB_HOST ?? "127.0.0.1", r));
   const addr = server.address() as { port: number };
   return { url: `http://127.0.0.1:${addr.port}`, server, state, close: () => new Promise((r) => server.close(() => r())) };
 }

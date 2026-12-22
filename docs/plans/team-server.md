@@ -79,6 +79,7 @@
 ### T9. Dockerfile + render.yaml
 - 층: 빌드 · 위험: `단순` · depends_on: T5, T1c
 - §4.7 그대로(무료 플랜, 디스크 없음, `CP_MASTER_KEY` 필수). Render Blueprint 문서 확인(Docker 서비스, Postgres, 무료 한계).
+- (구현) `Dockerfile`(만드는 단계에서 서버 묶음 → 실행 이미지엔 묶음만, node 사용자), `.dockerignore`(비밀·빌드 결과 제외), `render.yaml`(웹 Docker free + Postgres free, `CP_MASTER_KEY` generateValue), `bundle-env.ts` 의 `PORT`·`RENDER_EXTERNAL_URL`, 시작할 때 빠진 마이그레이션 알림.
 - 완료 증거: 로컬 `docker build` → Postgres 컨테이너와 띄움 → 시험용으로 새로 만든 빈 컨테이너 DB 에 `pnpm db:migrate` (사용자의 DB 에는 하지 않음) → `/health`·웹·처음 설정 상태.
 
 ## 문서

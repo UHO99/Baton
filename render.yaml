@@ -1,0 +1,23 @@
+# Render Blueprint: 클라우드 팀 서버 한 대 + Postgres (docs/team-server.md «클라우드(Render)»)
+# 무료 플랜으로 써 볼 수 있다. 무료의 한계(15분 쉬면 잠듦, 무료 DB 는 만든 지 30일 뒤 만료)는 안내서에.
+# 비밀값은 이 파일에 적지 않는다. CP_MASTER_KEY 는 Render 가 만들어 주며, 따로 적어 두어야 한다(백업).
+services:
+  - type: web
+    name: control-plane
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: control-plane-db
+          property: connectionString
+      # 저장한 비밀(GitHub App 키 등)을 여는 열쇠. base64 32바이트 = Render 가 만드는 값의 모양과 같다
+      - key: CP_MASTER_KEY
+        generateValue: true
+      # 바깥 주소는 RENDER_EXTERNAL_URL(https://<이름>.onrender.com)을 쓴다. 자기 도메인이면 API_PUBLIC_URL 을 대시보드에서 넣는다
+databases:
+  - name: control-plane-db
+    plan: free
+    postgresMajorVersion: "16"
