@@ -629,6 +629,7 @@ ul.deploys { list-style: none; padding: 0; margin: 4px 0; }
 .invite-guide pre { margin: 0; padding: 10px 12px; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-all; }
 .invite-guide .row { align-items: center; }
 .error.banner { margin: 12px 24px 0; padding: 8px 12px; border-radius: var(--r); }
+.warn.banner { margin: 12px 24px 0; padding: 8px 12px; border-radius: var(--r); background: var(--yellow-bg); color: var(--yellow); border: 1px solid rgba(227, 179, 65, .3); font-size: var(--fs-sm); }
 /* GitHub App 자동 만들기: 설명 · 입력 줄 · 도움말 사이 간격 */
 .gh-setup { display: grid; gap: 8px; }
 .gh-setup > p { margin: 0; }

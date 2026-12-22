@@ -355,6 +355,7 @@ function Shell({
     };
   }, []);
   const live = useRealtime(project, me, toasts.show);
+  const longOffline = useLongFalse(live, 5000);
 
   const [palette, setPalette] = useState(false);
   // 기획서 = 탭이 아니라 티켓 화면에서 여는 창. 사용자를 바꿔도 열린 채로 둔다 (예전 탭과 같게)
@@ -473,7 +474,7 @@ function Shell({
           <StartTab key={me.userId + project.id} project={project} me={me} on={tab === "start"} onClick={() => setTab("start")} />
         </nav>
         <div className="side-foot">
-          <span className={`live ${live ? "on" : "off"}`} role={live ? undefined : "status"} title={live ? "서버와 실시간 연결됨" : "서버와 실시간 연결이 끊겨 다시 연결하는 중입니다. 화면은 새로 고침해야 최신이 됩니다"}>
+          <span className={`live ${live ? "on" : "off"}`} role={live ? undefined : "status"} title={live ? "서버와 실시간 연결됨" : "서버와 실시간 연결이 끊겨 다시 연결하는 중입니다. 다시 이어지면 화면을 새로 읽습니다"}>
             {live ? "실시간 연결됨" : "실시간 끊김"}
           </span>
           <MotionSetting />
@@ -508,6 +509,11 @@ function Shell({
       {notMember && (
         <p className="error banner" role="alert">
           링크의 프로젝트에 아직 참여하지 않았습니다. 팀장에게 GitHub 아이디로 초대를 요청하세요. (지금은 {project.name} 을 엽니다)
+        </p>
+      )}
+      {longOffline && (
+        <p className="warn banner" role="status">
+          서버와 연결이 끊겼습니다. 서버 PC(팀 서버)가 켜져 있는지 확인하세요. 다시 이어지면 이 알림은 저절로 사라지고 화면도 새로 읽습니다.
         </p>
       )}
       {window.cp && <EnvCheck />}
@@ -1258,4 +1264,15 @@ function useSideCollapse() {
     localStorage.setItem(SIDE_KEY, next);
   };
   return { collapsed, toggle };
+}
+
+/** 값이 ms 넘게 false 로 머물면 true (처음 연결하는 짧은 순간이나 잠깐 끊긴 것은 알리지 않는다) */
+function useLongFalse(v: boolean, ms: number) {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    if (v) return setLong(false);
+    const t = setTimeout(() => setLong(true), ms);
+    return () => clearTimeout(t);
+  }, [v, ms]);
+  return long;
 }

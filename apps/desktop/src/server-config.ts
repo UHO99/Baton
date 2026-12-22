@@ -133,3 +133,19 @@ export async function serverVersion(api: string, fetcher: Fetch = fetch as unkno
     return null;
   }
 }
+
+/** 웹 화면을 못 열었을 때의 안내: Chromium 오류 이름(ERR_…) 대신 사람이 알아들을 말로 */
+export function loadFailMessage(web: string, desc: string): string {
+  const why: Record<string, string> = {
+    ERR_CONNECTION_REFUSED: "서버가 꺼져 있습니다",
+    ERR_CONNECTION_TIMED_OUT: "서버가 응답하지 않습니다 (방화벽이나 다른 망일 수 있습니다)",
+    ERR_TIMED_OUT: "서버가 응답하지 않습니다 (방화벽이나 다른 망일 수 있습니다)",
+    ERR_ADDRESS_UNREACHABLE: "그 주소에 닿지 못했습니다 (같은 사내망·VPN 인지 확인하세요)",
+    ERR_NAME_NOT_RESOLVED: "그 PC 이름을 찾지 못했습니다 (IP 주소로 넣어 보세요)",
+    ERR_INTERNET_DISCONNECTED: "이 PC 가 네트워크에 연결되어 있지 않습니다",
+    ERR_NETWORK_CHANGED: "네트워크가 바뀌었습니다",
+    ERR_CONNECTION_RESET: "연결이 끊겼습니다",
+  };
+  const reason = why[desc.replace(/^net::/, "")] ?? "연결하지 못했습니다";
+  return `${web} 에 연결하지 못했습니다: ${reason}. 서버 PC 가 켜져 있는지 확인하세요. 서버가 다시 켜지면 저절로 다시 붙습니다.`;
+}

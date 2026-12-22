@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { type Launched, launchServers, repairDb, StartFailed } from "./servers";
 import { deepLinkFromArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
-import { compareVersions, initialChoice, loadChoice, normalizeOrigin, resolveServer, saveChoice, serverVersion, type ServerChoice, versionMessages } from "./server-config";
+import { compareVersions, initialChoice, loadChoice, loadFailMessage, normalizeOrigin, resolveServer, saveChoice, serverVersion, type ServerChoice, versionMessages } from "./server-config";
 import { hostname, networkInterfaces } from "node:os";
 import { addressCandidates, choosePort, loadTeamConfig, publicNetworks, saveTeamConfig, TeamServer, type TeamServerConfig, type TeamServerState } from "./team-server";
 import { TEAM_SCREEN, type TeamScreenModel } from "./team-screen";
@@ -142,7 +142,7 @@ function createWindow() {
     if (!isMainFrame || code === -3 || !url.startsWith(WEB_URL)) return; // -3: 다른 주소로 넘어가며 멈춘 것
     void showServerScreen(win, {
       api: choice?.kind === "remote" ? API_URL : "",
-      error: `웹 화면(${WEB_URL})을 열지 못했습니다 (${desc}). 서버 PC 가 켜져 있는지 확인하세요. 서버가 다시 켜지면 저절로 다시 붙습니다.`,
+      error: loadFailMessage(WEB_URL, desc),
       retry: choice?.kind === "remote",
     });
   });
@@ -399,7 +399,7 @@ button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:dis
 <p>팀장이 알려 준 Control Plane 서버(API) 주소를 넣으세요. 초대 링크로 열면 미리 채워집니다.</p>
 <p id="notice" role="note"></p>
 <form id="f" onsubmit="go(event)"><label for="api">서버(API) 주소</label>
-<input id="api" name="api" placeholder="예: http://192.168.0.10:4310 또는 https://cp-api.example.com" autocomplete="url" required>
+<input id="api" name="api" placeholder="예: http://192.168.0.10:4320 또는 https://cp-api.example.com" autocomplete="url" required>
 <label for="web">웹 화면 주소 (선택)</label><input id="web" name="web" placeholder="비우면 서버가 알려 준 주소를 씁니다" autocomplete="url">
 <p class="hint">웹 화면과 API 를 다른 주소로 둔 경우에만 넣으세요.</p>
 <div class="row"><button class="primary" type="submit">연결</button>

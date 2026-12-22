@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { initialChoice, loadChoice, normalizeOrigin, resolveServer, saveChoice } from "./server-config";
+import { initialChoice, loadChoice, loadFailMessage, normalizeOrigin, resolveServer, saveChoice } from "./server-config";
 
 const tmp = mkdtempSync(join(tmpdir(), "cp-server-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -76,5 +76,15 @@ describe("서버 주소", () => {
     // 웹 주소를 알려 주지 않는 예전 서버: 웹 주소를 넣으라고 한다
     expect(await resolveServer({ api: "old:4310" }, f)).toMatchObject({ ok: false, message: expect.stringContaining("웹 화면 주소도") });
     expect(await resolveServer({ api: "old:4310", web: "old:5173" }, f)).toMatchObject({ ok: true, web: "http://old:5173" });
+  });
+});
+
+describe("loadFailMessage", () => {
+  it("Chromium 오류 이름 대신 알아들을 말로, 모르는 오류도 이름을 드러내지 않는다", () => {
+    expect(loadFailMessage("http://192.168.0.10:4320", "ERR_CONNECTION_REFUSED")).toBe(
+      "http://192.168.0.10:4320 에 연결하지 못했습니다: 서버가 꺼져 있습니다. 서버 PC 가 켜져 있는지 확인하세요. 서버가 다시 켜지면 저절로 다시 붙습니다.",
+    );
+    expect(loadFailMessage("http://team-pc:4320", "ERR_NAME_NOT_RESOLVED")).toContain("PC 이름을 찾지 못했습니다");
+    expect(loadFailMessage("http://x:1", "ERR_SOMETHING_NEW")).not.toContain("ERR_");
   });
 });
