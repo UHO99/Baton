@@ -73,6 +73,13 @@ test("칸마다 스크롤하고, 우선순위가 높은 카드가 위에 오며,
   // 보류·취소: 접혀 있다가 펼치면 상태가 함께 보인다
   const hold = page.getByRole("button", { name: /보류·취소/ });
   await expect(hold).toHaveAttribute("aria-expanded", "false");
+  // 접힌 띠: 글자는 세로로 쌓이지만 숫자는 눕지 않고 바로 선다
+  const count = hold.locator(".col-count");
+  await expect(count).toHaveText("2");
+  expect(await count.evaluate((el) => getComputedStyle(el).writingMode)).toBe("horizontal-tb");
+  const box = (await count.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(box.height - 1);
+  if (SHOTS) await page.locator(".board section.hold").screenshot({ path: `${SHOTS}/board-hold-collapsed.png` });
   await expect(page.locator("article", { hasText: "잠시 멈춤" })).toHaveCount(0);
   await hold.click();
   await expect(page.locator("article", { hasText: "잠시 멈춤" })).toContainText("보류");

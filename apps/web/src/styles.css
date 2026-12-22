@@ -453,6 +453,8 @@ main.board-page { display: flex; flex-direction: column; height: calc(100vh - va
 .hold-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .hold.collapsed h3 { margin: 4px 0 0; justify-content: center; }
 .hold.collapsed .hold-toggle { writing-mode: vertical-rl; padding: 6px 0; }
+/* 숫자는 세로 띠 안에서도 바로 선다 (두세 자리도 옆으로 나란히) */
+.hold.collapsed .col-count { writing-mode: horizontal-tb; }
 .hold.collapsed:hover { background: rgba(255, 255, 255, .03); }
 .board-search { width: 200px; }
 .toolbar { flex-wrap: wrap; row-gap: 8px; }
