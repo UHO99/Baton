@@ -726,7 +726,7 @@ function webhookLabel(installs: { lastWebhookAt: string | null }[]): string {
 }
 
 /** GitHub App이 없을 때: 화면에서 바로 만들기 (GitHub App Manifest). .env를 고칠 필요가 없다 */
-function GithubAppSetup() {
+export function GithubAppSetup() {
   const params = new URLSearchParams(location.search);
   const [code, setCode] = useState("");
   const [admin, setAdmin] = useState("");
@@ -764,7 +764,7 @@ function GithubAppSetup() {
           {go.isPending ? "준비 중…" : "GitHub에서 만들기"}
         </button>
       </div>
-      <p className="hint">처음 설정 코드는 서버를 켠 창, 또는 apps/api/.data/setup-code.txt 에 있습니다 (서버 주인만 설정하도록).</p>
+      <p className="hint">처음 설정 코드는 서버를 켠 창이나 서버 로그에 있습니다. 팀 서버면 그 PC 의 팀 서버 화면에 있습니다 (서버 주인만 설정하도록).</p>
     </form>
   );
 }

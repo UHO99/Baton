@@ -60,8 +60,8 @@ describe("개발용 내장 DB 고치기", () => {
     const db = new PGlite(dir);
     const [last] = (await db.query<{ id: number }>("select id from drizzle.__drizzle_migrations order by created_at desc limit 1")).rows;
     await db.query("update drizzle.__drizzle_migrations set created_at = created_at - 1, hash = 'old' where id = $1", [last!.id]);
-    // 표가 하나도 없다 → 마지막 마이그레이션이 고치거나 가리킬 표가 없어 42P01 (어느 마이그레이션이 마지막이든)
-    await db.exec(`DROP SCHEMA public CASCADE; CREATE SCHEMA public;`);
+    // public 스키마가 없다 → 마지막 마이그레이션이 표를 만들든 고치든 '이미 있음'이 아닌 오류(3F000·42P01 등)로 실패한다
+    await db.exec(`DROP SCHEMA public CASCADE;`);
     await db.close();
     await expect(repairPglite(dir, { backup: false })).rejects.toThrow("고치지 못했습니다");
     const check = new PGlite(dir);

@@ -190,6 +190,13 @@
       "when": 1797861769232,
       "tag": "0026_jira_links",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797937801260,
+      "tag": "0027_server_settings",
+      "breakpoints": true
     }
   ]
 }

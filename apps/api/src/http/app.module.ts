@@ -55,6 +55,7 @@ import { ApprovalsController } from "./approvals.controller.js";
 import { DbCopiesController } from "./db-copies.controller.js";
 import { LogsController } from "./logs.controller.js";
 import { ToolsController } from "./tools.controller.js";
+import { installWebFiles, isWebFile } from "./web-files.js";
 import { defaultSetupDeps, SETUP_DEPS, SetupController, type SetupDeps } from "../setup/setup.controller.js";
 import { LogsService } from "../deploy/logs.service.js";
 import { DbCopiesService } from "../domain/db-copies.service.js";
@@ -118,7 +119,8 @@ export class ErrorFilter implements ExceptionFilter {
 class HealthController {
   @Get("health")
   health() {
-    return { ok: true };
+    // 앱과 서버 버전이 맞는지 데스크톱 앱이 본다 (서버 묶음을 만들 때 넣음, 개발 실행은 null)
+    return { ok: true, version: process.env.CP_VERSION || null };
   }
 }
 
@@ -555,6 +557,7 @@ export function configureApp(app: NestFastifyApplication): void {
 
   const fastify = app.getHttpAdapter().getInstance();
   installAudit(fastify, app.get<Db>(DB));
+  installWebFiles(fastify);
   // 웹훅 서명은 받은 바이트 그대로 검증해야 한다. JSON으로 풀기 전에 원문을 보관한다. (웹훅 경로만)
   fastify.addHook("preParsing", async (req, _reply, payload) => {
     if (req.method !== "POST" || !["/github/webhook", "/bitbucket/webhook"].includes(req.url.split("?")[0]!)) return payload;
@@ -573,6 +576,18 @@ export function configureApp(app: NestFastifyApplication): void {
       if (!uid) return reply.status(401).send({ error: "unauthorized", message: "API 토큰이 만료되었거나 폐기되었습니다. 다시 로그인하세요" });
       r.cpUserId = uid;
       return;
+    }
+    if (cfg.mode === "setup") {
+      // 팀 서버의 처음 설정 전: 로그인도 없으니 처음 설정·상태 확인만 연다
+      const path = req.url.split("?")[0]!;
+      if (path === "/health" || path === "/auth/config" || path.startsWith("/setup/") || req.method === "OPTIONS") {
+        if (!["GET", "HEAD", "OPTIONS"].includes(req.method) && req.headers[CSRF_HEADER] !== "1") {
+          return reply.status(403).send({ error: "forbidden", message: `요청에 ${CSRF_HEADER} 헤더가 없습니다` });
+        }
+        return;
+      }
+      if (isWebFile(path)) return;
+      return reply.status(503).send({ error: "setup_required", message: "처음 설정 전입니다. 팀장이 시작하기에서 GitHub App 을 만들어야 합니다" });
     }
     if (cfg.mode === "dev") {
       const id = req.headers["x-user-id"];

@@ -1,12 +1,13 @@
 /**
  * 비밀값(배포 플랫폼 토큰 등) 봉투 암호화.
  * 값마다 새 데이터 키(32바이트)로 AES-256-GCM 암호화하고, 데이터 키는 마스터 키로 다시 암호화해 함께 저장한다.
- * 마스터 키: CP_MASTER_KEY(base64 32바이트). 없으면 apps/api/.data/master.key를 처음 한 번 만들어 쓴다 (권한 0600).
+ * 마스터 키: CP_MASTER_KEY(base64 32바이트). 없으면 데이터 폴더(CP_DATA_DIR, 기본 .data)의 master.key를 처음 한 번 만들어 쓴다 (권한 0600).
  * 운영에서는 KMS로 바꾸면 되도록 seal/open 두 함수만 바깥에 보인다.
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { dataPath } from "../infra/data-dir.js";
 
 let cached: Buffer | undefined;
 
@@ -17,7 +18,7 @@ export function masterKey(env: NodeJS.ProcessEnv = process.env): Buffer {
     if (k.length !== 32) throw new Error("CP_MASTER_KEY는 base64로 된 32바이트여야 합니다");
     return (cached = k);
   }
-  const file = resolve(env.CP_MASTER_KEY_FILE ?? ".data/master.key");
+  const file = env.CP_MASTER_KEY_FILE ? resolve(env.CP_MASTER_KEY_FILE) : dataPath("master.key", env);
   if (!existsSync(file)) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, randomBytes(32).toString("base64"), { mode: 0o600 });

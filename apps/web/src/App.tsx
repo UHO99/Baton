@@ -18,7 +18,7 @@ import {
   AGENT_LABEL,
 } from "./api";
 import { DecisionBar } from "./DraftReview";
-import { Settings } from "./TemplateSettings";
+import { GithubAppSetup, Settings } from "./TemplateSettings";
 import { ApprovalBadge, Deploys } from "./Deploy";
 import { DevAccounts } from "./DevAccounts";
 import { DbCopies } from "./DbCopies";
@@ -86,7 +86,29 @@ export function App() {
   if (cfg.error) return <Unreachable message={cfg.error.message} retry={() => cfg.refetch()} />;
   if (!cfg.data) return <p className="loading" role="status">불러오는 중…</p>;
   setAuthMode(cfg.data.mode);
+  if (cfg.data.mode === "setup") return <TeamSetupPage />;
   return cfg.data.mode === "dev" ? <DevApp /> : <GithubApp />;
+}
+
+/** 팀 서버의 처음 설정 전: 로그인이 아직 없으니 GitHub App 만들기만 보여 준다 */
+function TeamSetupPage() {
+  return (
+    <div className="app">
+      <header>
+        <strong>Control Plane</strong>
+      </header>
+      <main className="specs">
+        <section className="card" aria-label="팀 서버 처음 설정">
+          <h3>팀 서버 처음 설정</h3>
+          <p>
+            이 팀 서버는 아직 GitHub 과 연결되지 않았습니다. 팀장이 아래에서 GitHub App 을 만들면 서버가 다시 시작되고, 그때부터 팀원 모두 GitHub 으로 로그인합니다.
+            팀장으로 적은 GitHub 아이디가 첫 프로젝트의 팀장이 됩니다.
+          </p>
+          <GithubAppSetup />
+        </section>
+      </main>
+    </div>
+  );
 }
 
 function Unreachable({ message, retry }: { message: string; retry: () => void }) {

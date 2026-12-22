@@ -80,12 +80,12 @@ export class VercelIntegrationService {
   }
 
   /** Integration 정보 저장 (서버 전체 설정, 팀장) */
-  saveIntegration(actor: Actor, input: z.infer<typeof IntegrationBody>) {
+  async saveIntegration(actor: Actor, input: z.infer<typeof IntegrationBody>) {
     require(actor, "repo.manage");
     if (process.env.VERCEL_INTEGRATION_CLIENT_SECRET) throw invalid(".env의 VERCEL_INTEGRATION_* 값이 우선합니다. .env에서 지운 뒤 다시 저장하세요");
     const s = readSetup();
     s.vercel = { slug: input.slug, clientId: input.clientId, sealedSecret: seal(input.clientSecret), savedAt: new Date().toISOString() };
-    writeSetup(s);
+    await writeSetup(s);
     return { saved: true };
   }
 

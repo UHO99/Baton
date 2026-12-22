@@ -1,10 +1,13 @@
 import type { Priority, Role, TicketDraft, TicketStatus, TicketTemplate } from "@cp/shared";
 
-const BASE = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
+// VITE_API_URL=same-origin(팀 서버용 빌드)이거나 빌드에 주소가 없으면, 화면을 내보낸 서버를 부른다
+const ENV_API = import.meta.env.VITE_API_URL;
+const BASE = ENV_API && ENV_API !== "same-origin" ? ENV_API : import.meta.env.DEV && !ENV_API ? "http://localhost:4000" : location.origin;
 /** 내려받기 링크용 API 주소 */
 export const API_BASE = BASE;
 
-export type AuthMode = "dev" | "github";
+/** setup: 팀 서버의 처음 설정 전 (로그인 없음) */
+export type AuthMode = "dev" | "github" | "setup";
 let mode: AuthMode = "dev";
 /** dev 모드에서만 x-user-id 헤더를 보낸다. github 모드는 세션 쿠키로 인증한다. */
 export function setAuthMode(m: AuthMode) {

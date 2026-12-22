@@ -10,16 +10,16 @@ import { GithubService } from "./domain/github.service.js";
 import { GitlabService } from "./domain/gitlab.service.js";
 import { AzureService } from "./domain/azure.service.js";
 import { BitbucketService } from "./domain/bitbucket.service.js";
-import { applyAdmin, applyStoredSetup, setupCode } from "./setup/store.js";
+import { applyAdmin, applyStoredSetup, initSetupStore, setupCode } from "./setup/store.js";
+import { dataDir, dataPath, isTeamServer } from "./infra/data-dir.js";
 
-// 화면에서 자동으로 만든 GitHub App 설정을 .env에 없는 칸에 채운다 (.env가 우선)
-const filled = applyStoredSetup();
-if (filled.length) console.log(`처음 설정에서 저장한 값을 썼습니다: ${filled.join(", ")}`);
-
+const team = isTeamServer();
 // --lite: Docker 없이 파일 저장형 내장 DB로 실행 (Windows에서도 환경변수 문법 없이 쓰도록 인자로 받는다)
 const lite = process.argv.includes("--lite");
-if (lite) process.env.DEV_SEED ??= "1";
-const pgliteDir = process.env.CP_PGLITE_DIR ?? "./.data/pg";
+// 팀 서버에는 데모 사용자(demo-lead 등)를 넣지 않는다
+if (team) delete process.env.DEV_SEED;
+else if (lite) process.env.DEV_SEED ??= "1";
+const pgliteDir = process.env.CP_PGLITE_DIR ?? dataPath("pg");
 const url = lite ? `pglite:${pgliteDir}` : (process.env.DATABASE_URL ?? "postgres://cp:cp@localhost:5432/cp");
 const port = Number(process.env.API_PORT ?? 4000);
 const { db } = await createDb(url).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
@@ -33,6 +33,17 @@ const { db } = await createDb(url).catch((e: Error & { cause?: { code?: string; 
   }
   throw e;
 });
+// 디스크 없는 클라우드에서는 파일 키가 재배포 때 사라져 저장한 비밀값을 못 연다
+if (team && !url.startsWith("pglite:") && !process.env.CP_MASTER_KEY) {
+  console.error("\n[팀 서버] 클라우드 팀 서버에는 CP_MASTER_KEY 가 필요합니다. 안내서의 키 만들기를 보세요.\n");
+  process.exit(1);
+}
+// 처음 설정(GitHub App 등)은 DB 에 둔다. 예전 setup.json 은 한 번 옮긴다
+const { moved } = await initSetupStore(db);
+if (moved) console.log("처음 설정 파일(setup.json)을 DB 로 옮겼습니다. 옛 파일은 setup.json.moved 로 남겼습니다.");
+// 화면에서 자동으로 만든 GitHub App 설정을 .env에 없는 칸에 채운다 (.env가 우선)
+const filled = applyStoredSetup();
+if (filled.length) console.log(`처음 설정에서 저장한 값을 썼습니다: ${filled.join(", ")}`);
 if (process.env.DEV_SEED === "1" && (await seedIfEmpty(db))) console.log("데모 데이터를 넣었습니다.");
 const admin = await applyAdmin(db);
 if (admin) console.log(`처음 설정한 사람을 팀장으로 등록했습니다: ${admin}`);
@@ -43,15 +54,17 @@ configureApp(app);
 function devLog(line: string) {
   if (process.env.NODE_ENV === "production") return;
   try {
-    mkdirSync(".data", { recursive: true });
-    appendFileSync(".data/api-start.log", `${new Date().toISOString()} ${line}\n`);
+    mkdirSync(dataDir(), { recursive: true });
+    appendFileSync(dataPath("api-start.log"), `${new Date().toISOString()} ${line}\n`);
   } catch {
     /* 로그 실패는 무시 */
   }
 }
 
 try {
-  await app.listen(port, "0.0.0.0");
+  // 팀 서버만 모든 네트워크에 연다. 개발 실행은 이 PC 에서만 (개발용 로그인이 사내망에 열리지 않게).
+  // "localhost" 는 Fastify 가 127.0.0.1 과 ::1 모두에 연다.
+  await app.listen(port, team ? "0.0.0.0" : (process.env.CP_LISTEN_HOST || "localhost"));
   devLog(`OK port=${port} db=${url.startsWith("pglite:") ? url : "postgres"} pid=${process.pid}`);
 } catch (e) {
   const code = (e as NodeJS.ErrnoException).code;

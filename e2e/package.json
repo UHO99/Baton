@@ -9,7 +9,8 @@
     "e2e:report": "playwright show-report",
     "e2e:desktop": "playwright test -c playwright.desktop.config.ts",
     "e2e:auth": "playwright test -c playwright.auth.config.ts",
-    "e2e:desktop-auth": "playwright test -c playwright.desktop-auth.config.ts"
+    "e2e:desktop-auth": "playwright test -c playwright.desktop-auth.config.ts",
+    "e2e:team": "playwright test -c playwright.team.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.0",

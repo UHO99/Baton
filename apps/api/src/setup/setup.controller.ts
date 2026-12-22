@@ -4,7 +4,7 @@
  *   2) 브라우저가 그 설정을 GitHub에 보내고, 사람은 "Create GitHub App" 한 번만 누른다
  *   3) GitHub이 /setup/github/done?code=… 로 돌려보내면, 그 code로 App ID·개인 키·웹훅 비밀·Client ID/Secret을 받아 저장하고
  *      서버를 다시 시작한다 (.env를 손으로 고칠 필요 없음)
- * 이미 GitHub App이 설정된 서버에서는 막는다. 처음 설정 코드(서버 콘솔·.data/setup-code.txt)를 아는 사람만 시작할 수 있다.
+ * 이미 GitHub App이 설정된 서버에서는 막는다. 처음 설정 코드(서버 콘솔·데이터 폴더의 setup-code.txt)를 아는 사람만 시작할 수 있다.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, utimesSync } from "node:fs";
@@ -16,11 +16,13 @@ import type { AuthConfig } from "../auth/config.js";
 import { DomainError } from "../domain/errors.js";
 import { AUTH_CONFIG } from "../http/auth.controller.js";
 import { readSetup, saveGithubApp, setupCode } from "./store.js";
+import { unreachableFromInternet } from "../infra/reachable.js";
 
 const states = new Map<string, { at: number; webhookProxyUrl?: string; owner: string | null; adminLogin: string }>();
 const STATE_TTL = 30 * 60_000;
 
-const isLocal = (u: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(u);
+/** GitHub 이 직접 닿을 수 없는 주소(이 PC·사내망)면 웹훅은 중계 채널로 */
+const isLocal = unreachableFromInternet;
 
 /** 서버를 다시 시작한다: 개발 실행(tsx watch)이면 main.ts 시각을 바꿔 다시 띄우게 하고, 아니면 종료해 프로세스 관리자가 다시 띄운다 */
 export function requestRestart() {
@@ -59,7 +61,7 @@ export function defaultSetupDeps(env: NodeJS.ProcessEnv = process.env): SetupDep
 function checkCode(given: string) {
   const want = Buffer.from(setupCode());
   const got = Buffer.from(given.trim().toUpperCase());
-  if (want.length !== got.length || !timingSafeEqual(want, got)) throw new DomainError("forbidden", "처음 설정 코드가 맞지 않습니다 (서버 창 또는 apps/api/.data/setup-code.txt)");
+  if (want.length !== got.length || !timingSafeEqual(want, got)) throw new DomainError("forbidden", "처음 설정 코드가 맞지 않습니다. 코드는 서버를 켠 창이나 서버 로그에 있습니다 (팀 서버면 그 PC 의 팀 서버 화면)");
 }
 
 @Controller("setup")
@@ -82,6 +84,7 @@ export class SetupController {
         ? { configured: true, source: s.github && s.github.appId === process.env.GITHUB_APP_ID ? "자동 설정" : ".env", slug: process.env.GITHUB_APP_SLUG ?? null, owner: s.github?.owner ?? null }
         : { configured: false },
       authMode: this.cfg.mode,
+      teamServer: this.cfg.teamServer,
       webhook: process.env.WEBHOOK_PROXY_URL ? "중계(.env)" : process.env.CP_RELAY_URL ? "중계(자동)" : isLocal(this.cfg.apiPublicUrl) ? "없음" : "직접",
     };
   }
@@ -99,7 +102,7 @@ export class SetupController {
     if (!b.success) throw new DomainError("invalid", b.error.issues[0]?.message ?? "처음 설정 코드가 필요합니다");
     checkCode(b.data.code);
     const api = this.cfg.apiPublicUrl;
-    // 웹훅: 공개 주소면 바로, 이 PC(localhost)면 중계 채널을 만들어 그리로
+    // 웹훅: 공개 주소면 바로, 이 PC·사내망 주소면 중계 채널을 만들어 그리로
     let hookUrl = `${api}/github/webhook`;
     let webhookProxyUrl: string | undefined;
     if (isLocal(api)) {
@@ -161,7 +164,7 @@ export class SetupController {
     } catch (e) {
       return back({ setup_error: `App 정보를 받지 못했습니다: ${(e as Error).message}` });
     }
-    saveGithubApp(
+    await saveGithubApp(
       {
         appId: String(j.id),
         slug: j.slug,

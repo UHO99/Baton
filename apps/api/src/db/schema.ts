@@ -763,3 +763,13 @@ export const ticketNotionPages = pgTable("ticket_notion_pages", {
   /** Notion 에서 바꾼 상태를 받지 않은 이유 같은 알림 */
   note: text("note"),
 });
+
+/**
+ * 서버 전체 설정 (한 팀에 한 서버라 조직별로 나누지 않는다). key = "setup": 처음 설정(GitHub App 등).
+ * 비밀값은 value 안에서 seal 된 채로 둔다. 디스크가 없는 클라우드에서도 재배포 뒤 남게 DB 에 둔다.
+ */
+export const serverSettings = pgTable("server_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

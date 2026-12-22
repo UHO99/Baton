@@ -106,6 +106,9 @@ API 테스트는 PGlite(메모리 PostgreSQL)를 써서 Docker 없이도 돌아�
 
 - **개발용 인증**: 지금은 `x-user-id` 헤더로 사용자를 지정합니다. `NODE_ENV=production`이면 거부되며,
   GitHub OAuth 연동 단계에서 교체합니다.
+- **개발 서버는 이 PC 에서만 열립니다**: 개발 실행은 `localhost` 에만 열어, 개발용 로그인이 사내망에 열리지 않게 합니다.
+  다른 PC 에서 붙어야 하면 `CP_LISTEN_HOST=0.0.0.0` (GitHub 로그인일 때만 권장). 팀이 함께 쓰는 서버는 팀 서버(`CP_TEAM_SERVER=1`, `docs/specs/team-server.md`)로 켭니다.
+- **데이터 폴더**: 처음 설정 코드·마스터 키·내장 DB·시작 기록은 `CP_DATA_DIR`(기본 `.data`) 아래에 둡니다. 처음 설정(GitHub App 값)은 DB(`server_settings`)에 두며, 예전 `.data/setup.json` 은 처음 시작 때 DB 로 옮기고 `setup.json.moved` 로 남깁니다.
 - **로컬 키**: `LocalKeyManager`는 개발 전용입니다. 실제 고객 시크릿을 받기 전에 AWS KMS 또는 Cloud KMS 구현으로 바꿉니다.
 - **Claude Code `--bare` 금지**: bare 모드는 claude.ai 구독 로그인을 쓰지 않고 API 키를 요구합니다.
   "제출자 개인 계정으로 실행, SaaS 비용 0원" 설계를 지키기 위해 스킬 규칙은 `--append-system-prompt-file`로 넘깁니다.
