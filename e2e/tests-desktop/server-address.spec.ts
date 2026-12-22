@@ -20,7 +20,8 @@ test.beforeAll(async () => {
   const electronPath = createRequire(join(desktopDir, "package.json"))("electron") as unknown as string;
   app = await electron.launch({
     executablePath: electronPath,
-    args: [desktopDir],
+    // 켜 둔 데스크톱 앱과 설정 폴더(userData)를 나누어 쓴다
+    args: [`--user-data-dir=${mkdtempSync(join(tmpdir(), "cp-desktop-e2e-"))}`, desktopDir],
     env: { ...process.env, CP_WEB_URL: "http://localhost:5174", CP_API_URL: "http://localhost:4100", CP_SERVER_FILE: serverFile } as Record<string, string>,
   });
 });
@@ -69,7 +70,7 @@ test("이 PC에서 서버를 켜는 시작 화면에서도 «팀 서버에 연�
   // 앱이 켜는 서버의 로그: 이번 실행에서 붙은 부분만 본다
   const log = join(desktopDir, ".dev", "servers.log");
   const logFrom = existsSync(log) ? statSync(log).size : 0;
-  const local = await electron.launch({ executablePath: electronPath, args: [desktopDir], env });
+  const local = await electron.launch({ executablePath: electronPath, args: [`--user-data-dir=${mkdtempSync(join(tmpdir(), "cp-desktop-e2e-"))}`, desktopDir], env });
   try {
     const page = await local.firstWindow();
     await expect(page.getByRole("status")).toContainText(/켜는 중|서버/);

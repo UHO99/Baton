@@ -6,8 +6,9 @@
  *
  * QA_SKIP_SKILL=1 이면 실제 스킬 실행을 건너뛰고 수동 양식으로 대신한다. (Claude 계정이 없는 CI 등)
  */
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron, type ElectronApplication, expect, type Page, test } from "@playwright/test";
@@ -51,14 +52,21 @@ async function actAs(label: "팀장 (팀장)" | "개발자 (개발자)" | "기�
   await page.getByLabel("개발용 사용자 전환").selectOption({ label });
 }
 async function openTab(name: "티켓" | "기획서") {
-  await page.getByRole("button", { name, exact: true }).click();
+  // 기획서는 창(dialog)으로 열린다: 티켓으로 돌아갈 때는 그 창을 닫는다
+  const specs = page.getByRole("dialog", { name: "기획서" });
+  if (name === "티켓") {
+    if (await specs.isVisible()) await specs.getByRole("button", { name: "닫기" }).click();
+    await expect(specs).toHaveCount(0);
+  }
+  if (!(await specs.isVisible())) await page.getByRole("button", { name, exact: true }).click();
 }
 
 test.beforeAll(async () => {
   const electronPath = createRequire(join(desktopDir, "package.json"))("electron") as unknown as string;
   app = await electron.launch({
     executablePath: electronPath,
-    args: [desktopDir],
+    // 켜 둔 데스크톱 앱과 설정 폴더(userData)를 나누어 쓴다
+    args: [`--user-data-dir=${mkdtempSync(join(tmpdir(), "cp-desktop-e2e-"))}`, desktopDir],
     env: {
       ...process.env,
       CP_WEB_URL: "http://localhost:5174",

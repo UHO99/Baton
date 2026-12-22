@@ -21,7 +21,8 @@ test("묶은 앱: 처음 실행하면 서버 주소를 묻고, 연결하면 웹 
   const env = { ...process.env, CP_SERVER_FILE: serverFile, CP_NO_PROTOCOL: "1" } as Record<string, string>;
   delete env.CP_API_URL;
   delete env.CP_WEB_URL;
-  const app = await electron.launch({ executablePath: exe, args: [], env });
+  // 설치한 앱과 설정 폴더를 나누어 쓴다 (묶은 앱은 한 번에 하나만 뜨므로, 같은 폴더면 설치한 앱이 켜져 있을 때 바로 꺼진다)
+  const app = await electron.launch({ executablePath: exe, args: [`--user-data-dir=${mkdtempSync(join(tmpdir(), "cp-packaged-ud-"))}`], env });
   try {
     expect(await app.evaluate(({ app }) => app.isPackaged)).toBe(true);
     const page = await app.firstWindow();
