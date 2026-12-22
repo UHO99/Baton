@@ -8,6 +8,8 @@ const on = <A extends unknown[]>(channel: string, cb: (...a: A) => void) => {
 };
 
 contextBridge.exposeInMainWorld("assistant", {
+  /** 터미널이 Windows 콘솔(ConPTY)에 맞춰 줄을 다루도록: 운영체제와 빌드 번호 (예: 10.0.26300 → 26300) */
+  os: { platform: process.platform, build: Number(process.getSystemVersion().split(".")[2]) || 0 },
   info: () => ipcRenderer.invoke("assistant:info"),
   onInfo: (cb: (info: unknown) => void) => on("assistant:info", cb),
   hide: () => ipcRenderer.invoke("assistant:hide"),

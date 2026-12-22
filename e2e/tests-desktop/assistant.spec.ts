@@ -74,6 +74,19 @@ test("터미널: cmd 에서 명령이 돌고, «Claude 시작»이 안내서를 
   await panel.getByRole("tab", { name: "터미널" }).click();
   await expect(panel.locator("#cwd")).toHaveText(workspace);
   await expect.poll(() => panel.evaluate(() => window.innerWidth)).toBe(788);
+  // Windows 콘솔에 맞춘 터미널 설정 (없으면 크기를 바꿀 때 앞 줄이 사라진다)
+  expect(await panel.evaluate(() => (window as unknown as { assistant: { os: { platform: string; build: number } } }).assistant.os)).toEqual({
+    platform: "win32",
+    build: expect.any(Number) as unknown as number,
+  });
+  // 패널이 다 넓어진 뒤에 셸을 열어, cmd 의 첫 두 줄이 잘리지 않는다
+  await expect.poll(termText, { timeout: 15_000 }).toMatch(/^Microsoft Windows \[Version [^\]]+\]\(c\) Microsoft Corporation\. All rights reserved\./);
+  // 셸이 출력한 뒤 폭을 바꿔도(크게 보기 → 원래대로) 앞 줄이 잘리지 않는다
+  await panel.getByRole("button", { name: "크게 보기" }).click();
+  await panel.waitForTimeout(600);
+  await panel.getByRole("button", { name: "작게 보기" }).click();
+  await panel.waitForTimeout(600);
+  await expect.poll(termText, { timeout: 5_000 }).toMatch(/^Microsoft Windows \[Version [^\]]+\]\(c\) Microsoft Corporation\. All rights reserved\./);
   await panel.locator(".xterm").click();
   await panel.keyboard.type("echo cp-assist-%USERNAME:~0,0%ok\r");
   await expect.poll(termText, { timeout: 15_000 }).toContain("cp-assist-ok");

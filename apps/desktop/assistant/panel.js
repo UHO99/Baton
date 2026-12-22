@@ -9,24 +9,43 @@ const $ = (id) => document.getElementById(id);
 const tabs = { chat: $("tab-chat"), term: $("tab-term") };
 const panes = { chat: $("pane-chat"), term: $("pane-term") };
 let current = "chat";
-function show(name) {
+/**
+ * 패널 크기를 바꾸고, 창이 실제로 그 크기가 될 때까지 기다린다.
+ * 셸을 좁은 폭으로 연 직후 넓히면 Windows 콘솔이 첫 줄을 다시 그리다 잘라 먹는다. 그래서 다 넓어진 뒤에 셸을 연다
+ */
+async function resizePanel(opts) {
+  const before = window.innerWidth;
+  await api.size(opts);
+  await new Promise((done) => {
+    const t = setTimeout(finish, 400);
+    function finish() {
+      clearTimeout(t);
+      window.removeEventListener("resize", finish);
+      requestAnimationFrame(() => done());
+    }
+    if (window.innerWidth !== before) finish();
+    else window.addEventListener("resize", finish);
+  });
+}
+async function show(name) {
   current = name;
   for (const k of Object.keys(tabs)) {
     tabs[k].setAttribute("aria-selected", String(k === name));
     panes[k].hidden = k !== name;
   }
   // 터미널 탭은 Claude Code 가 80칸 넘게 쓰도록 넓게
-  void api.size({ big, wide: name === "term" }).then(fitSoon);
-  if (name === "term") void openTerm();
-  else $("q").focus();
+  await resizePanel({ big, wide: name === "term" });
+  fitSoon();
+  if (name === "term" && current === "term") await openTerm();
+  else if (name === "chat") $("q").focus();
 }
-tabs.chat.onclick = () => show("chat");
-tabs.term.onclick = () => show("term");
+tabs.chat.onclick = () => void show("chat");
+tabs.term.onclick = () => void show("term");
 
 let big = false;
 $("big").onclick = async () => {
   big = !big;
-  await api.size({ big, wide: current === "term" });
+  await resizePanel({ big, wide: current === "term" });
   $("big").title = big ? "작게 보기" : "크게 보기";
   $("big").setAttribute("aria-label", $("big").title);
   fitSoon();
@@ -245,6 +264,8 @@ async function openTerm() {
       cursorInactiveStyle: "outline",
       scrollback: 5000,
       theme: THEME,
+      // Windows 셸은 ConPTY 가 줄을 다시 그린다. 알려 주지 않으면 크기를 바꿀 때 xterm 과 이중으로 줄을 옮겨 앞 줄이 사라진다
+      ...(api.os?.platform === "win32" ? { windowsPty: { backend: "conpty", buildNumber: api.os.build } } : {}),
     });
     fit = new FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -272,6 +293,11 @@ async function openTerm() {
     new ResizeObserver(fitSoon).observe($("term"));
   }
   fit.fit();
+  // 아직 자리를 못 잡아 너무 좁게 재졌으면(패널이 막 펼쳐진 순간) 몇 프레임 기다렸다 다시 잰다
+  for (let i = 0; i < 10 && term.cols < 40; i++) {
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    fit.fit();
+  }
   if (!opened) {
     try {
       const r = await api.term.open(term.cols, term.rows);
