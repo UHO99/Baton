@@ -733,7 +733,8 @@ export async function startMockGithub(
     // 사용자 찾기 (보호 규칙 예외). "no-such-user" 는 없는 사용자
     const userMatch = /^\/(users\/([^/]+)|user\/(\d+))$/.exec(u.pathname);
     if (req.method === "GET" && userMatch) {
-      if (!state.tokens.some((x) => `Bearer ${x.token}` === auth)) return send(res, 401, { message: "Bad credentials" });
+      // 진짜 GitHub 처럼 /users/:login 은 토큰 없이도 읽힌다 (멤버 초대 때 아이디 확인)
+      if (!userMatch[2] && !state.tokens.some((x) => `Bearer ${x.token}` === auth)) return send(res, 401, { message: "Bad credentials" });
       if (userMatch[2]) {
         const login = decodeURIComponent(userMatch[2]);
         if (login === "no-such-user") return send(res, 404, { message: "Not Found" });

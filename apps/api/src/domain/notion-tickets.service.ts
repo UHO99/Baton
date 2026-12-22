@@ -19,7 +19,7 @@
  * 시험에서는 NOTION_API_BASE 로 가짜 서버를 쓴다.
  */
 import { createHash } from "node:crypto";
-import type { TicketStatus } from "@cp/shared";
+import type { Priority, TicketStatus } from "@cp/shared";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
@@ -28,7 +28,7 @@ import { open, seal } from "../deploy/secrets.js";
 import { type Fetch, notionPageId, SendError } from "../reports/senders.js";
 import { type Actor, require } from "./access.js";
 import { assertId, invalid, notFound } from "./errors.js";
-import { joinMarkdown, matchTopics, type NBlock, type NProp, parsePriority, parseStatus, propList, propText, STATUS_COLOR, STATUS_NAME, statusOption, toMarkdown } from "./notion-read.js";
+import { joinMarkdown, matchTopics, type NBlock, type NProp, parsePriority, parseStatus, priorityOption, propList, propText, STATUS_COLOR, STATUS_NAME, statusOption, toMarkdown } from "./notion-read.js";
 import { TicketsService } from "./tickets.service.js";
 
 export const ConnectNotion = z
@@ -68,6 +68,8 @@ const SUBMIT_ALIASES = ["제출", "제출됨", "검토요청", "리뷰요청", "
 const APPROVED_ALIASES = ["승인", "승인됨", "티켓생성", "approved"];
 const nrm = (s: string) => s.toLowerCase().replace(/[\s_\-·.:/]/g, "");
 const pid = (s: string) => s.replace(/-/g, "").toLowerCase();
+/** Notion 에서 바꾼 상태를 받지 않았다는 알림의 머리 (가져오기 메모 같은 다른 알림과 가려 센다) */
+const REJECT_NOTE = "Notion 에서 ";
 const PRIORITY: Record<string, string> = { low: "낮음", medium: "보통", high: "높음", urgent: "긴급" };
 const PRIORITY_COLOR: Record<string, string> = { 낮음: "gray", 보통: "default", 높음: "orange", 긴급: "red" };
 const SUB = { pending: "검토 대기", accepted: "반영됨", rejected: "반려", superseded: "대체됨" } as const;
@@ -164,7 +166,7 @@ export function properties(d: TicketDoc, mapping: Record<string, string>, types:
     title: d.title,
     key: d.key,
     status: mapping.status ? statusOption(d.status as TicketStatus, options[mapping.status] ?? []) : (STATUS[d.status] ?? d.status),
-    priority: PRIORITY[d.priority] ?? d.priority,
+    priority: mapping.priority && PRIORITY[d.priority] ? priorityOption(d.priority as Priority, PRIORITY[d.priority]!, options[mapping.priority] ?? []) : (PRIORITY[d.priority] ?? d.priority),
     assignee: d.assignee ?? "",
     topics: d.topics,
     parent: d.parent ?? "",
@@ -388,7 +390,7 @@ export class NotionTicketsService {
       /** 키 속성이 있어야 새 행을 가져올 수 있다 (가져온 행에 키를 적어 두 번 가져오지 않는다) */
       canImport: !!c.mapping.key,
       imported: pages.filter((p) => !p.bodyManaged).length,
-      notes: pages.filter((p) => p.note).length,
+      notes: pages.filter((p) => p.note?.startsWith(REJECT_NOTE)).length,
       pulledAt: c.pulledAt?.toISOString() ?? null,
       pullError: c.pullError,
       specs: c.specDatabaseId
@@ -444,7 +446,9 @@ export class NotionTicketsService {
       createdBy: actor.userId,
       importTickets: input.importTickets,
       importSince: existing ? new Date(0) : now,
-      pulledAt: existing ? null : now,
+      // 첫 읽기는 처음부터 한다: 끊었다가 같은 데이터베이스에 다시 이으면, 키가 적힌 예전 페이지에 다시 이어야
+      // 보내기가 같은 티켓 페이지를 또 만들지 않는다. 새 행을 티켓으로 가져오는 것은 importSince 부터라 그대로다
+      pulledAt: null,
       pullError: null,
     };
     await this.db
@@ -759,8 +763,8 @@ export class NotionTicketsService {
     const links = await this.db.select().from(ticketNotionPages).where(eq(ticketNotionPages.projectId, c.projectId));
     const byPage = new Map(links.filter((l) => l.pageId).map((l) => [pid(l.pageId!), l]));
     const linkedTickets = new Set(links.filter((l) => l.pageId).map((l) => l.ticketId));
-    const all = await this.db.select({ id: tickets.id, key: tickets.key }).from(tickets).where(eq(tickets.projectId, c.projectId));
-    const byKey = new Map(all.map((t) => [t.key.toUpperCase(), t.id]));
+    const all = await this.db.select({ id: tickets.id, key: tickets.key, title: tickets.title }).from(tickets).where(eq(tickets.projectId, c.projectId));
+    const byKey = new Map(all.map((t) => [t.key.toUpperCase(), t]));
     for (const page of pages) {
       try {
         const link = byPage.get(pid(page.id));
@@ -771,7 +775,10 @@ export class NotionTicketsService {
         // 키가 적힌 행: 예전 연결에서 우리가 만든 페이지면 다시 잇는다. 모르는 키는 건드리지 않는다
         const key = c.mapping.key ? propText(page.properties[c.mapping.key]).trim().toUpperCase() : "";
         if (key) {
-          const tid = byKey.get(key);
+          const hit = byKey.get(key);
+          // 키만 같은 남의 페이지(예: 다른 서버가 만든 PRJ-1)를 덮어쓰지 않게 제목도 같을 때만 잇는다
+          const pageTitle = c.mapping.title ? propText(page.properties[c.mapping.title]).trim() : "";
+          const tid = hit && pageTitle === hit.title.trim() ? hit.id : undefined;
           if (tid && !linkedTickets.has(tid)) {
             const ns = c.mapping.status ? parseStatus(propText(page.properties[c.mapping.status])) : null;
             await this.db
@@ -821,7 +828,7 @@ export class NotionTicketsService {
     }
     if (r.retry) return;
     out.statusRejected++;
-    const note = `Notion 에서 «${raw}»(으)로 바꾼 것을 받지 않았습니다: ${r.reason}`;
+    const note = `${REJECT_NOTE}«${raw}»(으)로 바꾼 것을 받지 않았습니다: ${r.reason}`;
     // 같은 이유로 되풀이하지 않게 Notion 상태를 기억해 두고, 다음 보내기 때 우리 상태로 되돌린다
     await setLink({ notionStatus: ns, note, hash: null });
     await this.comment(token, page.id, `${note}. 상태를 «${STATUS_NAME[t.status as TicketStatus] ?? t.status}»(으)로 되돌립니다.`);

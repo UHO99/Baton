@@ -81,8 +81,20 @@ const NEXT: Partial<Record<TicketStatus, TicketStatus>> = {
 };
 const ROLE_LABEL = { lead: "팀장", developer: "개발자", planner: "기획자" } as const;
 
+/** GitHub App 을 만들고 돌아왔다 (서버가 곧 다시 켜져 GitHub 로그인으로 바뀐다) */
+const justCreatedApp = () => /[?&]setup=github_app(&|$)/.test(location.search);
+
 export function App() {
-  const cfg = useQuery({ queryKey: ["auth-config"], queryFn: authConfig });
+  const restarting = justCreatedApp();
+  const cfg = useQuery({
+    queryKey: ["auth-config"],
+    queryFn: authConfig,
+    // 서버는 돌려보낸 뒤에 다시 켜진다: 아직 처음 설정 모드이거나 꺼져 있는 동안 1.5초마다 다시 묻는다
+    refetchInterval: (q) => (restarting && (q.state.error || q.state.data?.mode === "setup") ? 1500 : false),
+    retry: restarting ? true : 3,
+    retryDelay: restarting ? 1500 : undefined,
+  });
+  if (restarting && (cfg.error || !cfg.data || cfg.data.mode === "setup")) return <RestartingAfterSetup />;
   if (cfg.error) return <Unreachable message={cfg.error.message} retry={() => cfg.refetch()} />;
   if (!cfg.data) return <p className="loading" role="status">불러오는 중…</p>;
   setAuthMode(cfg.data.mode);
@@ -117,6 +129,23 @@ function TeamSetupPage() {
             팀장으로 적은 GitHub 아이디가 첫 프로젝트의 팀장이 됩니다.
           </p>
           <GithubAppSetup />
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function RestartingAfterSetup() {
+  return (
+    <div className="app">
+      <header>
+        <strong>Control Plane</strong>
+      </header>
+      <main className="specs">
+        <section className="card" aria-label="팀 서버 다시 켜는 중">
+          <h3>GitHub App 을 만들었습니다</h3>
+          <p role="status">서버를 다시 켜는 중입니다. 잠시 뒤 GitHub 로그인 화면으로 저절로 바뀝니다.</p>
+          <p className="hint">1분이 넘게 이대로면 서버를 켠 PC 의 팀 서버 화면에서 «로그 열기»로 원인을 확인하세요.</p>
         </section>
       </main>
     </div>

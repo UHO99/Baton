@@ -15,7 +15,13 @@ const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const OPEN = ["backlog", "assigned", "in_progress", "review", "on_hold"] as const;
 
 export class MembersService {
-  constructor(private readonly db: Db) {}
+  /**
+   * loginExists: GitHub 에 그 아이디가 있는지 (GitHub 로그인 모드에서만 넣는다). false = 없음, null = 알 수 없음(막지 않음)
+   */
+  constructor(
+    private readonly db: Db,
+    private readonly loginExists?: (login: string) => Promise<boolean | null>,
+  ) {}
 
   async list(actor: Actor) {
     const rows = await this.db
@@ -38,6 +44,10 @@ export class MembersService {
     const login = input.login.trim().replace(/^@/, "");
     if (!LOGIN_RE.test(login)) throw invalid("GitHub 아이디 형식이 아닙니다 (영문·숫자·하이픈, 39자 이내)");
     let [u] = await this.db.select().from(users).where(sql`lower(${users.githubLogin}) = lower(${login})`);
+    // 한 번도 로그인하지 않은 아이디는 GitHub 에 있는지 확인한다 (오타로 아무도 못 들어오는 초대를 막는다)
+    if (!u?.githubId && this.loginExists && (await this.loginExists(login)) === false) {
+      throw invalid(`GitHub 에 ${login} 이라는 아이디가 없습니다. 철자를 확인하세요`);
+    }
     if (!u) [u] = await this.db.insert(users).values({ githubLogin: login, name: login }).returning();
     const [exists] = await this.db
       .select()

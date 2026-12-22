@@ -14,7 +14,10 @@ const STACK_LABEL: Record<string, string> = { node: "Node", python: "Python", go
 export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["kit", project.id, me.userId], queryFn: () => api.kit(project.id), retry: false });
+  // 저장소를 잇기 전에는 묻지 않는다 (묻으면 400 이 콘솔에 남는다). 시작하기 점검표의 «저장소 연결»을 본다
+  const onb = useQuery({ queryKey: ["onboarding", project.id, me.userId], queryFn: () => api.onboarding(project.id), staleTime: 30_000 });
+  const noRepo = onb.data ? !onb.data.items.find((i) => i.id === "repo")?.done : false;
+  const q = useQuery({ queryKey: ["kit", project.id, me.userId], queryFn: () => api.kit(project.id), retry: false, enabled: !!onb.data && !noRepo });
   const s = q.data;
   /** GitLab 이면 MR, GitHub 이면 PR */
   const pr = s?.host === "gitlab" ? "MR" : "PR";
@@ -80,6 +83,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
         Claude Code 로 일할 때 어느 프로젝트에나 도움이 되는 것들을 저장소에 넣습니다. 검증은 실행한 증거로만 하는 규칙, QA·기획 스킬과 에이전트, .env 출력·보호 브랜치 push·DB 쓰기·민감 정보
         로그를 막는 훅, push 전 검사와 CI 가 들어 있습니다. PR(GitLab 은 MR)로 열리므로 머지 전에 확인할 수 있습니다. 내 PC 폴더에 바로 넣으려면 <code>cplane kit</code>.
       </p>
+      {noRepo && <p className="hint">먼저 위에서 GitHub·GitLab·Azure DevOps·Bitbucket 저장소 중 하나를 연결하세요</p>}
       {q.error && <p className="hint">{(q.error as Error).message}</p>}
       {msg && (
         <p className={msg.kind === "error" ? "error dismiss" : "notice"} role={msg.kind === "error" ? "alert" : "status"} onClick={() => setMsg(undefined)} title="눌러서 닫기">

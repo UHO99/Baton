@@ -35,6 +35,11 @@ test("처음 설정 전: 처음 설정 화면만 나오고 다른 API 는 막혀
   expect((await projects.json()).error).toBe("setup_required");
   expect(await (await request.get(`${SETUP}/health`)).json()).toEqual({ ok: true, version: "0.9.0" });
 
+  // GitHub 에서 App 을 만들고 돌아왔는데 서버가 아직 다시 켜지는 중이면, 빈 처음 설정 칸 대신 기다리는 안내
+  await page.goto(`${SETUP}/?setup=github_app&slug=cp-team`);
+  await expect(page.getByRole("region", { name: "팀 서버 다시 켜는 중" })).toContainText("서버를 다시 켜는 중입니다");
+  await expect(page.getByRole("form", { name: "GitHub App 자동 만들기" })).toHaveCount(0);
+
   expect(other, "화면은 자기를 내보낸 서버만 부른다").toEqual([]);
   expect(problems).toEqual([]);
 });

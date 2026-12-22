@@ -110,7 +110,7 @@ export function NotionTickets({ project, me }: { project: Project; me: Member })
                 <button
                   className="danger"
                   onClick={async () => {
-                    if (await confirmDialog({ title: "Notion 연결 끊기", body: "저장한 토큰을 지우고 자동 동기화를 멈춥니다. Notion 에 만든 페이지는 지우지 않습니다.", ok: "끊기", danger: true })) off.mutate();
+                    if (await confirmDialog({ title: "Notion 연결 끊기", body: `저장한 토큰을 지우고 자동 동기화를 멈춥니다.${s.specs ? " 기획서 데이터베이스 연결도 함께 끊겨, 다시 이으면 기획서 데이터베이스도 다시 넣어야 합니다." : ""} Notion 에 만든 페이지는 지우지 않고, 같은 데이터베이스에 다시 이으면 키가 같은 페이지에 다시 이어집니다.`, ok: "끊기", danger: true })) off.mutate();
                   }}
                 >
                   연결 끊기

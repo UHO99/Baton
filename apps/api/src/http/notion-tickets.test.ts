@@ -15,7 +15,7 @@ import type { Db } from "../db/client.js";
 import { seedDemo } from "../db/demo-data.js";
 import * as schema from "../db/schema.js";
 import { setMasterKeyForTest } from "../deploy/secrets.js";
-import { joinMarkdown, parseStatus, statusOption, toMarkdown } from "../domain/notion-read.js";
+import { joinMarkdown, parseStatus, priorityOption, statusOption, toMarkdown } from "../domain/notion-read.js";
 import { mapProperties, NotionTicketsService } from "../domain/notion-tickets.service.js";
 import { BODY_LIMIT, buildAppModule, configureApp } from "./app.module.js";
 
@@ -296,9 +296,28 @@ describe("티켓 → Notion", () => {
     expect(log).toEqual(expect.arrayContaining(["notion_tickets.connect", "notion_tickets.sync", "notion_tickets.disconnect"]));
     expect(JSON.stringify(log)).not.toContain("ntn_");
   });
+
+  it("끊었다가 같은 데이터베이스에 다시 이으면, 키·제목이 같은 예전 페이지에 다시 이어 페이지를 또 만들지 않는다", async () => {
+    const before = [...N.pages.values()].filter((p) => p.parent === dbId).length;
+    expect(before).toBeGreaterThan(0);
+    const r = await call(LEAD, "POST", base(), { token: "ntn_good", database: dbId.replace(/-/g, ""), autoSync: false });
+    expect(r.status).toBe(201);
+    const s = await call(LEAD, "POST", `${base()}/sync`);
+    expect(s.json).toMatchObject({ created: 0, failed: 0 });
+    expect([...N.pages.values()].filter((p) => p.parent === dbId)).toHaveLength(before);
+    expect((await call(DEV, "GET", `/projects/${P}/tickets/${ticketId}/notion`)).json.url).toContain("notion.so/page-");
+    expect((await call(LEAD, "DELETE", base())).status).toBeLessThan(300);
+  });
 });
 
 describe("Notion 읽기 (순수 함수)", () => {
+  it("우선순위는 그 데이터베이스의 선택지(P0~P3, High…)가 있으면 그 이름으로 쓴다", () => {
+    expect(priorityOption("urgent", "긴급", ["P0", "P1", "P2"])).toBe("P0");
+    expect(priorityOption("high", "높음", ["Low", "High"])).toBe("High");
+    expect(priorityOption("medium", "보통", ["보통", "P2"])).toBe("보통");
+    expect(priorityOption("low", "낮음", [])).toBe("낮음");
+  });
+
   it("상태 이름은 한국어·영어·예전 이름을 모두 알아듣고, 쓸 때는 이미 있는 선택지를 쓴다", () => {
     expect(["백로그", "대기", "Not started", "To Do"].map(parseStatus)).toEqual(["backlog", "backlog", "backlog", "backlog"]);
     expect(["진행 중", "In progress", "진행"].map(parseStatus)).toEqual(["in_progress", "in_progress", "in_progress"]);
@@ -350,6 +369,8 @@ describe("Notion → Control Plane", () => {
     expect(N.pages.get(pageId)!.properties["상태"]).toEqual({ select: { name: "백로그" } });
     expect(notionComments(pageId).join()).toMatch(/담당자가 없는 티켓/);
     expect((await call(DEV, "GET", `/projects/${P}/tickets/${ticketId}/notion`)).json.note).toMatch(/받지 않았습니다/);
+    // 연결 카드의 «받지 않은 상태 N건»은 받지 않은 것만 센다
+    expect((await call(LEAD, "GET", base())).json.notes).toBe(1);
     // 한 번만 알린다
     await sync();
     expect(notionComments(pageId).filter((c) => /담당자가 없는/.test(c))).toHaveLength(1);

@@ -140,7 +140,11 @@ function createWindow() {
   // 팀 서버의 웹 화면이 안 열리면(주소가 바뀌었거나 꺼져 있음) 빈 창 대신 서버 주소 화면을 띄운다
   win.webContents.on("did-fail-load", (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3 || !url.startsWith(WEB_URL)) return; // -3: 다른 주소로 넘어가며 멈춘 것
-    void showServerScreen(win, { api: choice?.kind === "remote" ? API_URL : "", error: `웹 화면(${WEB_URL})을 열지 못했습니다: ${desc}` });
+    void showServerScreen(win, {
+      api: choice?.kind === "remote" ? API_URL : "",
+      error: `웹 화면(${WEB_URL})을 열지 못했습니다 (${desc}). 서버 PC 가 켜져 있는지 확인하세요. 서버가 다시 켜지면 저절로 다시 붙습니다.`,
+      retry: choice?.kind === "remote",
+    });
   });
   void start(win);
 }
@@ -252,7 +256,7 @@ async function showTeamScreen(win: BrowserWindow) {
       candidates,
       chosen: teamCfg?.publicUrl ?? candidates[0]?.url ?? "",
       githubUrl: teamCfg?.githubUrl,
-      canBack: !!choice,
+      canBack: true,
       publicNets,
     };
   };
@@ -303,9 +307,10 @@ async function showTeamScreen(win: BrowserWindow) {
       await saveChoice(SERVER_FILE(), next);
       return useChoice(win, next);
     }
-    if (action === "back" && choice) {
+    if (action === "back") {
       leave();
-      return useChoice(win, choice);
+      // 처음 실행이면 붙을 서버가 아직 없으니 서버 주소 화면으로
+      return choice ? useChoice(win, choice) : showServerScreen(win, {});
     }
     render();
   };
@@ -418,7 +423,7 @@ let leaveServerScreen: (() => void) | undefined;
  * 서버 주소를 묻는다. 고른 서버는 server.json 에 남기고 바로 그 서버의 화면을 연다.
  * 취소는 지금 서버가 있을 때만 (처음 실행이면 붙을 곳이 없다)
  */
-async function showServerScreen(win: BrowserWindow, o: { api?: string; error?: string; fromLink?: boolean }) {
+async function showServerScreen(win: BrowserWindow, o: { api?: string; error?: string; fromLink?: boolean; retry?: boolean }) {
   leaveServerScreen?.();
   const canCancel = !!choice;
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(SERVER_SCREEN)}`);
@@ -463,7 +468,22 @@ async function showServerScreen(win: BrowserWindow, o: { api?: string; error?: s
     await saveChoice(SERVER_FILE(), next);
     useChoice(win, next);
   };
+  // 웹 화면을 못 열어 온 것이면, 서버가 다시 응답할 때 저절로 그 화면으로 돌아간다 (3초마다 확인)
+  const retryApi = o.retry ? API_URL : undefined;
+  const retryWeb = WEB_URL;
+  const timer = retryApi
+    ? setInterval(() => {
+        void fetch(`${retryApi}/health`, { signal: AbortSignal.timeout(2500) })
+          .then((r) => {
+            if (!r.ok || leaveServerScreen !== leave) return;
+            leave();
+            void win.loadURL(retryWeb);
+          })
+          .catch(() => {});
+      }, 3000)
+    : undefined;
   const leave = () => {
+    if (timer) clearInterval(timer);
     win.webContents.off("page-title-updated", onTitle);
     leaveServerScreen = undefined;
   };
@@ -682,15 +702,19 @@ ipcMain.handle("auth:login", async (e) => {
       await shell.openExternal(url);
     },
   });
-  await session.defaultSession.cookies.set({
-    url: API_URL,
-    name: result.cookieName ?? "cp_session",
-    value: result.token,
-    httpOnly: true,
-    sameSite: "lax",
-    secure: API_URL.startsWith("https://"),
-    expirationDate: Math.floor(Date.parse(result.expiresAt) / 1000),
-  });
+  // 화면은 서버가 알려 준 웹 주소에서 열리고, 팀 서버는 그 주소로 API 를 부른다.
+  // 팀원이 넣은 주소(예: 팀장PC이름:4320)와 서버가 알려 준 주소(IP)가 다르면 두 곳 모두에 넣어야 로그인이 이어진다
+  for (const url of new Set([API_URL, new URL(WEB_URL).origin])) {
+    await session.defaultSession.cookies.set({
+      url,
+      name: result.cookieName ?? "cp_session",
+      value: result.token,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: url.startsWith("https://"),
+      expirationDate: Math.floor(Date.parse(result.expiresAt) / 1000),
+    });
+  }
 });
 
 /**
@@ -963,6 +987,8 @@ if (app.isPackaged) {
 function openLink(url: string | undefined) {
   const link = url ? parseDeepLink(url) : null;
   const win = BrowserWindow.getAllWindows()[0];
+  // 창을 닫아 트레이에 숨겼으면 다시 보이게 한다 (앱을 한 번 더 실행했을 때)
+  if (win && !win.isVisible()) win.show();
   if (!link) return win?.focus();
   if (!win) {
     pendingProject = link.project;

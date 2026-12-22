@@ -61,6 +61,12 @@ export function parsePriority(name?: string | null): Priority | null {
   return null;
 }
 
+/** 우리 우선순위를 그 데이터베이스의 선택지 이름으로 (예: P0~P3, High). 맞는 선택지가 없으면 우리 이름 */
+export function priorityOption(priority: Priority, want: string, options: string[]): string {
+  if (options.includes(want)) return want;
+  return options.find((o) => parsePriority(o) === priority) ?? want;
+}
+
 /**
  * 태그·라벨 하나 → 템플릿 토픽. 도구마다 계층을 다르게 쓴다:
  * Notion «결제 › 환불», GitLab 범위 라벨 «진료::예약», GitHub «area/billing», Jira(공백 불가) «과제-채점».

@@ -101,7 +101,9 @@ export function TicketTimeline({
   const api = useMemo(() => client(me.userId), [me.userId]);
   const [group, setGroup] = useState<(typeof GROUPS)[number][0]>("all");
   const q = useQuery({ queryKey: ["timeline", project.id, ticket.id, me.userId, revision, ticket.version], queryFn: () => api.timeline(project.id, ticket.id) });
-  const schema = useQuery({ queryKey: ["db-schema", project.id, me.userId], queryFn: () => api.dbSchema(project.id), retry: false, staleTime: 60_000 });
+  // dev 구조가 올라와 있을 때만 읽는다 (없으면 404 가 콘솔에 남는다)
+  const devSnaps = useQuery({ queryKey: ["db-snapshots", project.id, me.userId, "dev"], queryFn: () => api.dbSnapshots(project.id, "dev"), retry: false, staleTime: 60_000 });
+  const schema = useQuery({ queryKey: ["db-schema", project.id, me.userId], queryFn: () => api.dbSchema(project.id), retry: false, staleTime: 60_000, enabled: !!devSnaps.data?.length });
   const tables = schema.data ? tablesInTicket(ticket, schema.data.snapshot.tables.map((t) => t.name)) : [];
   const items = (q.data?.items ?? []).filter((i) => group === "all" || i.group === group);
 

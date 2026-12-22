@@ -524,7 +524,7 @@ export function buildAppModule(
       { provide: DB, useValue: db },
       { provide: AUTH_CONFIG, useValue: cfg },
       { provide: AuthService, useFactory: () => new AuthService(db, cfg) },
-      { provide: MembersService, useFactory: () => new MembersService(db) },
+      { provide: MembersService, useFactory: () => new MembersService(db, cfg.mode === "github" ? githubLoginExists(cfg.github.apiBase) : undefined) },
       { provide: TicketsService, useFactory: () => new TicketsService(db) },
       {
         provide: SpecsService,
@@ -604,4 +604,17 @@ export function configureApp(app: NestFastifyApplication): void {
       return reply.status(403).send({ error: "forbidden", message: `요청에 ${CSRF_HEADER} 헤더가 없습니다` });
     }
   });
+}
+
+/** GitHub 에 그 아이디가 있는지 (공개 API, 토큰 없이). 404 면 false, 그 밖의 실패는 null (막지 않는다) */
+export function githubLoginExists(apiBase: string) {
+  return async (login: string): Promise<boolean | null> => {
+    try {
+      const r = await fetch(`${apiBase}/users/${encodeURIComponent(login)}`, { headers: { accept: "application/vnd.github+json" }, signal: AbortSignal.timeout(5000) });
+      if (r.status === 404) return false;
+      return r.ok ? true : null;
+    } catch {
+      return null;
+    }
+  };
 }

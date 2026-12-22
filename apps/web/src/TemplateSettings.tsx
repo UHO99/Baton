@@ -296,11 +296,14 @@ function SetupWizard({ project, me, onDone }: { project: Project; me: Member; on
           {d.protection.current && <span className="badge ok">적용됨</span>}
         </span>
       </label>
-      <ul className="hint setup-reasons">
-        {d.protection.reasons.map((r) => (
-          <li key={r}>{r}</li>
-        ))}
-      </ul>
+      {/* 방금 적용했으면 추천 이유(«이미 보호 규칙이 있어…»)는 아래 «적용 결과»와 엇갈려 보이므로 숨긴다 */}
+      {!results?.some((r) => r.step === "protection") && (
+        <ul className="hint setup-reasons">
+          {d.protection.reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
       {d.kit.ok ? (
         <label className="check">
           <input type="checkbox" checked={doKit} disabled={!kitTodo} onChange={(e) => setKit(e.target.checked)} />
@@ -796,15 +799,15 @@ export function GithubAppSetup() {
       <div className="row fields">
         <label className="field">
           <span>처음 설정 코드</span>
-          <input aria-label="처음 설정 코드" placeholder="서버 창에 표시된 코드" value={code} onChange={(e) => setCode(e.target.value)} required />
+          <input aria-label="처음 설정 코드" placeholder="서버 창에 표시된 코드" value={code} onChange={(e) => (setCode(e.target.value), setErr(""))} required />
         </label>
         <label className="field">
           <span>내 GitHub 아이디 <small>팀장으로 등록</small></span>
-          <input aria-label="내 GitHub 아이디" placeholder="예: octocat" value={admin} onChange={(e) => setAdmin(e.target.value)} required />
+          <input aria-label="내 GitHub 아이디" placeholder="예: octocat" value={admin} onChange={(e) => (setAdmin(e.target.value), setErr(""))} required />
         </label>
         <label className="field">
           <span>조직 이름 <small>개인 계정이면 비움</small></span>
-          <input aria-label="조직 이름" value={owner} onChange={(e) => setOwner(e.target.value)} />
+          <input aria-label="조직 이름" value={owner} onChange={(e) => (setOwner(e.target.value), setErr(""))} />
         </label>
         <button className="primary" disabled={go.isPending}>
           {go.isPending ? "준비 중…" : "GitHub에서 만들기"}

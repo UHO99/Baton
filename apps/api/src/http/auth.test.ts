@@ -318,6 +318,14 @@ describe("초대와 멤버 관리", () => {
     expect((await call("POST", `/projects/${P}/members`, { cookie: lead, body: { login: "demo-dev", role: "planner" } })).status).toBe(409);
   });
 
+  it("GitHub 에 없는 아이디(오타)는 초대하지 않고 이유를 알려 준다", async () => {
+    const bad = await call("POST", `/projects/${P}/members`, { cookie: lead, body: { login: "no-such-user", role: "developer" } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.message).toContain("GitHub 에 no-such-user 이라는 아이디가 없습니다");
+    const list = (await call("GET", `/projects/${P}/members`, { cookie: lead })).json;
+    expect(list.some((m: any) => m.login === "no-such-user")).toBe(false);
+  });
+
   it("팀장만 멤버를 관리한다", async () => {
     const dev = (await webLogin("demo-dev")).session;
     expect((await call("POST", `/projects/${P}/members`, { cookie: dev, body: { login: "x-man", role: "planner" } })).status).toBe(403);

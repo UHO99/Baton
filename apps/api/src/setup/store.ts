@@ -8,7 +8,7 @@
  * initSetupStore 를 부르지 않으면(단위 시험 등) 지금처럼 파일(CP_SETUP_FILE)을 쓴다.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
@@ -115,6 +115,8 @@ export async function saveGithubApp(
     s.adminApplied = false;
   }
   await writeSetup(s, env);
+  // 처음 설정을 마쳤으니 처음 설정 코드는 더 쓸 데가 없다 (데이터 폴더에 남기지 않는다)
+  rmSync(setupCodeFile(env), { force: true });
 }
 
 /** 저장된 설정으로 env의 빈 칸을 채운다. 반환: 무엇을 채웠는지 (로그용, 비밀값 없음) */
@@ -149,8 +151,9 @@ export function applyStoredSetup(env: NodeJS.ProcessEnv = process.env): string[]
 }
 
 /** 처음 설정 코드: GitHub App이 없을 때만 만든다. 서버 콘솔과 데이터 폴더의 setup-code.txt 에서 확인 (화면에서 설정할 사람이 서버 주인인지 확인) */
+const setupCodeFile = (env: NodeJS.ProcessEnv) => resolve(env.CP_SETUP_FILE ? dirname(resolve(env.CP_SETUP_FILE)) : dataDir(env), "setup-code.txt");
 export function setupCode(env: NodeJS.ProcessEnv = process.env): string {
-  const f = resolve(env.CP_SETUP_FILE ? dirname(resolve(env.CP_SETUP_FILE)) : dataDir(env), "setup-code.txt");
+  const f = setupCodeFile(env);
   if (existsSync(f)) return readFileSync(f, "utf8").trim();
   const code = randomBytes(5).toString("hex").toUpperCase();
   mkdirSync(dirname(f), { recursive: true });

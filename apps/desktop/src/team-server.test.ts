@@ -205,3 +205,21 @@ describe.skipIf(!existsSync(join(REAL, "main.mjs")))("실제 서버 묶음", () 
     await t.stop();
   }, 120_000);
 });
+
+describe("stripAnsi", () => {
+  it("색 코드를 빼고, 조각 경계에서 잘린 한글도 이어 붙인다", async () => {
+    const { stripAnsi } = await import("./team-server");
+    const t = stripAnsi();
+    const out: string[] = [];
+    t.on("data", (d) => out.push(String(d)));
+    const done = new Promise((r) => t.on("end", r));
+    const b = Buffer.from("\x1b[32m[Nest]\x1b[39m 팀 서버 \x1b[1m켜짐\x1b[22m\n", "utf8");
+    // «팀» 한가운데서 자른다
+    const cut = b.indexOf(Buffer.from("팀", "utf8")) + 1;
+    t.write(b.subarray(0, cut));
+    t.write(b.subarray(cut));
+    t.end();
+    await done;
+    expect(out.join("")).toBe("[Nest] 팀 서버 켜짐\n");
+  });
+});

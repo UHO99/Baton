@@ -23,6 +23,8 @@ export function normalizeOrigin(input: string): string | null {
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   if (!u.hostname || u.username || u.password) return null;
+  // 한글 같은 글자를 넣으면 URL 이 xn--… 로 바꿔 버려 엉뚱한 주소로 찾아간다. 주소 형식(영문·숫자·.·-·IPv6)이 아니면 받지 않는다
+  if (u.hostname.startsWith("xn--") || u.hostname.includes(".xn--") || !/^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/i.test(u.hostname)) return null;
   return u.origin;
 }
 
@@ -75,7 +77,7 @@ export async function resolveServer(
   timeoutMs = 5000,
 ): Promise<{ ok: true; api: string; web: string } | { ok: false; message: string }> {
   const api = normalizeOrigin(input.api);
-  if (!api) return { ok: false, message: "서버 주소를 http:// 또는 https:// 로 시작하는 주소로 넣으세요 (예: http://192.168.0.10:4310)" };
+  if (!api) return { ok: false, message: "서버 주소 형식이 아닙니다. 영문·숫자 주소나 IP 로 넣으세요 (예: http://192.168.0.10:4320)" };
   const webIn = input.web?.trim() ? normalizeOrigin(input.web) : undefined;
   if (webIn === null) return { ok: false, message: "웹 화면 주소가 올바르지 않습니다" };
   let body: unknown;

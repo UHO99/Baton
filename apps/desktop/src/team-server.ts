@@ -6,10 +6,11 @@
  * - 새 마이그레이션이 든 판으로 처음 켤 때 DB 폴더를 backups/ 에 복사한다 (최근 3개)
  */
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { NetworkInterfaceInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { Transform } from "node:stream";
 import { freePort, killTree } from "./servers";
 
 export type TeamServerState =
@@ -226,8 +227,9 @@ export class TeamServer {
       stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     this.child = child;
-    child.stdout?.pipe(log, { end: false });
-    child.stderr?.pipe(log, { end: false });
+    // 로그에는 색 코드(ANSI)를 빼고 남긴다 (메모장으로 «로그 열기» 할 때 깨진 글자가 없게)
+    child.stdout?.pipe(stripAnsi()).pipe(log, { end: false });
+    child.stderr?.pipe(stripAnsi()).pipe(log, { end: false });
     child.once("exit", (code) => {
       log.write(`===== 종료 (코드 ${code}) =====\n`);
       log.end();
@@ -312,6 +314,12 @@ export class TeamServer {
     this.stopping = true;
     const child = this.child;
     if (!child || child.exitCode !== null) return;
+    // 앱이 먼저 끝나 exit 이벤트의 «종료» 줄을 못 남기므로 여기서 바로 남긴다
+    try {
+      appendFileSync(this.logFile, `===== ${new Date().toISOString()} 앱을 끝내며 팀 서버를 끕니다 =====\n`);
+    } catch {
+      /* 로그를 못 써도 끄기는 계속 */
+    }
     try {
       child.send({ type: "cp:stop" });
     } catch {
@@ -319,6 +327,22 @@ export class TeamServer {
     }
     setTimeout(() => killTree(child), 3000).unref();
   }
+}
+
+/** 흐르는 글에서 ANSI 색·커서 코드를 뺀다 */
+export function stripAnsi() {
+  // 조각 경계에서 한글(여러 바이트)이 잘리지 않게 이어서 읽는다
+  const dec = new TextDecoder("utf-8");
+  // eslint-disable-next-line no-control-regex
+  const strip = (t: string) => t.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
+  return new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      cb(null, strip(dec.decode(chunk, { stream: true })));
+    },
+    flush(cb) {
+      cb(null, strip(dec.decode()));
+    },
+  });
 }
 
 /** 쓸 포트: 저장한 포트가 비어 있으면 그것, 아니면 4320~4329 중 빈 곳 */

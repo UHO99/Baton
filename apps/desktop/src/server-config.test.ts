@@ -25,6 +25,12 @@ describe("서버 주소", () => {
     expect(normalizeOrigin("javascript:alert(1)")).toBeNull();
     expect(normalizeOrigin("http://user:pw@host")).toBeNull();
     expect(normalizeOrigin("")).toBeNull();
+    // 한글·공백 섞인 글은 주소가 아니다 (xn--… 로 바뀌어 DNS 를 찾지 않게)
+    expect(normalizeOrigin("팀장PC")).toBeNull();
+    expect(normalizeOrigin("아무거나:4320")).toBeNull();
+    expect(normalizeOrigin("my pc")).toBeNull();
+    expect(normalizeOrigin("TEAM-LEAD-PC:4320")).toBe("http://team-lead-pc:4320");
+    expect(normalizeOrigin("[::1]:4320")).toBe("http://[::1]:4320");
   });
 
   it("처음 붙을 서버: 환경 변수 > 저장한 것 > 개발 실행은 이 PC > 설치한 앱은 묻기", () => {

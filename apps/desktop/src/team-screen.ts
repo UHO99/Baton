@@ -40,6 +40,7 @@ ul.hint{color:#8b8e95;font-size:12px;margin:16px 0 0;padding-left:18px} #copied{
 <fieldset id="addr"><legend>팀원이 붙을 주소</legend><div id="cands"></div>
 <label class="opt"><input type="radio" name="u" value="custom" id="customR"> 직접 넣기</label>
 <input type="text" id="custom" aria-label="직접 넣을 주소" placeholder="예: http://192.168.0.10:4320"></fieldset>
+<div class="warn" id="loopWarn" role="note">이 주소(이 PC 자신)로는 팀원이 붙을 수 없습니다. 팀원은 사내망에서 보이는 주소(예: 192.168.x.x)로 붙어야 합니다. 이 주소는 혼자 시험할 때만 쓰세요.</div>
 <div class="warn" id="pubWarn" role="note">이 주소는 인터넷에서 보일 수 있습니다. 팀 서버는 사내망·VPN 안에서만 쓰세요.</div>
 <div class="warn" id="ghWarn" role="note"></div>
 <div class="warn" id="netWarn" role="note"></div>
@@ -71,7 +72,8 @@ function showError(m){const e=document.getElementById('err');e.style.display=m?'
 function copied(){document.getElementById('copied').textContent='복사했습니다';setTimeout(()=>document.getElementById('copied').textContent='',2500)}
 function isPublic(u){const m=/^https?:\\/\\/(\\d+)\\.(\\d+)\\.\\d+\\.\\d+/.exec(u);if(!m)return false;const a=+m[1],b=+m[2];
 return !(a===10||a===127||(a===172&&b>=16&&b<=31)||(a===192&&b===168)||(a===100&&b>=64&&b<=127)||(a===169&&b===254))}
-function warns(m){const u=m.state==='off'||m.state==='failed'?chosen():m.url;document.getElementById('pubWarn').style.display=u&&isPublic(u)?'block':'none';
+function isLoop(u){return /^https?:\\/\\/(127\\.|localhost(:|\\/|$)|\\[::1\\])/i.test(u)}
+function warns(m){const u=m.state==='off'||m.state==='failed'?chosen():m.url;document.getElementById('pubWarn').style.display=u&&isPublic(u)?'block':'none';document.getElementById('loopWarn').style.display=u&&isLoop(u)?'block':'none';
 const gh=document.getElementById('ghWarn');const bad=m.githubUrl&&u&&m.githubUrl!==u;gh.style.display=bad?'block':'none';
 gh.textContent=bad?'GitHub App 에 등록된 주소('+m.githubUrl+')와 다릅니다. 이 주소로는 GitHub 로그인이 되지 않습니다. PC 의 IP 를 고정하거나 GitHub App 설정에서 콜백 주소를 바꾸세요.':''}
 let last=null;
