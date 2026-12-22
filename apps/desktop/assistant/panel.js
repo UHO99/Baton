@@ -66,8 +66,12 @@ api.onInfo(setInfo);
 // 들어오고 나가는 움직임: 오른쪽 아래 버튼 쪽에서 용수철로 자라고, 나갈 때는 짧게 줄며 사라진다
 const frame = document.querySelector(".frame");
 function animate(kind) {
-  frame.classList.remove("anim-in", "anim-out");
-  if (motion === "reduce") return;
+  frame.classList.remove("anim-in", "anim-out", "shown");
+  // 줄이기: 움직이지 않고 바로 보이거나 숨는다
+  if (motion === "reduce") {
+    if (kind === "in") frame.classList.add("shown");
+    return;
+  }
   void frame.offsetWidth; // 같은 움직임을 다시 시작하게
   frame.classList.add(kind === "in" ? "anim-in" : "anim-out");
 }

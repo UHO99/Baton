@@ -152,14 +152,16 @@ export function setupAssistant(deps: AssistantDeps) {
     visible = on;
     clearTimeout(hideTimer);
     if (on) {
+      // 움직임을 먼저 시작해 두고 보인다. 거꾸로 하면 숨기 전 마지막 화면이 한두 프레임 번쩍인다
+      send("assistant:anim", "in");
       view?.setVisible(true);
       layout();
       view?.webContents.focus();
-      send("assistant:anim", "in");
     } else if (view) {
       send("assistant:anim", "out");
       const v = view;
-      hideTimer = setTimeout(() => !visible && v.setVisible(false), info.motion === "reduce" ? 0 : 160);
+      // 나가는 움직임(150ms)의 마지막 투명한 화면이 그려진 뒤에 숨긴다. 다시 열 때 그 화면부터 보인다
+      hideTimer = setTimeout(() => !visible && v.setVisible(false), info.motion === "reduce" ? 0 : 200);
     }
     tellHost();
   };
