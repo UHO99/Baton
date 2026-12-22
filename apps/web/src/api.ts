@@ -639,7 +639,7 @@ export function client(userId: string) {
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
       const lines = Array.isArray(json.details)
-        ? json.details.map((d: { path: string; message: string }) => `${d.path || "(전체)"}: ${d.message}`)
+        ? json.details.map((d: { path: string; message: string; where?: string }) => `${d.where ?? (d.path || "(전체)")}: ${d.message}`)
         : [];
       throw new ApiError(res.status, [json.message ?? res.statusText, ...lines].join("\n"), json.details);
     }
@@ -750,7 +750,7 @@ export function client(userId: string) {
       call<SnapshotMeta[]>("GET", `/projects/${projectId}/db/snapshots${source ? `?source=${source}` : ""}`),
     dbSnapshot: (projectId: string, id: string) => call<SnapshotMeta & { snapshot: SchemaSnapshot }>("GET", `/projects/${projectId}/db/snapshots/${id}`),
     dbDrift: (projectId: string) => call<DbDrift>("GET", `/projects/${projectId}/db/drift`),
-    createProject: (projectId: string, body: { key: string; name: string }) => call<{ id: string; key: string; name: string }>("POST", `/projects/${projectId}/new-project`, body),
+    createProject: (projectId: string, body: { key: string; name: string; topics?: string[] }) => call<{ id: string; key: string; name: string }>("POST", `/projects/${projectId}/new-project`, body),
     renameProject: (projectId: string, name: string) => call<{ id: string; key: string; name: string }>("PATCH", `/projects/${projectId}`, { name }),
     kit: (projectId: string) => call<KitStatus>("GET", `/projects/${projectId}/kit`),
     setupSuggest: (projectId: string) => call<SetupSuggestion>("GET", `/projects/${projectId}/github/setup`),

@@ -37,19 +37,82 @@ function inline(s: string): ReactNode[] {
   return out;
 }
 
-/** 보고서 마크다운(#, ##, -, 문단)을 그대로 보여 준다. 보낼 때 Slack·Notion 에서 보이는 모양과 같은 단위 */
+/** «| a | b |» 한 줄 → 칸들 */
+const cells = (row: string) =>
+  row
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim());
+
+/**
+ * 보고서·기획서 마크다운을 보여 준다: #, ##, - 목록, 1. 번호 목록, 표(| a | b |), 코드 블록(```), 문단.
+ * 기획서는 업종마다 모양이 달라(정원 표, 규칙 코드 …) 표와 코드도 그대로 살린다.
+ */
 export function ReportView({ md, className = "report-doc" }: { md: string; className?: string }) {
   const blocks: ReactNode[] = [];
   let list: string[] = [];
+  let ordered = false;
+  let table: string[][] = [];
+  let code: string[] | null = null;
   const flush = () => {
-    if (list.length) blocks.push(<ul key={`u${blocks.length}`}>{list.map((l, i) => <li key={i}>{inline(l)}</li>)}</ul>);
+    if (list.length) {
+      const items = list.map((l, i) => <li key={i}>{inline(l)}</li>);
+      blocks.push(ordered ? <ol key={`o${blocks.length}`}>{items}</ol> : <ul key={`u${blocks.length}`}>{items}</ul>);
+    }
     list = [];
+    if (table.length) {
+      const [head, ...rows] = table;
+      blocks.push(
+        <div className="md-table" key={`t${blocks.length}`}>
+          <table>
+            <thead>
+              <tr>{head!.map((c, i) => <th key={i}>{inline(c)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={i}>{head!.map((_, j) => <td key={j}>{inline(r[j] ?? "")}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+    }
+    table = [];
   };
   for (const raw of md.split("\n")) {
     const l = raw.trimEnd();
-    const b = l.match(/^\s*(?:[-*]|\d+[.)]) (.*)$/);
+    if (code) {
+      if (/^\s*```/.test(l)) {
+        blocks.push(
+          <pre key={`c${blocks.length}`}>
+            <code>{code.join("\n")}</code>
+          </pre>,
+        );
+        code = null;
+      } else code.push(raw);
+      continue;
+    }
+    if (/^\s*```/.test(l)) {
+      flush();
+      code = [];
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(l)) {
+      if (list.length) flush();
+      // 머리줄 아래 «|---|:---:|» 줄은 칸 구분이라 건너뛴다
+      const cs = cells(l);
+      if (!cs.every((c) => /^:?-{2,}:?$/.test(c))) table.push(cs);
+      continue;
+    }
+    const b = l.match(/^\s*(?:([-*])|\d+[.)]) (.*)$/);
     if (b) {
-      list.push(b[1]!);
+      if (table.length) flush();
+      const isOrdered = !b[1];
+      if (list.length && isOrdered !== ordered) flush();
+      ordered = isOrdered;
+      list.push(b[2]!);
       continue;
     }
     flush();
@@ -58,6 +121,7 @@ export function ReportView({ md, className = "report-doc" }: { md: string; class
     else if (/^#{3,6} /.test(l)) blocks.push(<h4 key={blocks.length}>{inline(l.replace(/^#+ /, ""))}</h4>);
     else if (l.trim()) blocks.push(<p key={blocks.length}>{inline(l)}</p>);
   }
+  if (code) blocks.push(<pre key={`c${blocks.length}`}><code>{(code as string[]).join("\n")}</code></pre>);
   flush();
   return <div className={className}>{blocks}</div>;
 }

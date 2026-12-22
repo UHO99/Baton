@@ -946,7 +946,13 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .report-doc { padding: 18px 22px 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--canvas); font-size: var(--fs-md); line-height: 1.65; color: var(--fg); animation: fadeIn var(--t-med) ease both; }
 .report-doc h2 { margin: 4px 0 14px; font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
 .report-doc h3 { margin: 20px 0 6px; font-size: var(--fs-sm); font-weight: 700; color: var(--fg-2); text-transform: none; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-.report-doc ul { margin: 6px 0; padding-left: 18px; }
+.report-doc ul, .report-doc ol { margin: 6px 0; padding-left: 18px; }
+.report-doc .md-table { margin: 8px 0; overflow-x: auto; }
+.report-doc table { border-collapse: collapse; font-size: var(--fs-sm); }
+.report-doc th, .report-doc td { padding: 4px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.report-doc th { background: var(--raised); font-weight: 600; color: var(--fg); }
+.report-doc pre { margin: 8px 0; padding: 10px 12px; overflow-x: auto; border-radius: var(--r); background: var(--raised); border: 1px solid var(--line); }
+.report-doc pre code { padding: 0; border: 0; background: none; font-size: 12px; line-height: 1.5; white-space: pre; }
 .report-doc li { margin: 3px 0; }
 .report-doc li::marker { color: var(--dim); }
 .report-doc p { margin: 6px 0; color: var(--fg-2); }

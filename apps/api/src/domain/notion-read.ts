@@ -61,11 +61,25 @@ export function parsePriority(name?: string | null): Priority | null {
   return null;
 }
 
-/** Notion 태그(«결제 › 환불») → 템플릿 토픽(«결제>환불»). 템플릿에 없는 것은 버린다 */
-export function matchTopics(names: string[], topics: string[]): string[] {
-  const key = (s: string) => s.replace(/\s*[›>]\s*/g, ">").trim().toLowerCase();
+/**
+ * 태그·라벨 하나 → 템플릿 토픽. 도구마다 계층을 다르게 쓴다:
+ * Notion «결제 › 환불», GitLab 범위 라벨 «진료::예약», GitHub «area/billing», Jira(공백 불가) «과제-채점».
+ * 그대로 → 구분자를 «>»로 → «-»·«_»도 구분자로 → 하위 이름만(«문진» → «진료>문진», 하나뿐일 때) 순서로 찾는다.
+ */
+export function matchTopic(name: string, topics: string[]): string | undefined {
+  const key = (s: string) => s.replace(/\s*(?:›|>|::|\/)\s*/g, ">").trim().toLowerCase();
   const byKey = new Map(topics.map((t) => [key(t), t]));
-  return [...new Set(names.map((n) => byKey.get(key(n))).filter((t): t is string => !!t))];
+  const k = key(name);
+  if (!k) return undefined;
+  const hit = byKey.get(k) ?? byKey.get(k.replace(/\s*[-_]\s*/g, ">"));
+  if (hit) return hit;
+  const leaf = topics.filter((t) => t.includes(">") && key(t.split(">").at(-1)!) === k);
+  return leaf.length === 1 ? leaf[0] : undefined;
+}
+
+/** 태그·라벨 목록 → 템플릿 토픽들. 템플릿에 없는 것은 버린다 */
+export function matchTopics(names: string[], topics: string[]): string[] {
+  return [...new Set(names.map((n) => matchTopic(n, topics)).filter((t): t is string => !!t))];
 }
 
 export interface NRich {

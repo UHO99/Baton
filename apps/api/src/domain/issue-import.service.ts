@@ -15,7 +15,7 @@ import { GitlabClient } from "../repo/gitlab-client.js";
 import { JiraClient, normalizeJiraUrl } from "../repo/jira-client.js";
 import { type Actor, require } from "./access.js";
 import { DomainError, forbidden, invalid, notFound } from "./errors.js";
-import { matchTopics, parsePriority } from "./notion-read.js";
+import { matchTopic, matchTopics, parsePriority } from "./notion-read.js";
 import type { TicketsService } from "./tickets.service.js";
 
 export type ImportSource = "github" | "gitlab" | "azure" | "jira";
@@ -455,7 +455,8 @@ export class IssueImportService {
         continue;
       }
       const matched = matchTopics(i.labels, topics);
-      const rest = i.labels.filter((l) => !matched.some((t) => t.toLowerCase() === l.toLowerCase()));
+      // 토픽이 된 라벨은 설명 끝 «라벨:»에 다시 적지 않는다
+      const rest = i.labels.filter((l) => !matchTopic(l, topics));
       const footer = [`원본: ${NAME[src.kind]} ${src.kind === "jira" ? "" : `${src.name} `}${i.ref} - ${i.url}`, rest.length ? `라벨: ${rest.join(", ")}` : ""].filter(Boolean).join("\n");
       // 완료 조건으로 옮긴 체크 목록 줄은 본문에서 뺀다 (두 번 보이지 않게)
       const body = (i.criteria.length ? withoutTasks(i.body) : i.body).replace(/\n{3,}/g, "\n\n").trim();

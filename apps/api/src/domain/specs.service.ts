@@ -113,7 +113,11 @@ export class SpecsService {
     if (spec.status === "approved") throw conflict("이미 승인된 기획서입니다");
     const { template } = await this.template(actor);
     const result = validateDraft(template, input.output);
-    if (!result.ok) throw invalid("티켓 양식에 맞지 않습니다. 스킬을 다시 실행하세요", result.errors);
+    if (!result.ok)
+      throw invalid(
+        input.generatedBy === "manual" ? "초안이 티켓 양식에 맞지 않습니다. 아래 항목을 고쳐 다시 올리세요" : "스킬이 만든 초안이 티켓 양식에 맞지 않습니다. 스킬을 다시 실행하세요",
+        result.errors,
+      );
     if (input.basedOnDraftId) {
       assertId(input.basedOnDraftId, "초안");
       const [base] = await this.db

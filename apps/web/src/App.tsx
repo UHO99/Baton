@@ -682,22 +682,24 @@ const DECISION_LABEL: Record<string, string> = {
   superseded: "새 초안으로 대체",
 };
 
-const DRAFT_EXAMPLE = JSON.stringify(
-  {
-    ticket: {
-      title: "티켓 제목",
-      background: "배경",
-      acceptanceCriteria: ["완료 조건"],
-      topics: ["결제"],
-      impact: ["front"],
-      priority: "medium",
-      children: [],
+/** 수동 양식의 처음 예시. 토픽은 이 프로젝트 템플릿의 첫 토픽을 쓴다 (업종마다 토픽이 다르다) */
+const draftExample = (topics: string[] | undefined) =>
+  JSON.stringify(
+    {
+      ticket: {
+        title: "티켓 제목",
+        background: "배경",
+        acceptanceCriteria: ["완료 조건"],
+        topics: [topics?.[0] ?? "토픽"],
+        impact: ["front"],
+        priority: "medium",
+        children: [],
+      },
+      questions: [],
     },
-    questions: [],
-  },
-  null,
-  2,
-);
+    null,
+    2,
+  );
 
 /** 기획서 창: 왼쪽 = 새 기획서, 오른쪽 = 제출한 기획서와 초안 검토. 창 크기는 내용과 상관없이 고정 (키트 §10) */
 function SpecsDialog({ project, me, onClose }: { project: Project; me: Member; onClose: () => void }) {
@@ -771,7 +773,10 @@ function SpecsDialog({ project, me, onClose }: { project: Project; me: Member; o
 function SpecRow({ spec, project, me, onError }: { spec: Spec; project: Project; me: Member; onError: (e: Error) => void }) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const qc = useQueryClient();
-  const [manual, setManual] = useState(DRAFT_EXAMPLE);
+  const template = useQuery({ queryKey: ["template", project.id, me.userId], queryFn: () => api.template(project.id) });
+  // 고치기 전까지는 이 프로젝트 토픽으로 채운 예시를 보인다
+  const [edited, setManual] = useState<string | null>(null);
+  const manual = edited ?? draftExample(template.data?.template.topics);
   const drafts = useQuery({ queryKey: ["drafts", spec.id, me.userId], queryFn: () => api.drafts(project.id, spec.id) });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["drafts", spec.id] });
@@ -792,11 +797,6 @@ function SpecRow({ spec, project, me, onError }: { spec: Spec; project: Project;
     onError,
   });
   const canDecide = can(me.role, "draft.decide");
-  const template = useQuery({
-    queryKey: ["template", project.id, me.userId],
-    queryFn: () => api.template(project.id),
-    enabled: canDecide,
-  });
   const skill = useMutation({
     mutationFn: async (basedOnDraftId?: string) => {
       if (!window.cp) throw new Error("Claude 스킬 실행은 데스크톱 앱에서만 가능합니다");

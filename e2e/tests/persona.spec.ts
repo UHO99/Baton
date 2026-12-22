@@ -133,7 +133,8 @@ test("기획자: 기획서를 내고, 잘못된 초안은 이유를 보고 고�
 
   await json.fill(JSON.stringify({ ...DRAFT, ticket: { ...DRAFT.ticket, topics: ["배송"] } }));
   await spec.getByRole("button", { name: "초안 업로드" }).click();
-  await expect(error).toContainText("ticket.topics.0");
+  // 어디가 틀렸는지 한국어로: 위치와 쓸 수 있는 토픽
+  await expect(error).toContainText("상위 티켓 · 토픽: «배송»은(는) 이 프로젝트에 없는 토픽입니다");
   await error.click();
 
   await json.fill(JSON.stringify(DRAFT));

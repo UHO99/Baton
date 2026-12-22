@@ -105,9 +105,9 @@ export class CpClient {
     } catch {
       throw new ApiError(0, `Control Plane 서버(${this.apiUrl})에 연결할 수 없습니다`);
     }
-    const json = (await res.json().catch(() => ({}))) as { message?: string; details?: { path: string; message: string }[] };
+    const json = (await res.json().catch(() => ({}))) as { message?: string; details?: { path: string; message: string; where?: string }[] };
     if (!res.ok) {
-      const lines = Array.isArray(json.details) ? json.details.map((d) => `  ${d.path}: ${d.message}`) : [];
+      const lines = Array.isArray(json.details) ? json.details.map((d) => `  ${d.where ?? d.path}: ${d.message}`) : [];
       throw new ApiError(res.status, [json.message ?? `API 오류 (${res.status})`, ...lines].join("\n"));
     }
     return json as T;

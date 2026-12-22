@@ -111,7 +111,7 @@ export const DraftAnswers = z.array(DraftAnswer).max(30);
 
 export type DraftValidation =
   | { ok: true; draft: TicketDraft }
-  | { ok: false; errors: { path: string; message: string }[] };
+  | { ok: false; errors: { path: string; message: string; where: string }[] };
 
 /** 서버는 Claude를 부르지 않고 업로드된 JSON을 이 함수로 검증만 한다. */
 export function validateDraft(template: TicketTemplate, input: unknown): DraftValidation {
@@ -121,9 +121,79 @@ export function validateDraft(template: TicketTemplate, input: unknown): DraftVa
     ok: false,
     errors: result.error.issues.map((i) => ({
       path: i.path.join("."),
-      message: i.message,
+      where: draftWhere(i.path),
+      message: draftIssueText(template, i, valueAt(input, i.path)),
     })),
   };
+}
+
+const DRAFT_FIELD: Record<string, string> = {
+  title: "제목",
+  background: "배경",
+  acceptanceCriteria: "완료 조건",
+  topics: "토픽",
+  impact: "영향 범위",
+  priority: "우선순위",
+  children: "하위 티켓",
+  questions: "질문",
+};
+
+/** ["ticket","children",1,"topics",0] → "하위 티켓 2 · 토픽" (사람이 읽는 위치) */
+export function draftWhere(path: PropertyKey[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < path.length; i++) {
+    const k = path[i];
+    if (k === "ticket") out.push("상위 티켓");
+    else if (k === "children" && typeof path[i + 1] === "number") {
+      out.splice(0, out.length, `하위 티켓 ${(path[i + 1] as number) + 1}`);
+      i++;
+    } else if (typeof k === "string") out.push(DRAFT_FIELD[k] ?? k);
+  }
+  return out.join(" · ") || "초안";
+}
+
+function valueAt(input: unknown, path: PropertyKey[]): unknown {
+  let v: unknown = input;
+  for (const k of path) v = v && typeof v === "object" ? (v as Record<PropertyKey, unknown>)[k] : undefined;
+  return v;
+}
+
+/** zod 오류를 한국어로. 토픽이 틀리면 이 프로젝트에서 쓸 수 있는 토픽을 함께 알려 준다 */
+function draftIssueText(template: TicketTemplate, issue: z.core.$ZodIssue, value: unknown): string {
+  const field = [...issue.path].reverse().find((k): k is string => typeof k === "string");
+  if (issue.code === "invalid_value") {
+    if (field === "topics") return `«${String(value)}»은(는) 이 프로젝트에 없는 토픽입니다. 쓸 수 있는 토픽: ${template.topics.join(", ")}`;
+    if (field === "impact") return `영향 범위는 ${ImpactArea.options.join("·")} 중에서 고릅니다 (받은 값: ${String(value)})`;
+    if (field === "priority") return `우선순위는 ${Priority.options.join("·")} 중 하나입니다 (받은 값: ${String(value)})`;
+    return `허용되지 않는 값입니다: ${String(value)}`;
+  }
+  if (issue.code === "invalid_type") return value === undefined ? "빠졌습니다" : "형식이 맞지 않습니다";
+  if (issue.code === "too_small") {
+    if (field === "topics" || field === "impact") return "하나 이상 고르세요";
+    if (field === "acceptanceCriteria") return "하나 이상 적으세요 (이 프로젝트는 완료 조건이 필수입니다)";
+    return "비어 있습니다";
+  }
+  if (issue.code === "too_big") {
+    if (field === "children") return `하위 티켓은 최대 ${template.maxChildren}개입니다`;
+    if (field === "title") return "120자까지입니다";
+    return "너무 깁니다";
+  }
+  if (issue.code === "unrecognized_keys") return `모르는 항목: ${issue.keys.join(", ")}`;
+  return issue.message;
+}
+
+/** 토픽 목록을 다듬는다: 앞뒤 공백·« > » 주변 공백을 지우고, 빠진 상위 토픽을 채우고, 중복을 뺀다 */
+export function withParentTopics(topics: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of topics) {
+    const parts = raw.split(">").map((p) => p.trim());
+    if (parts.some((p) => !p)) {
+      out.push(raw.trim());
+      continue;
+    }
+    for (let i = 1; i <= parts.length; i++) out.push(parts.slice(0, i).join(">"));
+  }
+  return [...new Set(out)];
 }
 
 /** 브랜치명 규칙: draft/<티켓키>-<기획자> (예: draft/PRJ-124-kim) */

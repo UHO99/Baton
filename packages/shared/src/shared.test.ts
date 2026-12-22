@@ -6,6 +6,7 @@ import {
   draftBranchName,
   draftJsonSchemaFor,
   validateDraft,
+  withParentTopics,
   type TicketTemplate,
 } from "./index.js";
 
@@ -62,7 +63,32 @@ describe("티켓 초안 검증", () => {
     bad.ticket.topics = ["배송"];
     const r = validateDraft(template, bad);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.errors[0]?.path).toBe("ticket.topics.0");
+    if (!r.ok) {
+      expect(r.errors[0]?.path).toBe("ticket.topics.0");
+      // 사람이 읽는 위치와, 쓸 수 있는 토픽을 한국어로 알려 준다
+      expect(r.errors[0]?.where).toBe("상위 티켓 · 토픽");
+      expect(r.errors[0]?.message).toBe("«배송»은(는) 이 프로젝트에 없는 토픽입니다. 쓸 수 있는 토픽: 결제, 결제>환불, 회원");
+    }
+  });
+  it("하위 티켓의 빠진 칸·잘못된 값도 어느 하위 티켓인지 한국어로 알려 준다", () => {
+    const bad = structuredClone(valid) as any;
+    bad.ticket.children = [{ ...valid.ticket, children: undefined }, { ...valid.ticket, background: undefined, impact: ["web"], priority: "p1" }];
+    const r = validateDraft(template, bad);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      const lines = r.errors.map((e) => `${e.where}: ${e.message}`);
+      expect(lines).toContain("하위 티켓 2 · 배경: 빠졌습니다");
+      expect(lines).toContain("하위 티켓 2 · 영향 범위: 영향 범위는 front·back·db 중에서 고릅니다 (받은 값: web)");
+      expect(lines).toContain("하위 티켓 2 · 우선순위: 우선순위는 low·medium·high·urgent 중 하나입니다 (받은 값: p1)");
+    }
+    const many = structuredClone(valid) as any;
+    many.ticket.children = Array.from({ length: 4 }, () => ({ ...valid.ticket, children: undefined }));
+    const r2 = validateDraft(template, many);
+    if (!r2.ok) expect(r2.errors.map((e) => `${e.where}: ${e.message}`)).toContain("상위 티켓 · 하위 티켓: 하위 티켓은 최대 3개입니다");
+    else throw new Error("하위 티켓 수 초과가 통과함");
+  });
+  it("토픽 목록 다듬기: 공백을 지우고 빠진 상위 토픽을 채운다", () => {
+    expect(withParentTopics([" 진료 > 예약 ", "진료>문진", "수납", "수납"])).toEqual(["진료", "진료>예약", "진료>문진", "수납"]);
   });
   it("수용 기준이 비어 있으면 반려한다", () => {
     const bad = structuredClone(valid);

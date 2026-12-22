@@ -22,6 +22,7 @@ import { MOCK_APP_CLIENT_ID, MOCK_APP_CLIENT_SECRET, MOCK_APP_SLUG, startMockGit
 import { GL_MAINTAINER, startMockGitlab } from "../dev/mock-gitlab.js";
 import { JIRA_EMAIL, JIRA_TOKEN, startMockJira } from "../dev/mock-jira.js";
 import { adfToText, htmlToText, lines, priorityOf, taskList } from "../domain/issue-import.service.js";
+import { matchTopics } from "../domain/notion-read.js";
 import { readGithubAppConfig } from "../github/config.js";
 import { BODY_LIMIT, buildAppModule, configureApp } from "./app.module.js";
 
@@ -113,6 +114,22 @@ describe("글 옮기기", () => {
     expect(priorityOf(["P0"])).toBe("urgent");
     expect(priorityOf(["긴급"])).toBe("urgent");
     expect(priorityOf(["frontend"])).toBeNull();
+    expect(priorityOf(["type::bug", "priority::high"])).toBe("high");
+  });
+
+  it("업종마다 다른 토픽에 도구별 라벨 계층을 맞춘다", () => {
+    const hospital = ["진료", "진료>예약", "진료>문진", "수납"];
+    expect(matchTopics(["진료::예약"], hospital)).toEqual(["진료>예약"]); // GitLab 범위 라벨
+    expect(matchTopics(["문진"], hospital)).toEqual(["진료>문진"]); // 하위 이름만
+    expect(matchTopics(["수납", "P2"], hospital)).toEqual(["수납"]);
+    const wms = ["Inbound", "Inventory", "Inventory>Cycle Count"];
+    expect(matchTopics(["inbound", "Inventory/Cycle Count"], wms)).toEqual(["Inbound", "Inventory>Cycle Count"]); // 대소문자, GitHub식 «/»
+    expect(matchTopics(["과제-채점"], ["과제", "과제>채점"])).toEqual(["과제>채점"]); // Jira 라벨엔 공백·«>»를 못 쓴다
+    expect(matchTopics(["결제 › 환불"], ["결제", "결제>환불"])).toEqual(["결제>환불"]); // Notion
+    // 하위 이름이 여러 곳에 있으면 고르지 않는다
+    expect(matchTopics(["설정"], ["앱>설정", "웹>설정"])).toEqual([]);
+    // 이름에 «-»가 든 토픽은 그대로 맞춘다
+    expect(matchTopics(["e-커머스"], ["e-커머스"])).toEqual(["e-커머스"]);
   });
 });
 

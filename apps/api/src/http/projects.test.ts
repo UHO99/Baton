@@ -71,6 +71,19 @@ describe("프로젝트", () => {
     expect(t.key).toBe("SHOP-1");
   });
 
+  it("업종이 다르면 만들 때 토픽을 새로 정한다: 상위 토픽은 저절로, 잘못된 토픽은 거부", async () => {
+    const bad = await call(LEAD, "POST", `/projects/${P}/new-project`, { key: "HOSB", name: "병원", topics: ["진료>", "수납"] });
+    expect(bad.status).toBe(400);
+    expect(bad.json.details[0]).toMatchObject({ where: "토픽", message: "'>' 앞뒤가 비어 있는 토픽: 진료>" });
+    const r = await call(LEAD, "POST", `/projects/${P}/new-project`, { key: "HOS", name: "병원 예약", topics: ["진료 > 예약", "진료>문진", "수납"] });
+    expect(r.status).toBe(201);
+    const tpl = (await call(LEAD, "GET", `/projects/${r.json.id}/ticket-template`)).json.template;
+    expect(tpl.topics).toEqual(["진료", "진료>예약", "진료>문진", "수납"]);
+    const [src] = await db.select().from(schema.projects).where(eq(schema.projects.id, P));
+    expect(tpl.maxChildren).toBe(src!.ticketTemplate.maxChildren);
+    expect((await call(LEAD, "POST", `/projects/${r.json.id}/tickets`, { title: "야간 예약", topics: ["진료>예약"] })).status).toBe(201);
+  });
+
   it("이름 바꾸기: 팀장만, 키는 그대로, 감사 로그", async () => {
     expect((await call(DEV, "PATCH", `/projects/${P}`, { name: "x" })).status).toBe(403);
     const r = await call(LEAD, "PATCH", `/projects/${NEW}`, { name: "쇼핑몰 2" });
