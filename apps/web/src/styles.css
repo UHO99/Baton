@@ -434,10 +434,41 @@ tr.mark-changed td { background: rgba(227, 179, 65, .08); }
 .card .filter-bar { background: var(--canvas); }
 
 /* ───────────── 8. 보드 ───────────── */
-.board { display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 2px; }
-.board section { background: rgba(255, 255, 255, .012); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 8px; min-height: 320px; }
-.board h3 { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--fg-2); margin: 3px 4px 10px; }
-.board section:not(:has(article))::after { content: "비어 있음"; display: block; text-align: center; color: var(--dim); font-size: 12px; margin-top: 40px; }
+/* 티켓이 많아도 보드는 창 높이에 맞고, 칸마다 따로 스크롤한다 (필터 띠·칸 제목은 그대로 보인다) */
+main.board-page { display: flex; flex-direction: column; height: calc(100vh - var(--header-h)); min-height: 460px; padding-bottom: 12px; }
+.board-page > :not(.board) { flex: none; }
+.board { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)) auto; gap: 12px; align-items: stretch; overflow-x: auto; padding-bottom: 2px; }
+.board section { display: flex; flex-direction: column; min-height: 0; background: rgba(255, 255, 255, .012); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 8px 0 0; }
+.board h3 { flex: none; display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--fg-2); margin: 3px 12px 10px; }
+/* 아래 여백: 오른쪽 아래 «?» 버튼에 마지막 카드가 가리지 않게 */
+.board .col-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 8px 56px; }
+.board .col-body:not(:has(article))::after { content: "비어 있음"; display: block; text-align: center; color: var(--dim); font-size: 12px; margin-top: 40px; }
+.board .col-body:has(.more):not(:has(article))::after { content: none; }
+.board .more { width: 100%; justify-content: center; color: var(--muted); }
+/* 보류·취소: 평소에는 접힌 좁은 띠 */
+/* 펼치면 여섯 칸이 폭을 나눠 쓴다 (창 밖으로 밀려나지 않게) */
+.board.hold-open { grid-template-columns: repeat(6, minmax(170px, 1fr)); }
+.board section.hold.collapsed { min-width: 0; width: 40px; }
+.hold-toggle { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; border-radius: 6px; }
+.hold-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hold.collapsed h3 { margin: 4px 0 0; justify-content: center; }
+.hold.collapsed .hold-toggle { writing-mode: vertical-rl; padding: 6px 0; }
+.hold.collapsed:hover { background: rgba(255, 255, 255, .03); }
+.board-search { width: 200px; }
+.toolbar { flex-wrap: wrap; row-gap: 8px; }
+/* 우선순위 (긴급·높음만 표시) */
+.chips span.prio.p-high { background: var(--yellow-bg); color: var(--yellow); }
+.chips span.prio.p-urgent { background: var(--red-bg); color: var(--red); }
+/* 간단히: 키·담당자 한 줄, 제목 두 줄, 우선순위·에이전트만. 버튼은 마우스를 올리면 카드 위에 뜬다 */
+.board.compact article { position: relative; display: grid; grid-template-columns: 1fr auto; column-gap: 8px; padding: 7px 10px; margin-bottom: 6px; }
+.board.compact article > small:first-child { grid-column: 1; grid-row: 1; }
+.board.compact article > small.who { grid-column: 2; grid-row: 1; max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board.compact article > button.link { grid-column: 1 / -1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-align: left; }
+.board.compact .chips { grid-column: 1 / -1; margin: 4px 0 0; }
+.board.compact .chips > span:not(.prio):not(.agent) { display: none; }
+.board.compact .chips:not(:has(.prio, .agent)) { display: none; }
+.board.compact .actions { position: absolute; right: 6px; bottom: 6px; margin: 0; display: none; padding: 2px; border-radius: 7px; background: #1d1e22; }
+.board.compact article:hover .actions, .board.compact article:focus-within .actions { display: flex; }
 article { display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 11px; margin-bottom: 8px; transition: border-color var(--t-fast) ease, background-color var(--t-fast) ease; }
 .board article { background: #1a1b1e; border-color: #26272b; }
 .board article:hover { border-color: #383a40; background: #1d1e22; }

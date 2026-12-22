@@ -363,6 +363,18 @@ export class TicketsService {
     if (status !== "assigned") await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "status_changed", actorId: null, payload: { from: "assigned", to: status, via } });
   }
 
+  /** 프로젝트 티켓마다 상태가 마지막으로 바뀐 때 (lastStatusChange 를 한 번에). 보드의 정렬과 «최근 완료»에 쓴다 */
+  async statusTimes(actor: Actor): Promise<Map<string, Date>> {
+    const rows = await this.db
+      // mapWith: 드라이버가 준 시각 글자를 createdAt 과 같은 방식으로 Date 로 바꾼다 (Postgres 의 "+09" 꼴도)
+      .select({ id: ticketEvents.ticketId, at: sql<Date>`max(${ticketEvents.createdAt})`.mapWith(ticketEvents.createdAt) })
+      .from(ticketEvents)
+      .innerJoin(tickets, eq(tickets.id, ticketEvents.ticketId))
+      .where(and(eq(tickets.projectId, actor.projectId), inArray(ticketEvents.type, ["created", "assigned", "claimed", "status_changed"])))
+      .groupBy(ticketEvents.ticketId);
+    return new Map(rows.map((r) => [r.id, r.at]));
+  }
+
   /** 상태가 마지막으로 바뀐 때 (만들기·할당·가져가기·상태 변경) */
   async lastStatusChange(id: string): Promise<Date | null> {
     const [e] = await this.db

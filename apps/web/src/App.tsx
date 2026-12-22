@@ -37,6 +37,43 @@ import { NewProjectDialog, rememberedProject, rememberProject } from "./Projects
 import { getMotionPref, type MotionPref, setMotionPref, systemReduces } from "./motion";
 import { STATUS_LABEL, TicketPanel } from "./TicketPanel";
 const BOARD: TicketStatus[] = ["backlog", "assigned", "in_progress", "review", "done"];
+/** 보드 오른쪽 끝의 접힌 칸 */
+const HOLD: TicketStatus[] = ["on_hold", "cancelled"];
+/** 우선순위가 높은 카드가 위로 (같으면 최근에 그 칸에 온 것이 위로) */
+const PRIO_RANK: Record<Ticket["priority"], number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+/** 완료 칸은 이만큼 최근에 끝난 것만 먼저 보인다 */
+const RECENT_DONE_DAYS = 14;
+
+/** 보드 필터: 화면(탭)을 오가도 남도록 이 창(sessionStorage)에 기억한다 */
+interface BoardView {
+  topic: string;
+  mine: boolean;
+  q: string;
+  /** "" 모두 · "none" 미할당 · 사용자 ID */
+  assignee: string;
+  /** "" 모두 · "urgent" 긴급만 · "high" 높음 이상 */
+  prio: "" | "urgent" | "high";
+  holdOpen: boolean;
+}
+const NO_FILTER: BoardView = { topic: "", mine: false, q: "", assignee: "", prio: "", holdOpen: false };
+function useBoardView(key: string) {
+  const [v, setV] = useState<BoardView>(() => {
+    try {
+      return { ...NO_FILTER, ...(JSON.parse(sessionStorage.getItem(key) ?? "{}") as Partial<BoardView>) };
+    } catch {
+      return NO_FILTER;
+    }
+  });
+  const set = (patch: Partial<BoardView>) =>
+    setV((old) => {
+      const next = { ...old, ...patch };
+      sessionStorage.setItem(key, JSON.stringify(next));
+      return next;
+    });
+  return [v, set] as const;
+}
+/** 카드를 촘촘하게: 사람마다 취향이라 이 PC(localStorage)에 기억한다 */
+const COMPACT_KEY = "cp.board.compact";
 const NEXT: Partial<Record<TicketStatus, TicketStatus>> = {
   assigned: "in_progress",
   in_progress: "review",
@@ -517,8 +554,15 @@ function Board({
 }) {
   const api = useMemo(() => client(me.userId), [me.userId]);
   const qc = useQueryClient();
-  const [topic, setTopic] = useState("");
-  const [mine, setMine] = useState(false);
+  const [view, setView] = useBoardView(`cp.board.${me.userId}.${project.id}`);
+  const { topic, mine } = view;
+  const [compact, setCompactState] = useState(() => localStorage.getItem(COMPACT_KEY) === "1");
+  const setCompact = (on: boolean) => {
+    if (on) localStorage.setItem(COMPACT_KEY, "1");
+    else localStorage.removeItem(COMPACT_KEY);
+    setCompactState(on);
+  };
+  const [olderDone, setOlderDone] = useState(false);
   const [title, setTitle] = useState("");
   const err = useErrorMessage();
 
@@ -570,20 +614,128 @@ function Board({
   const nameOf = (id: string | null) => project.members.find((m) => m.userId === id)?.name ?? "미할당";
   const [importing, setImporting] = useState(false);
 
+  // ── 거르기·정렬 (서버가 이미 토픽·내 티켓으로 거른 목록에서) ──
+  const needle = view.q.trim().toLowerCase();
+  const shown = (tickets.data ?? []).filter(
+    (t) =>
+      (!needle || t.key.toLowerCase().includes(needle) || t.title.toLowerCase().includes(needle)) &&
+      (mine || !view.assignee || (view.assignee === "none" ? !t.assigneeId : t.assigneeId === view.assignee)) &&
+      (!view.prio || t.priority === "urgent" || (view.prio === "high" && t.priority === "high")),
+  );
+  const at = (t: Ticket) => Date.parse(t.statusAt ?? "") || 0;
+  const byPriority = (a: Ticket, b: Ticket) => PRIO_RANK[a.priority] - PRIO_RANK[b.priority] || at(b) - at(a);
+  const byRecent = (a: Ticket, b: Ticket) => at(b) - at(a);
+  const inColumn = (statuses: TicketStatus[], sort: (a: Ticket, b: Ticket) => number) => shown.filter((t) => statuses.includes(t.status)).sort(sort);
+  const done = inColumn(["done"], byRecent);
+  const cutoff = Date.now() - RECENT_DONE_DAYS * 86_400_000;
+  // 찾는 중이면 오래된 완료도 보인다
+  const doneShown = olderDone || needle ? done : done.filter((t) => at(t) >= cutoff);
+  const hold = inColumn(HOLD, byRecent);
+  const filtered = !!(topic || mine || needle || view.assignee || view.prio);
+
+  // 서랍에 연 카드가 칸 안에서 가려져 있으면 보이게 한다
+  useEffect(() => {
+    if (selected) document.querySelector(".board article[aria-current]")?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+
+  const card = (t: Ticket) => {
+    const status = t.status;
+    const agent = agentOf(t.id);
+    return (
+      <article key={t.id} className={`${t.parentId ? "child" : ""}${selected === t.id ? " on" : ""}`.trim() || undefined} aria-current={selected === t.id || undefined}>
+        <small>
+          {t.key}
+          {t.parentId ? " · 하위" : ""}
+          {HOLD.includes(status) ? ` · ${STATUS_LABEL[status]}` : ""}
+        </small>
+        <button className="link" title={compact ? t.title : undefined} onClick={() => onSelect(t.id)}>
+          {t.title}
+        </button>
+        <div className="chips">
+          {(t.priority === "urgent" || t.priority === "high") && <span className={`prio p-${t.priority}`}>{t.priority === "urgent" ? "긴급" : "높음"}</span>}
+          {t.topics.map((tp) => (
+            <span key={tp}>{tp}</span>
+          ))}
+          {agent && agent.state !== "stopped" && (
+            <span className={`agent agent-${agent.state}`} title={`${agent.tool} · ${agent.user}`}>
+              {AGENT_LABEL[agent.state]}
+            </span>
+          )}
+          {deployed.data?.[t.id]?.map((d) => (
+            <span key={d.name + d.environment} className={`env env-${d.environment}`} title="배포됨">
+              {d.name} {d.environment}
+            </span>
+          ))}
+        </div>
+        <small className="who">{nameOf(t.assigneeId)}</small>
+        <div className="actions">
+          {/* 하위 티켓은 상위 담당 개발자가 위임하는 것이라 공용 수집 대상이 아니다 (서버도 거부) */}
+          {status === "backlog" && !t.assigneeId && !t.parentId && can(me.role, "ticket.claim") && (
+            <button onClick={() => claim.mutate(t)}>가져오기</button>
+          )}
+          {NEXT[status] &&
+            (t.assigneeId === me.userId || me.role === "lead") &&
+            !(me.role === "planner" && NEXT[status] === "done") && (
+            <button onClick={() => move.mutate({ t, s: NEXT[status]! })}>
+              → {STATUS_LABEL[NEXT[status]!]}
+            </button>
+          )}
+        </div>
+      </article>
+    );
+  };
+
   return (
-    <main>
+    <main className="board-page">
       {importing && <IssueImportDialog project={project} me={me} onClose={() => setImporting(false)} onOpen={onSelect} />}
       <div className="toolbar">
-        <select aria-label="토픽 필터" value={topic} onChange={(e) => setTopic(e.target.value)}>
+        <input
+          type="search"
+          className="board-search"
+          aria-label="티켓 찾기"
+          placeholder="키·제목으로 찾기"
+          value={view.q}
+          onChange={(e) => setView({ q: e.target.value })}
+          onKeyDown={(e) => e.key === "Escape" && view.q && (e.stopPropagation(), setView({ q: "" }))}
+        />
+        <select aria-label="토픽 필터" value={topic} onChange={(e) => setView({ topic: e.target.value })}>
           <option value="">모든 토픽</option>
           {template.data?.template.topics.map((t) => (
             <option key={t}>{t}</option>
           ))}
         </select>
+        <select aria-label="담당자 필터" value={mine ? "" : view.assignee} disabled={mine} title={mine ? "«내 티켓만»을 켜 두었습니다" : undefined} onChange={(e) => setView({ assignee: e.target.value })}>
+          <option value="">모든 담당자</option>
+          <option value="none">미할당</option>
+          {project.members.map((m) => (
+            <option key={m.userId} value={m.userId}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+        <select aria-label="우선순위 필터" value={view.prio} onChange={(e) => setView({ prio: e.target.value as BoardView["prio"] })}>
+          <option value="">모든 우선순위</option>
+          <option value="urgent">긴급만</option>
+          <option value="high">높음 이상</option>
+        </select>
         <label>
-          <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> 내 티켓만
+          <input type="checkbox" checked={mine} onChange={(e) => setView({ mine: e.target.checked })} /> 내 티켓만
         </label>
+        {filtered && (
+          <button className="link" onClick={() => setView({ topic: "", mine: false, q: "", assignee: "", prio: "" })}>
+            필터 지우기
+          </button>
+        )}
+        {filtered && tickets.data && (
+          <span className="hint" role="status">
+            {shown.length}개
+          </span>
+        )}
         <div className="toolbar-end">
+          <button className={compact ? "on" : ""} aria-pressed={compact} title="카드를 촘촘하게 보여 줍니다. 버튼은 카드에 마우스를 올리면 나옵니다" onClick={() => setCompact(!compact)}>
+            <Icon name="rows" />
+            간단히
+          </button>
           {can(me.role, "ticket.create") && (
             <form
               onSubmit={(e) => {
@@ -618,59 +770,43 @@ function Board({
           {err.message}
         </p>
       )}
-      <div className="board">
-        {BOARD.map((status) => (
-          <section key={status}>
-            <h3>
-              {STATUS_LABEL[status]} <span className="col-count" aria-hidden="true">{tickets.data?.filter((t) => t.status === status).length ?? 0}</span>
-            </h3>
-            {tickets.data
-              ?.filter((t) => t.status === status)
-              .map((t) => (
-                <article key={t.id} className={`${t.parentId ? "child" : ""}${selected === t.id ? " on" : ""}`.trim() || undefined} aria-current={selected === t.id || undefined}>
-                  <small>
-                    {t.key}
-                    {t.parentId ? " · 하위" : ""}
-                  </small>
-                  <button className="link" onClick={() => onSelect(t.id)}>
-                    {t.title}
+      <div className={`board${compact ? " compact" : ""}${view.holdOpen ? " hold-open" : ""}`}>
+        {BOARD.map((status) => {
+          const list = status === "done" ? doneShown : inColumn([status], byPriority);
+          const total = status === "done" ? done.length : list.length;
+          const older = done.length - doneShown.length;
+          return (
+            <section key={status}>
+              <h3>
+                {STATUS_LABEL[status]} <span className="col-count" aria-hidden="true">{total}</span>
+              </h3>
+              <div className="col-body">
+                {list.map(card)}
+                {status === "done" && older > 0 && (
+                  <button className="more" onClick={() => setOlderDone(true)}>
+                    이전 완료 {older}개 더 보기
                   </button>
-                  <div className="chips">
-                    {t.topics.map((tp) => (
-                      <span key={tp}>{tp}</span>
-                    ))}
-                    {agentOf(t.id) && agentOf(t.id)!.state !== "stopped" && (
-                      <span className={`agent agent-${agentOf(t.id)!.state}`} title={`${agentOf(t.id)!.tool} · ${agentOf(t.id)!.user}`}>
-                        {AGENT_LABEL[agentOf(t.id)!.state]}
-                      </span>
-                    )}
-                    {deployed.data?.[t.id]?.map((d) => (
-                      <span key={d.name + d.environment} className={`env env-${d.environment}`} title="배포됨">
-                        {d.name} {d.environment}
-                      </span>
-                    ))}
-                  </div>
-                  <small>{nameOf(t.assigneeId)}</small>
-                  <div className="actions">
-                    {/* 하위 티켓은 상위 담당 개발자가 위임하는 것이라 공용 수집 대상이 아니다 (서버도 거부) */}
-                    {status === "backlog" && !t.assigneeId && !t.parentId && can(me.role, "ticket.claim") && (
-                      <button onClick={() => claim.mutate(t)}>가져오기</button>
-                    )}
-                    {NEXT[status] &&
-                      (t.assigneeId === me.userId || me.role === "lead") &&
-                      !(me.role === "planner" && NEXT[status] === "done") && (
-                      <button onClick={() => move.mutate({ t, s: NEXT[status]! })}>
-                        → {STATUS_LABEL[NEXT[status]!]}
-                      </button>
-                    )}
-                  </div>
-                </article>
-              ))}
-          </section>
-        ))}
+                )}
+                {status === "done" && olderDone && !needle && done.some((t) => at(t) < cutoff) && (
+                  <button className="more" onClick={() => setOlderDone(false)}>
+                    최근 {RECENT_DONE_DAYS}일만 보기
+                  </button>
+                )}
+              </div>
+            </section>
+          );
+        })}
+        <section className={`hold${view.holdOpen ? "" : " collapsed"}`}>
+          <h3>
+            <button className="hold-toggle" aria-expanded={view.holdOpen} title={view.holdOpen ? "접기" : "보류·취소된 티켓 펼치기"} onClick={() => setView({ holdOpen: !view.holdOpen })}>
+              보류·취소 <span className="col-count">{hold.length}</span>
+            </button>
+          </h3>
+          {view.holdOpen && <div className="col-body">{hold.map(card)}</div>}
+        </section>
       </div>
       <p className="hint">
-        카드 제목을 누르면 상세(담당자·하위 티켓·위임·이력)가 열립니다. 보류·취소: {TICKET_STATUSES.filter((s) => !BOARD.includes(s)).map((s) => STATUS_LABEL[s]).join(" · ")}
+        카드 제목을 누르면 상세(담당자·하위 티켓·위임·이력)가 열립니다. 우선순위가 높은 카드가 위에 오고, 완료는 최근 {RECENT_DONE_DAYS}일 것만 먼저 보입니다.
       </p>
     </main>
   );

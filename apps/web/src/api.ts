@@ -49,6 +49,8 @@ export interface Ticket {
   branch: string | null;
   prNumber: number | null;
   prUrl: string | null;
+  /** 지금 상태가 된 때 (목록에서만 온다). 보드의 정렬과 «최근 완료»에 쓴다 */
+  statusAt?: string;
 }
 export interface Submission {
   id: string;

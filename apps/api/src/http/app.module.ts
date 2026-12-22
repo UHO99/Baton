@@ -265,7 +265,12 @@ class TicketsController {
       }),
       q,
     );
-    return this.tickets.list(actor, { ...f, parentId: f.root === "true" ? null : undefined });
+    const [list, times] = await Promise.all([
+      this.tickets.list(actor, { ...f, parentId: f.root === "true" ? null : undefined }),
+      this.tickets.statusTimes(actor),
+    ]);
+    // statusAt: 지금 상태가 된 때 (이력이 없으면 만든 때)
+    return list.map((t) => ({ ...t, statusAt: times.get(t.id) ?? t.createdAt }));
   }
 
   @Post("tickets")

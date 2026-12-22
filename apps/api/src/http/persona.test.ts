@@ -190,6 +190,23 @@ describe("팀장 페르소나", () => {
     expect((await call(LEAD, "POST", `/projects/${P2}/drafts/${d.id}/decision`, { decision: "approved" })).status).toBe(404);
   });
 
+  it("목록의 statusAt 은 지금 상태가 된 때다 (만든 때 → 가져가기 → 상태 변경 순으로 늦어진다)", async () => {
+    const t = (await call(LEAD, "POST", `/projects/${P}/tickets`, { title: "상태 시각" })).json;
+    const at = async () => ((await call(LEAD, "GET", `/projects/${P}/tickets`)).json as { id: string; statusAt: string }[]).find((x) => x.id === t.id)!.statusAt;
+    const made = await at();
+    expect(new Date(made).getTime()).toBe(new Date(t.createdAt).getTime());
+    await new Promise((r) => setTimeout(r, 5));
+    const c = (await call(DEV, "POST", `/projects/${P}/tickets/${t.id}/claim`)).json;
+    const claimed = await at();
+    expect(claimed > made).toBe(true);
+    await new Promise((r) => setTimeout(r, 5));
+    await call(DEV, "PATCH", `/projects/${P}/tickets/${t.id}/status`, { status: "in_progress", version: c.version });
+    expect((await at()) > claimed).toBe(true);
+    // 다른 프로젝트의 이력은 섞이지 않는다
+    const other = (await call(LEAD, "GET", `/projects/${P2}/tickets`)).json as { id: string }[];
+    expect(other.some((x) => x.id === t.id)).toBe(false);
+  });
+
   it("상위 토픽으로 필터하면 하위 토픽 티켓도 나온다 (결제 → 결제>환불 포함)", async () => {
     await call(LEAD, "POST", `/projects/${P}/tickets`, { title: "환불 토픽", topics: ["결제>환불"] });
     const r = (await call(LEAD, "GET", `/projects/${P}/tickets?topic=${encodeURIComponent("결제")}`)).json as { title: string }[];

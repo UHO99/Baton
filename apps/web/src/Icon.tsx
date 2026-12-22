@@ -11,6 +11,7 @@ const P: Record<string, string> = {
   gear: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1",
   flag: "M5 21V4M5 4h11l-2 4 2 4H5",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
+  rows: "M4 6h16M4 12h16M4 18h16",
   bell: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0",
   close: "M6 6l12 12M18 6L6 18",
   report: "M5 3h14v18H5zM8 16v-3M12 16V9M16 16v-5M8 6h8",
