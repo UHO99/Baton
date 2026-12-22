@@ -73,7 +73,8 @@ test("이 PC에서 서버를 켜는 시작 화면에서도 «팀 서버에 연�
   const local = await electron.launch({ executablePath: electronPath, args: [`--user-data-dir=${mkdtempSync(join(tmpdir(), "cp-desktop-e2e-"))}`, desktopDir], env });
   try {
     const page = await local.firstWindow();
-    await expect(page.getByRole("status")).toContainText(/켜는 중|서버/);
+    // 서버가 빨리 뜨면 이미 다음 단계(웹 화면 준비)로 넘어가 있다
+    await expect(page.getByRole("status")).toContainText(/켜는 중|서버|준비/);
     await page.getByRole("button", { name: "팀 서버에 연결" }).click();
     await expect(page.getByRole("heading", { name: "서버 주소" })).toBeVisible();
     await page.getByLabel("서버(API) 주소").fill("localhost:4100");

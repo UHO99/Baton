@@ -1087,3 +1087,13 @@ table.audit td .error::before { left: 9px; top: 50%; margin-top: -3.5px; }
 .import-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .import-done { padding: 9px 12px; border-radius: 8px; background: var(--green-bg); color: var(--green); font-size: 13px; }
 .import-modal .seg { align-self: flex-start; }
+
+/* 도우미 버튼 (Assistant.tsx). 데스크톱은 이 위쪽에 패널(로컬 화면)이 겹쳐 뜬다 - assistant-panel.ts PANEL */
+.fab { position: fixed; right: 20px; bottom: 20px; z-index: 40; width: 44px; height: 44px; border-radius: 50%; padding: 0; display: grid; place-items: center;
+  background: var(--popover); border: 1px solid #34363b; color: var(--fg); font-size: 17px; font-weight: 600; box-shadow: var(--shadow-pop); }
+.fab:hover { background: var(--hover); border-color: var(--accent-ring); }
+.fab.on { background: var(--raised); color: var(--muted); }
+.fab-note { position: fixed; right: 20px; bottom: 74px; z-index: 40; max-width: 300px; background: var(--popover); border: 1px solid #34363b; border-radius: var(--r-lg); padding: 10px 12px; font-size: var(--fs-sm); box-shadow: var(--shadow-pop); }
+/* 버튼과 겹치지 않게: 알림 토스트는 왼쪽으로, 서랍 맨 아래는 여백을 둔다 */
+.toast { right: 76px; }
+.panel { padding-bottom: 76px; }

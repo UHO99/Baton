@@ -53,6 +53,23 @@ interface CpDesktopApi {
   };
 }
 
+interface CpDesktopApi {
+  /** 도우미 패널: 열기·닫기와 맥락만 넘긴다 */
+  assistant?: {
+    toggle(
+      info: {
+        project: { key: string; name: string };
+        me: { name: string; role: string };
+        view: string;
+        ticket?: { key: string; title: string; status: string };
+        myTickets: { key: string; title: string; status: string }[];
+      },
+      open?: boolean,
+    ): Promise<{ visible: boolean }>;
+    onVisible(cb: (visible: boolean) => void): () => void;
+  };
+}
+
 interface Window {
   cp?: CpDesktopApi;
 }

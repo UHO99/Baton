@@ -29,6 +29,7 @@ import { Erd, type ErdPreset } from "./Erd";
 import { Mindmap } from "./Mindmap";
 import { Logs, type LogsPreset } from "./Logs";
 import { Bell, useRealtime, useToasts } from "./Realtime";
+import { AssistantFab } from "./Assistant";
 import { Modal } from "./ui";
 import { IssueImportDialog } from "./IssueImport";
 import { Reports } from "./Reports";
@@ -389,6 +390,7 @@ function Shell({
         </div>
       </header>
       {toasts.view}
+      <AssistantFab key={`fab${me.userId}${project.id}`} project={project} me={me} view={title === "티켓" ? "티켓 보드" : title} ticketId={ticketId} />
       {notMember && (
         <p className="error banner" role="alert">
           링크의 프로젝트에 아직 참여하지 않았습니다. 팀장에게 GitHub 아이디로 초대를 요청하세요. (지금은 {project.name} 을 엽니다)

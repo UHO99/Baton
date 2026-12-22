@@ -56,9 +56,24 @@ test("묶은 앱: 처음 실행하면 서버 주소를 묻고, 연결하면 웹 
         pty: out.includes("pty-ok"),
         skill: fs.existsSync(path.join(process.resourcesPath, "skills", "ticket-template", "SKILL.md")),
         icon: fs.existsSync(path.join(app.getAppPath(), "assets", "icon.ico")),
+        // 도우미: 사용 안내서·로컬 패널 화면·xterm·패널 preload
+        guide: fs.existsSync(path.join(process.resourcesPath, "guide", "guide.md")),
+        panel: ["assistant/index.html", "assistant/panel.js", "assistant/vendor/xterm.js", "assistant/vendor/addon-fit.js", "assistant-preload.js"].every((f) =>
+          fs.existsSync(path.join(app.getAppPath(), f)),
+        ),
       };
     });
-    expect(probe).toEqual({ pty: true, skill: true, icon: true });
+    expect(probe).toEqual({ pty: true, skill: true, icon: true, guide: true, panel: true });
+
+    // 도우미 패널이 실제로 뜨고, 터미널에서 명령이 돈다
+    await page.getByRole("button", { name: "도우미 열기" }).click();
+    await expect.poll(() => app.windows().some((w) => w.url().endsWith("/assistant/index.html")), { timeout: 15_000 }).toBe(true);
+    const panel = app.windows().find((w) => w.url().endsWith("/assistant/index.html"))!;
+    await panel.getByRole("tab", { name: "터미널" }).click();
+    await panel.locator(".xterm").click();
+    await panel.keyboard.type("echo packed-%USERNAME:~0,0%panel\r");
+    await expect.poll(async () => (await panel.locator(".xterm-rows").innerText()).replace(/\r?\n/g, ""), { timeout: 15_000 }).toContain("packed-panel");
+    if (SHOTS) await panel.screenshot({ path: join(SHOTS, "packaged-assistant.png") });
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "packaged-connected.png") });
   } finally {
     await app.close();

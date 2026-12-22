@@ -37,6 +37,15 @@ contextBridge.exposeInMainWorld("cp", {
       return () => ipcRenderer.removeListener("term:exit", h);
     },
   },
+  /** 도우미 패널: 열기·닫기와 맥락(이름·역할·화면·티켓)만 넘긴다. 셸·대화는 패널의 로컬 화면에서만 */
+  assistant: {
+    toggle: (info: unknown, open?: boolean) => ipcRenderer.invoke("assistant:toggle", info, open),
+    onVisible: (cb: (visible: boolean) => void) => {
+      const h = (_: unknown, v: boolean) => cb(v);
+      ipcRenderer.on("assistant:visible", h);
+      return () => ipcRenderer.removeListener("assistant:visible", h);
+    },
+  },
   herdr: {
     available: () => ipcRenderer.invoke("herdr:available"),
     start: (args: { projectId: string; ticketId: string; userId?: string }) => ipcRenderer.invoke("herdr:start", args),

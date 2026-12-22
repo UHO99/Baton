@@ -28,7 +28,11 @@ mkdirSync(pack, { recursive: true });
 // 1) 묶기. electron 은 실행 환경이 주고, node-pty 는 네이티브라 따로 복사한다.
 //    pg-native 는 pg 가 있으면 쓰는 선택 모듈(설치 안 함)이라 밖으로 둔다.
 await build({
-  entryPoints: { main: join(desktop, "src", "main.ts"), preload: join(desktop, "src", "preload.ts") },
+  entryPoints: {
+    main: join(desktop, "src", "main.ts"),
+    preload: join(desktop, "src", "preload.ts"),
+    "assistant-preload": join(desktop, "src", "assistant-preload.ts"),
+  },
   outdir: pack,
   bundle: true,
   platform: "node",
@@ -46,6 +50,8 @@ writeFileSync(
   JSON.stringify({ name: "control-plane-desktop", productName: "Control Plane", version: pkg.version, description: "Control Plane 데스크톱 앱", author: "Control Plane", main: "main.js" }, null, 2),
 );
 cpSync(join(desktop, "assets"), join(pack, "assets"), { recursive: true });
+// 도우미 패널의 로컬 화면 (main.js 옆 assistant/)
+execFileSync(process.execPath, [join(here, "copy-panel.mjs"), join(pack, "assistant")], { stdio: "inherit" });
 
 // node-pty: lib 과 Windows x64 미리 빌드 파일만 (디버그 기호 .pdb 는 뺀다)
 const ptyDir = dirname(require.resolve("node-pty/package.json"));

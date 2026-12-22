@@ -4,15 +4,17 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/copy-panel.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "dev": "tsc -p tsconfig.json && electron .",
+    "dev": "tsc -p tsconfig.json && node scripts/copy-panel.mjs && electron .",
     "package": "node scripts/package.mjs"
   },
   "dependencies": {
     "@cp/agent": "workspace:*",
     "@cp/shared": "workspace:*",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/xterm": "5.5.0",
     "node-pty": "1.1.0"
   },
   "devDependencies": {

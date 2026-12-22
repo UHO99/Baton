@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, session, shell } from "electron";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { checkEnvironment, type DraftLineage, regenerationInput, runTicketSkill } from "./agent";
+import { setupAssistant } from "./assistant-panel";
 import {
   type AgentState,
   attachCommand,
@@ -20,7 +21,7 @@ import {
 } from "@cp/agent";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { type Launched, launchServers, repairDb, StartFailed } from "./servers";
 import { deepLinkFromArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
 import { initialChoice, loadChoice, resolveServer, saveChoice, type ServerChoice } from "./server-config";
@@ -73,6 +74,11 @@ async function apiFetch(path: string, userId: string | undefined, init: { method
   return json;
 }
 
+/** 사용 안내서 (도우미가 읽는다): 설치한 앱은 resources/guide, 개발 실행은 저장소 docs */
+const GUIDE_FILE =
+  process.env.CP_GUIDE_FILE ?? (app.isPackaged ? join(process.resourcesPath, "guide", "guide.md") : join(__dirname, "..", "..", "..", "docs", "guide.md"));
+let mainWin: BrowserWindow | undefined;
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1400,
@@ -89,6 +95,10 @@ function createWindow() {
       sandbox: true,
       nodeIntegration: false,
     },
+  });
+  mainWin = win;
+  win.once("closed", () => {
+    if (mainWin === win) mainWin = undefined;
   });
   // 자사 화면 외의 이동은 막고, 외부 링크는 기본 브라우저로 연다.
   win.webContents.on("will-navigate", (e, url) => {
@@ -619,6 +629,17 @@ ipcMain.handle("term:open", async (e, args: { projectId: string; ticketId: strin
   });
   return { id, terminal: cmd.terminal, key: detail.ticket.key };
 });
+
+// 도우미 패널 (떠 있는 버튼으로 펼침): 로컬 화면에서 셸·Claude. 웹 화면은 열기·닫기와 맥락만 - assistant-panel.ts
+const assistant = setupAssistant({
+  appDir: __dirname,
+  guideFile: GUIDE_FILE,
+  loadPty,
+  cwd: () => (existsSync(workspaceRoot()) ? workspaceRoot() : app.getPath("home")),
+  assertWebSender: assertSender,
+  window: () => (mainWin && !mainWin.isDestroyed() ? mainWin : undefined),
+});
+app.on("before-quit", () => assistant.dispose());
 
 ipcMain.on("term:write", (e, id: string, data: string) => {
   const t = terms.get(id);

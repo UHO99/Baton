@@ -115,6 +115,12 @@ importers:
       '@cp/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@xterm/addon-fit':
+        specifier: 0.10.0
+        version: 0.10.0(@xterm/xterm@5.5.0)
+      '@xterm/xterm':
+        specifier: 5.5.0
+        version: 5.5.0
       node-pty:
         specifier: 1.1.0
         version: 1.1.0

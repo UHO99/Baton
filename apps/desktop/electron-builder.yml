@@ -20,6 +20,9 @@ asarUnpack:
 extraResources:
   - from: ../../skills/ticket-template
     to: skills/ticket-template
+# 도우미가 읽는 사용 안내서 (main.ts 의 GUIDE_FILE)
+  - from: ../../docs/guide.md
+    to: guide/guide.md
 # 이미 미리 빌드된 node-pty 만 있으므로 다시 빌드하지 않는다
 npmRebuild: false
 nodeGypRebuild: false
