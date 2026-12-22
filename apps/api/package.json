@@ -16,7 +16,8 @@
     "dev:lite": "tsx watch --env-file-if-exists=../../.env src/main.ts --lite",
     "start:e2e": "tsx src/main.ts",
     "mock:github": "tsx src/dev/mock-github.ts",
-    "mock:deploy": "tsx src/dev/mock-deploy.ts"
+    "mock:deploy": "tsx src/dev/mock-deploy.ts",
+    "bundle": "node scripts/bundle.mjs"
   },
   "dependencies": {
     "@cp/agent": "workspace:*",
@@ -40,6 +41,7 @@
     "@types/node": "^22.15.0",
     "@types/pg": "^8.15.0",
     "drizzle-kit": "^0.31.0",
+    "esbuild": "^0.25.12",
     "tsx": "^4.20.0",
     "typescript": "^5.8.0",
     "vitest": "^3.2.0"

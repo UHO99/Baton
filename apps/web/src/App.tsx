@@ -90,6 +90,18 @@ export function App() {
   return cfg.data.mode === "dev" ? <DevApp /> : <GithubApp />;
 }
 
+/** 데스크톱 앱: 팀 서버와 버전이 조금 다르면 머리말에 알린다 (크게 다르면 앱이 아예 붙지 않는다) */
+function VersionNotice() {
+  const info = useQuery({ queryKey: ["desktop-server"], queryFn: () => window.cp!.server!.info(), enabled: !!window.cp?.server });
+  const text = info.data?.versionNotice;
+  if (!text) return null;
+  return (
+    <span className="version-notice" role="status" title="둘 중 오래된 쪽을 업데이트하세요">
+      {text}
+    </span>
+  );
+}
+
 /** 팀 서버의 처음 설정 전: 로그인이 아직 없으니 GitHub App 만들기만 보여 준다 */
 function TeamSetupPage() {
   return (
@@ -444,6 +456,7 @@ function Shell({
         <h1>{title}</h1>
         <span className="crumb">{project.key} · {project.name}</span>
         <div className="top-actions">
+          <VersionNotice />
           <ApprovalBadge key={`ab${me.userId}${project.id}`} project={project} me={me} onClick={() => setTab("deploys")} />
           <Bell key={me.userId + project.id} project={project} me={me} onOpen={openNotice} />
         </div>

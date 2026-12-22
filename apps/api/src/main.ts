@@ -22,7 +22,7 @@ else if (lite) process.env.DEV_SEED ??= "1";
 const pgliteDir = process.env.CP_PGLITE_DIR ?? dataPath("pg");
 const url = lite ? `pglite:${pgliteDir}` : (process.env.DATABASE_URL ?? "postgres://cp:cp@localhost:5432/cp");
 const port = Number(process.env.API_PORT ?? 4000);
-const { db } = await createDb(url).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
+const { db, close: closeDb } = await createDb(url).catch((e: Error & { cause?: { code?: string; message?: string } }) => {
   // 내장 DB 마이그레이션이 꼬였을 때: 데스크톱 앱이 이 줄을 보고 "DB 고치기"를 보여 준다
   const code = e.cause?.code ?? (e as { code?: string }).code ?? "";
   const msg = e.cause?.message ?? e.message;
@@ -64,7 +64,8 @@ function devLog(line: string) {
 try {
   // 팀 서버만 모든 네트워크에 연다. 개발 실행은 이 PC 에서만 (개발용 로그인이 사내망에 열리지 않게).
   // "localhost" 는 Fastify 가 127.0.0.1 과 ::1 모두에 연다.
-  await app.listen(port, team ? "0.0.0.0" : (process.env.CP_LISTEN_HOST || "localhost"));
+  // (CP_LISTEN_HOST 를 적으면 그것: 시험에서 팀 서버를 이 PC 에서만 열 때)
+  await app.listen(port, process.env.CP_LISTEN_HOST || (team ? "0.0.0.0" : "localhost"));
   devLog(`OK port=${port} db=${url.startsWith("pglite:") ? url : "postgres"} pid=${process.pid}`);
 } catch (e) {
   const code = (e as NodeJS.ErrnoException).code;
@@ -82,7 +83,7 @@ try {
   }
   throw e;
 }
-console.log(`API: http://localhost:${port} (DB: ${url.startsWith("pglite:") ? url : "postgres"})`);
+console.log(`API: ${team ? (process.env.API_PUBLIC_URL ?? `http://0.0.0.0:${port}`) : `http://localhost:${port}`} (DB: ${url.startsWith("pglite:") ? url : "postgres"})`);
 if (!process.env.GITHUB_APP_ID) {
   console.log(`\nGitHub 연결 전입니다. 웹 화면의 설정 → "GitHub App 자동 만들기"에서 이 처음 설정 코드를 넣으세요: ${setupCode()}\n`);
 }
@@ -110,3 +111,28 @@ if (pollSeconds > 0) {
       .finally(() => (busy = false));
   }, pollSeconds * 1000).unref();
 }
+
+/**
+ * 정상 종료: 요청을 그만 받고 내장 DB 를 닫은 뒤 끝낸다 (강제로 끄면 내장 DB 파일이 상할 수 있다).
+ * 데스크톱 앱(팀 서버)은 IPC 로 { type: "cp:stop" } 를 보내고, Docker·Render 는 SIGTERM 을 보낸다.
+ */
+let closing = false;
+async function shutdown(why: string) {
+  if (closing) return;
+  closing = true;
+  console.log(`서버를 끕니다 (${why})`);
+  const force = setTimeout(() => process.exit(1), 10_000);
+  force.unref();
+  try {
+    await app.close();
+    await closeDb();
+  } catch (e) {
+    console.error(`끄는 중 오류: ${(e as Error).message}`);
+  }
+  process.exit(0);
+}
+process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void shutdown("SIGINT"));
+process.on("message", (m) => {
+  if ((m as { type?: string } | null)?.type === "cp:stop") void shutdown("앱이 끄라고 함");
+});

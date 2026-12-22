@@ -260,6 +260,7 @@ label { color: var(--fg-2); }
 header, .topbar { display: flex; gap: 10px; align-items: center; height: var(--header-h); padding: 0 20px; background: var(--canvas); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
 .topbar h1 { font-size: 15px; font-weight: 700; margin: 0; }
 .topbar .crumb { color: var(--muted); font-size: 12px; }
+.version-notice { display: inline-flex; align-items: center; height: var(--h); padding: 0 10px; font-size: 12px; font-weight: 600; background: var(--yellow-bg); color: var(--yellow); border: 1px solid rgba(227, 179, 65, .3); border-radius: var(--r); white-space: nowrap; }
 .topbar .crumb::before { content: "/"; margin-right: 8px; color: var(--dim); }
 .top-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 header .who, .who { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }

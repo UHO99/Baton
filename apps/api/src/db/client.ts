@@ -9,7 +9,8 @@ import * as schema from "./schema.js";
 /** node-postgres(운영)와 PGlite(내장)를 모두 받을 수 있는 공통 타입 */
 export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
-export const MIGRATIONS_DIR = fileURLToPath(new URL("../../drizzle", import.meta.url));
+/** 마이그레이션 폴더. 서버 묶음(bundle)은 CP_MIGRATIONS_DIR 로 묶음 안의 폴더를 알려 준다 */
+export const MIGRATIONS_DIR = process.env.CP_MIGRATIONS_DIR || fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 /**
  * DATABASE_URL 형식

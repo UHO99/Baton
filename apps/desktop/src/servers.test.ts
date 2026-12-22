@@ -36,7 +36,7 @@ describe("앱이 서버를 직접 켠다 (실제 API·웹)", () => {
       expect(s.ports.web).not.toBe(prefer.web);
       expect(s.notes.join(" ")).toContain(`${prefer.web} 대신`);
       const health = await (await fetch(`http://localhost:${s.ports.api}/health`)).json();
-      expect(health).toEqual({ ok: true });
+      expect(health).toMatchObject({ ok: true });
       // 바뀐 웹 주소에서 오는 요청을 API 가 받아 준다 (CORS)
       const pre = await fetch(`http://localhost:${s.ports.api}/health`, { headers: { origin: `http://localhost:${s.ports.web}` } });
       expect(pre.headers.get("access-control-allow-origin")).toBe(`http://localhost:${s.ports.web}`);

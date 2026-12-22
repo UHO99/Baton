@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, Menu, Notification, session, shell, Tray } from "electron";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { checkEnvironment, type DraftLineage, regenerationInput, runTicketSkill } from "./agent";
@@ -24,7 +24,10 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { type Launched, launchServers, repairDb, StartFailed } from "./servers";
 import { deepLinkFromArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
-import { initialChoice, loadChoice, resolveServer, saveChoice, type ServerChoice } from "./server-config";
+import { compareVersions, initialChoice, loadChoice, normalizeOrigin, resolveServer, saveChoice, serverVersion, type ServerChoice, versionMessages } from "./server-config";
+import { hostname, networkInterfaces } from "node:os";
+import { addressCandidates, choosePort, loadTeamConfig, saveTeamConfig, TeamServer, type TeamServerConfig, type TeamServerState } from "./team-server";
+import { TEAM_SCREEN, type TeamScreenModel } from "./team-screen";
 
 /**
  * 붙을 서버 (server-config.ts): 개발 실행(패키징 전)은 앱이 API·웹 서버를 직접 켜고(local),
@@ -38,6 +41,20 @@ const SERVER_FILE = () => process.env.CP_SERVER_FILE ?? join(app.getPath("userDa
 /** 저장소 폴더 (apps/desktop/dist 에서 세 단계 위) */
 const REPO_ROOT = join(__dirname, "..", "..", "..");
 let servers: Launched | undefined;
+
+/** «이 PC를 팀 서버로» (team-server.ts). 설정은 앱 사용자 폴더의 team-server.json, 데이터는 team-server/ */
+const TEAM_FILE = () => process.env.CP_TEAM_FILE ?? join(app.getPath("userData"), "team-server.json");
+const TEAM_DATA = () => process.env.CP_TEAM_DATA_DIR ?? join(app.getPath("userData"), "team-server");
+/** 서버 묶음: 설치본은 resources/team-server, 개발 실행은 pnpm --filter @cp/api bundle 의 결과 */
+const TEAM_BUNDLE = () => process.env.CP_TEAM_BUNDLE ?? (app.isPackaged ? join(process.resourcesPath, "team-server") : join(REPO_ROOT, "apps", "api", "bundle"));
+const team = new TeamServer();
+let teamCfg: TeamServerConfig | null = null;
+/** 팀 서버와 버전이 조금 다를 때 머리말에 보일 글 */
+let versionNotice: string | null = null;
+/** 트레이의 «팀 서버 끄고 종료» 또는 팀 서버가 꺼져 있을 때만 진짜로 끝낸다 */
+let quitting = false;
+/** 이 앱 버전. 개발 실행은 비교하지 않는다(CP_APP_VERSION 으로 시험) */
+const appVersion = () => (app.isPackaged ? app.getVersion() : (process.env.CP_APP_VERSION ?? null));
 /** 앱 파일이 있는 곳: 개발 실행은 apps/desktop (dist 의 위), 설치한 앱은 묶은 main.js 옆 */
 const APP_DIR = app.isPackaged ? __dirname : join(__dirname, "..");
 const SKILL_FILE =
@@ -61,6 +78,7 @@ async function apiFetch(path: string, userId: string | undefined, init: { method
   const cookies = await session.defaultSession.cookies.get({ url: API_URL, name: "cp_session" });
   const res = await fetch(`${API_URL}${path}`, {
     method: init.method ?? "GET",
+    signal: AbortSignal.timeout(120_000),
     headers: {
       "x-cp-csrf": "1",
       ...(userId ? { "x-user-id": userId } : {}),
@@ -68,6 +86,10 @@ async function apiFetch(path: string, userId: string | undefined, init: { method
       ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
     },
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  }).catch((e: Error) => {
+    // 서버가 꺼졌거나 닿지 않음: 아무것도 보내지 못했다 (작업 폴더의 작업물은 그대로)
+    if (e.name === "TimeoutError") throw new Error("팀 서버가 답하지 않습니다. 잠시 뒤 다시 시도하세요");
+    throw new Error("팀 서버에 연결되지 않았습니다. 팀 서버 PC 가 켜져 있는지 확인하세요");
   });
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown> & { message?: string };
   if (!res.ok) throw new Error(json.message ?? `API 오류 (${res.status})`);
@@ -126,6 +148,12 @@ let pendingProject = firstLink?.project;
 let pendingApi = firstLink?.api;
 
 async function start(win: BrowserWindow) {
+  // 이 PC 가 팀 서버면 먼저 켠다 (팀장도 같은 주소로 붙는다)
+  teamCfg = await loadTeamConfig(TEAM_FILE());
+  if (teamCfg?.enabled && team.state.state === "off") {
+    await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STARTING)}`);
+    await startTeam(teamCfg.publicUrl);
+  }
   choice = initialChoice({ packaged: app.isPackaged, env: process.env, saved: await loadChoice(SERVER_FILE()) });
   const api = pendingApi;
   pendingApi = undefined;
@@ -133,7 +161,7 @@ async function start(win: BrowserWindow) {
   return useChoice(win, choice);
 }
 
-function useChoice(win: BrowserWindow, c: ServerChoice) {
+async function useChoice(win: BrowserWindow, c: ServerChoice) {
   choice = c;
   if (c.kind === "local") {
     // 이미 켜 둔 서버가 있으면(취소로 돌아옴) 다시 켜지 않는다
@@ -145,7 +173,199 @@ function useChoice(win: BrowserWindow, c: ServerChoice) {
   servers = undefined;
   API_URL = c.api;
   WEB_URL = c.web;
+  // 버전: 주 번호가 다르면 막고, 조금 다르면 머리말에 알린다
+  const sv = await serverVersion(c.api);
+  const mine = appVersion();
+  const check = compareVersions(sv, mine);
+  versionNotice = check === "warn" ? versionMessages.warn(sv!, mine!) : null;
+  if (check === "block") return showServerScreen(win, { api: c.api, error: versionMessages.block(sv!, mine!) });
   openApp(win);
+}
+
+const STARTING = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+body{margin:0;height:100vh;display:grid;place-items:center;background:#0d0e10;color:#b6b8be;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
+html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}</style></head>
+<body><div role="status">팀 서버를 켜는 중…</div></body></html>`;
+
+// ───────────── 이 PC를 팀 서버로 ─────────────
+
+let renderTeam: (() => void) | undefined;
+let leaveTeamScreen: (() => void) | undefined;
+
+function onTeamState(s: TeamServerState) {
+  // 처음 설정을 마치고 GitHub 로그인으로 켜진 주소 = GitHub App 에 등록된 주소
+  if (s.state === "on" && teamCfg && !teamCfg.githubUrl) {
+    teamCfg = { ...teamCfg, githubUrl: teamCfg.publicUrl };
+    void saveTeamConfig(TEAM_FILE(), teamCfg);
+  }
+  renderTeam?.();
+  updateTray();
+}
+
+/** 고른 주소로 팀 서버를 켠다 (포트는 주소에 든 것) */
+async function startTeam(url: string) {
+  const port = Number(new URL(url).port);
+  teamCfg = { ...(teamCfg ?? { enabled: true }), enabled: true, publicUrl: url, port };
+  await saveTeamConfig(TEAM_FILE(), teamCfg);
+  return team.start({ bundleDir: TEAM_BUNDLE(), dataDir: TEAM_DATA(), publicUrl: url, port, onState: onTeamState });
+}
+
+async function stopTeam() {
+  await team.stop();
+  if (teamCfg) {
+    teamCfg = { ...teamCfg, enabled: false };
+    await saveTeamConfig(TEAM_FILE(), teamCfg);
+  }
+  updateTray();
+}
+
+const canTeam = () => existsSync(join(TEAM_BUNDLE(), "main.mjs"));
+
+function teamGuide(url: string) {
+  return [
+    "Control Plane 팀 서버에 참여해 주세요.",
+    "1) Control Plane 데스크톱 앱을 설치하고 실행합니다.",
+    `2) 서버 주소 화면에 이 주소를 넣고 «연결»을 누릅니다: ${url}`,
+    "3) GitHub 으로 로그인합니다. 팀장이 GitHub 아이디로 초대해야 프로젝트가 보입니다.",
+    "같은 사내망이나 VPN 에 있어야 붙을 수 있습니다.",
+  ].join("\n");
+}
+
+async function showTeamScreen(win: BrowserWindow) {
+  leaveServerScreen?.();
+  leaveTeamScreen?.();
+  await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(TEAM_SCREEN)}`);
+  const port = teamCfg?.port ?? (await choosePort());
+  const candidates = addressCandidates(networkInterfaces(), hostname(), port);
+  const model = (): TeamScreenModel => {
+    const s = team.state;
+    return {
+      state: s.state,
+      url: "url" in s ? s.url : (teamCfg?.publicUrl ?? ""),
+      setupCode: s.state === "setup" ? s.setupCode : undefined,
+      message: s.state === "failed" ? s.message : undefined,
+      candidates,
+      chosen: teamCfg?.publicUrl ?? candidates[0]?.url ?? "",
+      githubUrl: teamCfg?.githubUrl,
+      canBack: !!choice,
+    };
+  };
+  const render = () => void call(win, "render", model());
+  renderTeam = render;
+  render();
+  const onTitle = async (_e: Electron.Event, title: string) => {
+    const m = /^cp:(\w+):(.*):\d+$/.exec(title);
+    if (!m) return;
+    const [, action, value] = m;
+    if (action === "start") {
+      const origin = normalizeOrigin(decodeURIComponent(value!));
+      if (!origin) return void call(win, "render", { ...model(), state: "failed", message: "주소가 올바르지 않습니다 (예: http://192.168.0.10:4320)" });
+      const u = new URL(origin);
+      if (!u.port) u.port = String(port);
+      await startTeam(u.origin);
+      return render();
+    }
+    if (action === "stop") {
+      await stopTeam();
+      return render();
+    }
+    if (action === "web" && teamCfg) {
+      void shell.openExternal(teamCfg.publicUrl);
+      return render();
+    }
+    if (action === "copy" && teamCfg) {
+      clipboard.writeText(teamGuide(teamCfg.publicUrl));
+      render();
+      return void call(win, "copied");
+    }
+    if (action === "data") {
+      void shell.openPath(TEAM_DATA());
+      return render();
+    }
+    if (action === "log") {
+      void shell.openPath(join(TEAM_DATA(), "server.log"));
+      return render();
+    }
+    if (action === "use" && teamCfg) {
+      leave();
+      const next: ServerChoice = { kind: "remote", api: teamCfg.publicUrl, web: teamCfg.publicUrl };
+      await saveChoice(SERVER_FILE(), next);
+      return useChoice(win, next);
+    }
+    if (action === "back" && choice) {
+      leave();
+      return useChoice(win, choice);
+    }
+    render();
+  };
+  const leave = () => {
+    win.webContents.off("page-title-updated", onTitle);
+    if (renderTeam === render) renderTeam = undefined;
+    leaveTeamScreen = undefined;
+  };
+  leaveTeamScreen = leave;
+  win.webContents.on("page-title-updated", onTitle);
+}
+
+// ───────────── 트레이 (팀 서버가 켜져 있을 때만) ─────────────
+
+let tray: Tray | undefined;
+
+function showMain() {
+  const win = mainWin ?? BrowserWindow.getAllWindows()[0];
+  if (!win) return createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function updateTray() {
+  const running = team.state.state !== "off";
+  if (!running) {
+    tray?.destroy();
+    tray = undefined;
+    return;
+  }
+  if (!tray) {
+    tray = new Tray(APP_ICON);
+    tray.on("click", showMain);
+  }
+  const s = team.state;
+  const label = s.state === "on" ? `팀 서버 켜짐 · ${s.url}` : s.state === "setup" ? `처음 설정 전 · ${s.url}` : s.state === "failed" ? "팀 서버를 켜지 못했습니다" : "팀 서버를 켜는 중…";
+  tray.setToolTip(`Control Plane - ${label}`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label, enabled: false },
+      { type: "separator" },
+      { label: "열기", click: showMain },
+      { label: "팀원 안내 복사", enabled: !!teamCfg, click: () => teamCfg && clipboard.writeText(teamGuide(teamCfg.publicUrl)) },
+      {
+        label: "Windows 시작 때 자동 실행",
+        type: "checkbox",
+        checked: !!teamCfg?.autoStart,
+        click: (item) => void setAutoStart(item.checked),
+      },
+      { type: "separator" },
+      {
+        label: "팀 서버 끄고 종료",
+        click: async () => {
+          quitting = true;
+          await team.stop();
+          app.quit();
+        },
+      },
+    ]),
+  );
+}
+
+async function setAutoStart(on: boolean) {
+  if (teamCfg) {
+    teamCfg = { ...teamCfg, autoStart: on };
+    await saveTeamConfig(TEAM_FILE(), teamCfg);
+  }
+  // 설치한 앱만 (개발 실행은 PC 설정을 건드리지 않는다)
+  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, args: ["--hidden"] });
+  updateTray();
 }
 
 // ───────────── 서버 주소 화면 ─────────────
@@ -168,6 +388,7 @@ button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:dis
 <p class="hint">웹 화면과 API 를 다른 주소로 둔 경우에만 넣으세요.</p>
 <div class="row"><button class="primary" type="submit">연결</button>
 <button type="button" id="local" onclick="act('local','')">이 PC에서 서버 켜기 (개발)</button>
+<button type="button" id="team" onclick="act('team','')">이 PC를 팀 서버로 쓰기</button>
 <button type="button" id="cancel" onclick="act('cancel','')">취소</button></div></form>
 <div id="err" role="alert"></div></main>
 <script>
@@ -175,7 +396,7 @@ function act(a,v){document.querySelectorAll('button').forEach(b=>b.disabled=true
 function go(e){e.preventDefault();document.getElementById('err').style.display='none';
 act('connect',encodeURIComponent(JSON.stringify({api:document.getElementById('api').value,web:document.getElementById('web').value})))}
 function init(s){document.getElementById('api').value=s.api||'';document.getElementById('web').value=s.web||'';
-document.getElementById('local').style.display=s.canLocal?'':'none';document.getElementById('cancel').style.display=s.canCancel?'':'none';
+document.getElementById('local').style.display=s.canLocal?'':'none';document.getElementById('team').style.display=s.canTeam?'':'none';document.getElementById('cancel').style.display=s.canCancel?'':'none';
 const n=document.getElementById('notice');n.style.display=s.notice?'block':'none';n.textContent=s.notice||'';if(s.error)showError(s.error);document.getElementById('api').focus()}
 function showError(m){const e=document.getElementById('err');e.style.display='block';e.textContent=m;document.querySelectorAll('button').forEach(b=>b.disabled=false)}
 </script></body></html>`;
@@ -195,6 +416,7 @@ async function showServerScreen(win: BrowserWindow, o: { api?: string; error?: s
     // 웹 주소는 비워 둔다: 다른 서버로 바꿀 때 예전 웹 주소가 남아 엉뚱한 화면이 열리지 않게 (비우면 서버가 알려 준다)
     web: "",
     canLocal: !app.isPackaged,
+    canTeam: canTeam(),
     canCancel,
     error: o.error,
     notice: o.fromLink ? "초대 링크가 이 서버로 연결하라고 합니다. 팀에서 받은 링크가 맞으면 «연결»을 누르세요." : undefined,
@@ -206,6 +428,10 @@ async function showServerScreen(win: BrowserWindow, o: { api?: string; error?: s
     if (action === "cancel" && choice) {
       leave();
       return useChoice(win, choice);
+    }
+    if (action === "team") {
+      leave();
+      return showTeamScreen(win);
     }
     if (action === "local" && !app.isPackaged) {
       leave();
@@ -369,7 +595,7 @@ function assertSender(e: Electron.IpcMainInvokeEvent) {
 /** 지금 붙은 서버. 시작하기의 데스크톱 앱 줄에 보인다 */
 ipcMain.handle("server:info", (e) => {
   assertSender(e);
-  return { kind: choice?.kind ?? "remote", api: API_URL, web: WEB_URL, canLocal: !app.isPackaged };
+  return { kind: choice?.kind ?? "remote", api: API_URL, web: WEB_URL, canLocal: !app.isPackaged, versionNotice };
 });
 
 /** 서버 주소 화면을 연다 (다른 팀 서버로 바꾸기) */
@@ -754,14 +980,44 @@ app.on("open-url", (e, url) => {
   }
 });
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
   // macOS 개발 실행에서는 Dock에 Electron 기본 아이콘이 뜨므로 직접 바꾼다.
   app.dock?.setIcon(APP_ICON);
+  // Windows 시작 때 자동 실행(--hidden): 창 없이 트레이로 팀 서버만 켠다
+  if (process.argv.includes("--hidden")) {
+    teamCfg = await loadTeamConfig(TEAM_FILE());
+    if (teamCfg?.enabled) {
+      await startTeam(teamCfg.publicUrl);
+      return;
+    }
+  }
   createWindow();
 });
 // 앱이 켠 서버는 앱과 함께 끈다
-app.on("will-quit", () => servers?.stop());
+app.on("will-quit", () => {
+  servers?.stop();
+  team.stopNow();
+});
+app.on("before-quit", () => {
+  quitting = true;
+});
+app.on("browser-window-created", (_e, win) => {
+  // 팀 서버가 켜져 있으면 창을 닫아도 앱은 트레이에 남는다 (서버는 계속)
+  win.on("close", (e) => {
+    if (quitting || team.state.state === "off" || win !== mainWin) return;
+    e.preventDefault();
+    win.hide();
+    if (teamCfg && !teamCfg.closeNoticeShown) {
+      teamCfg = { ...teamCfg, closeNoticeShown: true };
+      void saveTeamConfig(TEAM_FILE(), teamCfg);
+      if (Notification.isSupported()) {
+        new Notification({ title: "Control Plane", body: "팀 서버는 계속 켜져 있습니다. 끄려면 트레이 아이콘에서 «팀 서버 끄고 종료»를 누르세요.", icon: APP_ICON }).show();
+      }
+    }
+  });
+});
 app.on("window-all-closed", () => {
+  if (team.state.state !== "off" && !quitting) return;
   if (process.platform !== "darwin") app.quit();
 });
 app.on("activate", () => {

@@ -22,6 +22,9 @@ const pack = join(desktop, "pack");
 const require = createRequire(join(desktop, "package.json"));
 const pkg = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8"));
 
+// 0) «이 PC를 팀 서버로»에 넣을 서버 묶음 (apps/api/bundle → resources/team-server)
+execFileSync(process.execPath, [join(desktop, "..", "api", "scripts", "bundle.mjs")], { stdio: "inherit" });
+
 rmSync(pack, { recursive: true, force: true });
 mkdirSync(pack, { recursive: true });
 

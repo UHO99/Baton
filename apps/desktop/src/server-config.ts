@@ -87,10 +87,47 @@ export async function resolveServer(
     return { ok: false, message: `${api} 에 연결할 수 없습니다. 주소·포트와 서버가 켜져 있는지, 방화벽을 확인하세요` };
   }
   const cfg = body as { mode?: unknown; webUrl?: unknown } | undefined;
-  if (!cfg || (cfg.mode !== "dev" && cfg.mode !== "github")) {
+  // setup: 처음 설정 전인 팀 서버 (붙으면 처음 설정 화면이 나온다)
+  if (!cfg || (cfg.mode !== "dev" && cfg.mode !== "github" && cfg.mode !== "setup")) {
     return { ok: false, message: `${api} 는 Control Plane API 가 아닙니다. 웹 화면 주소가 아니라 API 주소를 넣었는지 확인하세요` };
   }
   const web = webIn ?? (typeof cfg.webUrl === "string" ? normalizeOrigin(cfg.webUrl) : null);
   if (!web) return { ok: false, message: "서버가 웹 화면 주소를 알려 주지 않았습니다. 웹 화면 주소도 넣으세요" };
   return { ok: true, api, web };
+}
+
+export type VersionCheck = "same" | "warn" | "block" | "unknown";
+
+/**
+ * 팀 서버와 이 앱의 버전 비교 (docs/specs/team-server.md §4.8).
+ * 주 번호가 다르면 막는다. 0.x 동안은 둘째 자리까지를 주 번호로 본다. 그 밖의 차이는 경고만. 어느 쪽이든 모르면(개발 실행) 보지 않는다.
+ */
+export function compareVersions(server: string | null | undefined, mine: string | null | undefined): VersionCheck {
+  const parse = (v: string | null | undefined) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v ?? "");
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const a = parse(server);
+  const b = parse(mine);
+  if (!a || !b) return "unknown";
+  const major = (x: number[]) => (x[0]! > 0 ? `${x[0]}` : `0.${x[1]}`);
+  if (major(a) !== major(b)) return "block";
+  return a.join(".") === b.join(".") ? "same" : "warn";
+}
+
+export const versionMessages = {
+  block: (server: string, mine: string) => `팀 서버(버전 ${server})와 이 앱(버전 ${mine})이 맞지 않습니다. 둘 중 오래된 쪽을 업데이트하세요`,
+  warn: (server: string, mine: string) => `팀 서버와 버전이 다릅니다 (서버 ${server}, 내 앱 ${mine})`,
+};
+
+/** 서버 버전 (/health). 개발 실행이거나 답이 없으면 null */
+export async function serverVersion(api: string, fetcher: Fetch = fetch as unknown as Fetch): Promise<string | null> {
+  try {
+    const r = await fetcher(`${api}/health`, { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return null;
+    const j = (await r.json()) as { version?: unknown };
+    return typeof j.version === "string" ? j.version : null;
+  } catch {
+    return null;
+  }
 }

@@ -47,23 +47,23 @@
 
 ### T5. 서버 묶음
 - 층: 빌드 · 위험: `위험` (PGlite 자원·마이그레이션 경로) · depends_on: T1, T4
-- `scripts/bundle-server.mjs` → `dist-server/` : `main.js`, `drizzle/`, PGlite 자원, `web/`(팀 서버용 웹 빌드), 키트 파일. `MIGRATIONS_DIR`·키트 경로가 묶음 안에서 맞게 풀리도록 (`import.meta.url` 쓰는 곳 grep).
-- 완료 증거: 빈 데이터 폴더로 `node dist-server/main.js` → 마이그레이션 → `/health` 200 → `/` 가 웹 → 처음 설정 상태 503.
+- (구현) `apps/api/scripts/bundle.mjs` → `apps/api/bundle/` : esbuild 한 파일 `main.mjs`, `drizzle/`, PGlite 자원, `web/`(팀 서버용 웹 빌드), 키트 파일. `CP_MIGRATIONS_DIR`·키트 경로가(`bundle-env.ts`) 묶음 안에서 맞게 풀리도록 (`import.meta.url` 쓰는 곳 grep).
+- 완료 증거: 빈 데이터 폴더로 `node apps/api/bundle/main.mjs --lite` → 마이그레이션 → `/health` 200 → `/` 가 웹 → 처음 설정 상태 503.
 
 ### T6. 데스크톱: 팀 서버 켜기
 - 층: 데스크톱 · 위험: `위험` · depends_on: T2, T3, T5
-- 설치본에 `dist-server/` 포함 (`package.mjs`, `electron-builder.yml` extraResources).
+- 설치본에 `apps/api/bundle/` → `resources/team-server` 포함 (`package.mjs`, `electron-builder.yml` extraResources).
 - 메인: `ELECTRON_RUN_AS_NODE=1` 자식 프로세스, 데이터 폴더·포트 4320~4329, 종료 코드 0 재시작 / 그 밖 3번 재시도, 새 마이그레이션 전 `pg/` 백업 3개 (§4.5).
 - 주소 후보(`os.networkInterfaces` + `os.hostname()`), 공인 IP 경고, 저장된 콜백 주소와 다를 때 경고 (§4.4).
-- 서버 주소 화면에 «이 PC를 팀 서버로 쓰기», 팀 서버 화면(상태·주소·처음 설정 코드·초대 링크·폴더·로그·끄기), `TeamServerState` IPC (§6). 문구는 기획서 그대로.
+- 서버 주소 화면에 «이 PC를 팀 서버로 쓰기», 팀 서버 화면(상태·주소·처음 설정 코드·팀원 안내 복사·브라우저에서 처음 설정 열기·폴더·로그·끄기), `TeamServerState` IPC (§6). 문구는 기획서 그대로.
 - 팀장 본인은 고른 `API_PUBLIC_URL` 로 붙는다.
-- 완료 증거: 데스크톱 e2e (가짜 GitHub, 임시 데이터 폴더): 팀 서버 켜기 → 처음 설정 → 로그인 → 두 번째 Electron 이 사설 IP 로 붙어 같은 티켓이 보임.
+- 완료 증거: 데스크톱 e2e (가짜 GitHub, 임시 데이터 폴더): 팀 서버 켜기 → 처음 설정 → 로그인 → 두 번째 Electron 이 같은 주소로 붙어 같은 티켓이 보임. (시험은 방화벽 창이 뜨지 않게 127.0.0.1 로만 연다. 사설 IP 바인드는 1단계에서 확인함)
 
 ### T6b. 데스크톱: 서버 꺼짐 안내·버전 비교
 - 층: 데스크톱 + 화면 · 위험: `단순` · depends_on: T2
 - §4.8 그대로. 서버가 필요한 데스크톱 동작(제출, 가져오기 등) 앞에서 연결을 확인하고 안내 문구. Herdr 는 지금 동작 유지(시험만 추가).
-- 버전 비교 함수(단위 시험) + 연결 때 막기/머리말 띠.
-- 완료 증거: 데스크톱 e2e (서버 끈 뒤 제출 → 문구, 요청 없음 / 버전 다른 가짜 `/health` → 띠·막힘).
+- 버전 비교 함수(단위 시험) + 연결 때 막기/머리말 칩.
+- 완료 증거: 데스크톱 e2e (서버 끈 뒤 제출 → 문구, 요청 없음 / 버전 다른 가짜 `/health` → 칩·막힘).
 
 ### T7. 데스크톱: 트레이 상주·자동 실행
 - 층: 데스크톱 · 위험: `단순` · depends_on: T6

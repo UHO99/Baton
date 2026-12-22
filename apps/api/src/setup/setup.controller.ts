@@ -27,8 +27,14 @@ const isLocal = unreachableFromInternet;
 /** 서버를 다시 시작한다: 개발 실행(tsx watch)이면 main.ts 시각을 바꿔 다시 띄우게 하고, 아니면 종료해 프로세스 관리자가 다시 띄운다 */
 export function requestRestart() {
   setTimeout(() => {
+    if (process.env.CP_RESTART === "exit") {
+      // 내장 DB 를 닫고 끝내도록 main.ts 의 정상 종료를 부른다 (없으면 바로 끝낸다). 띄운 쪽이 다시 띄운다
+      if (process.listenerCount("SIGTERM") > 0) process.emit("SIGTERM", "SIGTERM");
+      else process.exit(0);
+      return;
+    }
     const main = fileURLToPath(new URL("../main.ts", import.meta.url));
-    if (existsSync(main) && process.env.CP_RESTART !== "exit") {
+    if (existsSync(main)) {
       const t = new Date();
       utimesSync(main, t, t);
     } else process.exit(0);

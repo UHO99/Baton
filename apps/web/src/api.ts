@@ -5,6 +5,8 @@ const ENV_API = import.meta.env.VITE_API_URL;
 const BASE = ENV_API && ENV_API !== "same-origin" ? ENV_API : import.meta.env.DEV && !ENV_API ? "http://localhost:4000" : location.origin;
 /** 내려받기 링크용 API 주소 */
 export const API_BASE = BASE;
+/** 서버에 닿지 않을 때 (팀 서버 PC 가 꺼졌거나 사내망 밖) */
+const OFFLINE = import.meta.env.DEV ? "서버에 연결할 수 없습니다. API가 실행 중인지 확인하세요." : "팀 서버에 연결되지 않았습니다. 팀 서버 PC 가 켜져 있는지 확인하세요";
 
 /** setup: 팀 서버의 처음 설정 전 (로그인 없음) */
 export type AuthMode = "dev" | "github" | "setup";
@@ -639,7 +641,7 @@ export function client(userId: string) {
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch {
-      throw new ApiError(0, "서버에 연결할 수 없습니다. API가 실행 중인지 확인하세요.");
+      throw new ApiError(0, OFFLINE);
     }
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -865,7 +867,11 @@ export async function devProjects(): Promise<Project[]> {
 }
 
 const unreachable = () =>
-  new Error(`API 서버(${BASE})에 연결할 수 없습니다. 서버 창에 오류가 있는지 확인하세요. (자세한 기록: apps/api/.data/api-start.log)`);
+  new Error(
+    import.meta.env.DEV
+      ? `API 서버(${BASE})에 연결할 수 없습니다. 서버 창에 오류가 있는지 확인하세요. (자세한 기록: apps/api/.data/api-start.log)`
+      : `서버(${BASE})에 연결되지 않았습니다. 팀 서버 PC 가 켜져 있는지 확인하세요`,
+  );
 
 /** 처음 설정: GitHub App 자동 만들기 (로그인 없이, 처음 설정 코드로) */
 export async function setupGithubStart(body: { code: string; adminLogin: string; owner?: string }): Promise<{ action: string; manifest: string }> {
