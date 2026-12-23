@@ -1,23 +1,59 @@
-# Control Plane (개발 협업 프로세스 컨트롤 플레인)
+# Control Plane
 
-티켓 → 기획서 AI 변환 → 할당·수집·위임 → 제출 → 배포를 하나로 잇는 SaaS의 초기 코드입니다.
-서버 비용 없이 로컬 Docker만으로 개발·테스트할 수 있게 구성했습니다.
+기획서를 티켓으로 바꾸고, 할당·작업·제출·검토·배포까지 한 보드에서 잇는 개발 협업 도구입니다.
+개발자와 기획자는 각자 PC 의 Claude Code 로 작업하고, 직접 commit·push 하지 않고 «제출»만 합니다.
+팀장 PC 하나를 팀 서버로 켜면 별도 서버 비용 없이 팀이 함께 쓸 수 있습니다.
+
+## 할 수 있는 것
+
+- **기획서 → 티켓**: 기획서를 올리면 데스크톱 앱이 Claude Code 스킬로 상위·하위 티켓 초안을 만들고, 팀장이 승인하면 티켓이 생깁니다.
+- **티켓 보드**: 백로그에서 «가져오기», 하위 티켓 위임, 우선순위·토픽·담당자 필터, 보류·취소 칸. 동시에 고쳐도 버전 번호로 충돌을 막습니다.
+- **작업과 제출**: 티켓마다 draft 브랜치. 내 PC 로 가져와 작업하고 «제출»하면 다른 사람이 검토해 커밋하고, PR 머지로 완료됩니다.
+- **저장소 연동**: GitHub(App)·GitLab·Azure DevOps·Bitbucket. 브랜치 보호, PR 상태를 티켓에 반영, 이미 쓰던 이슈·Jira 가져오기.
+- **Notion 연동**: 티켓을 Notion 데이터베이스로 기록하고, Notion 에서 바꾼 상태·새 행·기획서를 가져옵니다.
+- **공통 Claude 키트**: 검증 규칙·QA 스킬·.env 출력 막기·보호 브랜치 push 막기 훅·CI 를 PR 로 저장소에 넣습니다.
+- **배포·DB**: 배포 대상과 승인, 개발 계정, 마스킹한 DB 사본과 구조 드리프트 감지, ERD·마인드맵·로그 뷰어.
+- **실시간·감사**: 바뀐 내용이 바로 반영되고 알림이 오며, 쓰기 작업은 감사 로그에 남습니다.
+- **도구**: Windows 데스크톱 앱(터미널·도우미 패널), 명령줄 도구 `cplane`, VS Code 확장, Herdr 연동.
+
+## 쓰기 시작하기 (설치본)
+
+1. 설치 프로그램을 만듭니다: `pnpm --filter @cp/desktop package` → `apps/desktop/release/Control-Plane-Setup-<버전>.exe`.
+   팀원은 이 파일만 받아 설치하면 됩니다(저장소·pnpm 불필요). 코드 서명을 하지 않아 처음 실행 때 SmartScreen 이 "추가 정보 → 실행"을 묻습니다.
+2. **팀장**: 앱을 실행하고 서버 주소 화면에서 **«이 PC를 팀 서버로 쓰기»** → 팀원이 붙을 사내 주소(예: `http://192.168.0.10:4320`) → **«팀 서버 켜기»**
+   → **«브라우저에서 처음 설정 열기»** 에서 처음 설정 코드와 내 GitHub 아이디를 넣고 GitHub App 을 만듭니다 → **«이 팀 서버로 작업하기»** 로 로그인.
+   처음 로그인한 팀장이 첫 프로젝트의 팀장이 됩니다. 설정 → 멤버에서 팀원을 GitHub 아이디로 초대합니다.
+3. **팀원**: 앱을 실행하고 서버 주소 화면에 팀장이 알려 준 주소를 넣고 **«연결»** → GitHub 으로 로그인. 초대 링크(`controlplane://…`)로 열면 주소가 채워져 있습니다.
+
+인터넷 어디서나 붙어야 하면 클라우드(Render)에 올립니다(`Dockerfile`, `render.yaml`).
+자세한 순서와 백업·주소 변경은 [`docs/team-server.md`](docs/team-server.md), 화면별 사용법은 [`docs/guide.md`](docs/guide.md) 를 보세요.
 
 ## 구성
 
+pnpm + turbo 모노레포입니다.
+
 | 경로 | 내용 |
 | --- | --- |
-| `packages/shared` | 공통 코드: 역할·권한 매트릭스, 티켓 템플릿·초안 스키마(zod → JSON Schema) |
-| `apps/api` | NestJS(Fastify) + Drizzle + PostgreSQL. 티켓·기획서·초안 승인 API, 시크릿 봉투 암호화 |
-| `apps/web` | React + Vite 대시보드. 티켓 보드(토픽 필터·가져오기·상태 이동), 기획서 제출·승인 |
-| `apps/desktop` | Electron 앱. 웹 화면을 띄우고, 로컬 에이전트(docker·git·claude 점검, 티켓 양식 스킬 실행) 포함 |
-| `skills/ticket-template` | 기획서 → 티켓 초안 변환 규칙 (Claude Code가 사용) |
-| `docker-compose.yml` | 로컬 인프라: PostgreSQL, S3 호환 저장소(SeaweedFS), 고객 개발 DB 샘플 |
+| `apps/api` | NestJS(Fastify) + Drizzle + PostgreSQL(또는 내장 PGlite). 티켓·기획서·연동·배포 API, 비밀값 봉투 암호화. 팀 서버에서는 웹 화면도 내보냅니다 |
+| `apps/web` | React 19 + Vite 화면. 티켓 보드, 기획서, 설정, ERD·마인드맵 등 |
+| `apps/desktop` | Electron 앱. 서버 주소 화면, «이 PC를 팀 서버로», 작업 폴더·터미널·도우미 패널, 로컬 에이전트 |
+| `apps/cli` | 명령줄 도구 `cplane` (로그인, 티켓, 키트, DB 구조 올리기 등) |
+| `apps/vscode` | VS Code 확장 (내 티켓 보기) |
+| `packages/shared` | 역할·권한 매트릭스, 티켓 템플릿·초안 스키마(zod → JSON Schema) |
+| `packages/agent` | 로컬 에이전트 (docker·git·claude 점검, 스킬 실행, Herdr 연동) |
+| `packages/kit` | 공통 Claude 키트 (규칙·스킬·훅·CI 파일) |
+| `plugins/` | Herdr 플러그인과 Herdr 데스크톱 앱 mod |
+| `skills/ticket-template` | 기획서 → 티켓 초안 변환 규칙 (Claude Code 가 사용) |
+| `docs/` | 사용 안내서, 팀 서버 안내서, 기획서(`specs/`)·작업 계획(`plans/`), CI 예시 |
+| `Dockerfile`, `render.yaml` | 팀 서버 클라우드 배포 |
+| `docker-compose.yml` | 개발용 인프라: PostgreSQL, S3 호환 저장소(SeaweedFS), 고객 개발 DB 샘플 |
+
+# 개발하기
 
 ## 사전 준비 (Windows·macOS 공통)
 
 - Node.js 22 이상, pnpm (`corepack enable`로 활성화)
-- Docker Desktop (Windows는 WSL 2 활성화 필요)
+- Docker Desktop (Docker 로 실행할 때만. Windows는 WSL 2 활성화 필요)
 - Claude Code (티켓 양식 스킬 실행용, 본인 Claude 계정으로 로그인)
 
 ## Windows 한 번에 검증
@@ -27,18 +63,13 @@
 
 ## 데스크톱 앱 바로 실행 (Windows)
 
-`start-desktop.cmd`를 더블클릭하면 내장 DB로 API와 웹을 띄운 뒤 Electron 창을 엽니다.
+`start-desktop.cmd`를 더블클릭하면 내장 DB로 API(4310)와 웹(5173)을 띄운 뒤 Electron 창을 엽니다.
+설치 없이 설치본만 확인하려면 `pnpm --filter @cp/desktop package --dir` (→ `release/win-unpacked`),
+점검 시험은 `npx playwright test -c playwright.desktop.config.ts tests-desktop/packaged.spec.ts`.
 
-**설치 프로그램 (Windows)**: `pnpm --filter @cp/desktop package` → `apps/desktop/release/Control-Plane-Setup-<버전>.exe`.
-팀원은 이 파일만 받아 설치하면 됩니다(저장소·pnpm 불필요). 설치하면 시작 메뉴·바탕 화면 바로 가기와 초대 링크(`controlplane://`) 연결이 생기고,
-처음 실행하면 서버 주소 화면이 뜹니다. 코드 서명을 하지 않아 처음 실행 때 Windows SmartScreen 이 "추가 정보 → 실행"을 묻습니다.
-설치 없이 확인만 하려면 `package --dir` (→ `release/win-unpacked`), 점검 시험은 `npx playwright test -c playwright.desktop.config.ts tests-desktop/packaged.spec.ts`.
-
-**팀원 PC (팀 서버에 붙기)**: 서버를 켜는 시작 화면에서 **팀 서버에 연결**을 누르고, 팀장이 알려 준
-서버(API) 주소(예: `http://192.168.0.10:4310`)를 넣습니다. 웹 화면 주소는 서버가 알려 줍니다(`/auth/config` 의 `webUrl` = `CORS_ORIGINS` 첫 주소).
 고른 서버는 앱 사용자 폴더의 `server.json` 에 남아 다음부터 바로 붙습니다. 바꾸려면 시작하기 → 데스크톱 앱 → **서버 주소 바꾸기**.
-설치한 앱은 초대 링크(`controlplane://open?project=…&api=…`)로 열면 주소가 채워진 화면에서 **연결**만 누르면 됩니다
-(링크만으로 서버를 바꾸지는 않습니다). 팀 서버의 웹 화면이 안 열리면 빈 창 대신 이 화면이 뜹니다.
+초대 링크(`controlplane://open?project=…&api=…`)만으로 서버를 바꾸지는 않습니다. 서버의 웹 화면이 안 열리면 빈 창 대신 서버 주소 화면이 뜨고,
+서버가 다시 켜지면 저절로 다시 붙습니다.
 
 ## 가장 빠른 실행 (Docker 없이)
 
@@ -104,8 +135,8 @@ API 테스트는 PGlite(메모리 PostgreSQL)를 써서 Docker 없이도 돌아�
 
 ## 주의
 
-- **개발용 인증**: 지금은 `x-user-id` 헤더로 사용자를 지정합니다. `NODE_ENV=production`이면 거부되며,
-  GitHub OAuth 연동 단계에서 교체합니다.
+- **개발 모드 인증**: GitHub 로그인을 설정하지 않은 개발 실행에서는 `x-user-id` 헤더로 사용자를 바꿉니다(화면 오른쪽 위 "개발용 사용자 전환").
+  `NODE_ENV=production` 과 팀 서버에서는 켜지지 않고 GitHub 로그인만 씁니다.
 - **개발 서버는 이 PC 에서만 열립니다**: 개발 실행은 `localhost` 에만 열어, 개발용 로그인이 사내망에 열리지 않게 합니다.
   다른 PC 에서 붙어야 하면 `CP_LISTEN_HOST=0.0.0.0` (GitHub 로그인일 때만 권장). 팀이 함께 쓰는 서버는 팀 서버(`CP_TEAM_SERVER=1`)로 켭니다: 사무실 PC 는 데스크톱 앱의 «이 PC를 팀 서버로 쓰기», 클라우드는 `Dockerfile`·`render.yaml`. 순서는 `docs/team-server.md`, 설계는 `docs/specs/team-server.md`.
 - **데이터 폴더**: 처음 설정 코드·마스터 키·내장 DB·시작 기록은 `CP_DATA_DIR`(기본 `.data`) 아래에 둡니다. 처음 설정(GitHub App 값)은 DB(`server_settings`)에 두며, 예전 `.data/setup.json` 은 처음 시작 때 DB 로 옮기고 `setup.json.moved` 로 남깁니다.
@@ -114,14 +145,11 @@ API 테스트는 PGlite(메모리 PostgreSQL)를 써서 Docker 없이도 돌아�
   "제출자 개인 계정으로 실행, SaaS 비용 0원" 설계를 지키기 위해 스킬 규칙은 `--append-system-prompt-file`로 넘깁니다.
 - **줄바꿈**: `.gitattributes`로 저장소 안 텍스트를 LF로 고정했습니다. Windows에서도 그대로 두세요.
 
-## 다음 단계 (로드맵 기준)
+## 남은 일
 
-- [ ] GitHub App 연동: 로그인(OAuth), 웹훅 → 티켓 상태 자동 전환, draft 브랜치 생성
 - [ ] PostgreSQL RLS 정책으로 테넌트 격리
-- [ ] 실시간 반영(WebSocket + LISTEN/NOTIFY), 알림
-- [ ] 로컬 에이전트: 읽기 전용 clone, 사본 DB(Docker) 복원, 제출 패키지 업로드
-- [ ] 마인드맵·ERD(React Flow), 로그 중계, 개발 계정
-- [ ] electron-builder 패키징·코드 서명·자동 업데이트
+- [ ] 비밀값 열쇠를 AWS KMS·Cloud KMS 로 (지금은 `LocalKeyManager`)
+- [ ] 데스크톱 앱 코드 서명·자동 업데이트, macOS 설치본
 
 ## GitHub 로그인
 
@@ -354,7 +382,7 @@ cplane db drift --project PRJ
 - **매일 자동으로 (고객 저장소의 GitHub Actions)**: DB 탭(팀장) → 사용 방법 → **워크플로 내려받기**로 `control-plane-db.yml`(원본: `docs/db-pipeline-workflow.yml`)을 받아 고객 저장소의 `.github/workflows/`에 넣는다. 매일·마이그레이션 머지 때마다 dev 구조를 올리고(데이터 없음), 가린 덤프는 그 저장소의 Actions 아티팩트로만 3일 남긴다. 러너는 API의 `/tools/cplane.cjs`(cplane 한 파일, `pnpm --filter @cp/cli build`가 만든다)를 받아 쓰고, 토큰은 `CPLANE_TOKEN` 환경변수로 준다. 러너가 dev DB와 Control Plane API에 닿아야 한다 (사내망이면 자체 호스팅 러너, 변수 `CP_RUNNER`).
 - **Bitbucket 저장소면**: 저장소 변수·Secured 변수를 넣고 `bitbucket-pipelines.yml` 에 DB 묶음을 넣는 PR 을 연다. 머지한 뒤 한 번 더 설치하면 Pipelines 를 켜고 일정을 만든다 (위 "Bitbucket 저장소" 절).
 - **GitLab 저장소면**: 같은 버튼이 CI/CD 변수(`CPLANE_TOKEN`·`DEV_DB_URL` 은 가림·보호), 파이프라인 일정 "Control Plane DB"(매일 03:17 한국 시간, `CP_DB_PIPELINE=1`)를 넣고, `.gitlab/control-plane-db.yml`(원본: `docs/db-pipeline-gitlab.yml`)과 `.gitlab-ci.yml` 의 `include` 를 MR 로 올린다. 연결 토큰은 Maintainer 여야 한다. 보호 변수라 기본 브랜치를 보호해 두어야 하고, 가린 덤프는 작업 아티팩트(3일, Developer 이상)로만 남는다. 자체 러너는 변수 `CP_RUNNER` 에 그 러너의 태그를 적는다.
-- 시험용: `docker compose up -d customer-pg copy-pg` — 원본 5433, 빈 사본 5434 (사용자·비밀번호·DB 모두 app).
+- 시험용: `docker compose up -d customer-pg copy-pg` - 원본 5433, 빈 사본 5434 (사용자·비밀번호·DB 모두 app).
 
 ## 9단계: ERD · 마인드맵 · 티켓 타임라인 · 로그 뷰어
 
