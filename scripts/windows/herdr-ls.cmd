@@ -1,5 +1,5 @@
 @echo off
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 if not exist logs mkdir logs
 set HC=%LOCALAPPDATA%\Programs\herdr-core\hc.exe
 "%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe" ls > logs\herdr-ls.json 2>&1

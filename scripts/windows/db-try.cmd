@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 if not exist logs mkdir logs
 echo DB 사본 시험을 시작합니다. 진행 내용은 logs\db-try.log 에도 저장됩니다. 잠시 기다려 주세요...
 call :main > logs\db-try.log 2>&1

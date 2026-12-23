@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 echo [1/3] 의존성 연결 (pg 드라이버를 @cp/agent에 연결)
 call pnpm install --offline || call pnpm install || goto :err
 echo [2/3] 공통 패키지 빌드

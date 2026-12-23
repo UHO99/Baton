@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 if not exist logs mkdir logs
 echo DB 구조 차이(드리프트) 시험을 시작합니다. 내용은 logs\drift-try.log 에도 저장됩니다.
 set CPL=node apps\cli\bin\baton.js

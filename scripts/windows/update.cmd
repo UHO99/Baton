@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 if not exist logs mkdir logs
 echo 새 기능에 필요한 패키지를 받고 빌드합니다. 내용은 logs\update.log 에도 저장됩니다. 잠시 기다려 주세요...
 call :main > logs\update.log 2>&1

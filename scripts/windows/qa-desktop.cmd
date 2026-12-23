@@ -4,7 +4,7 @@ rem 데스크톱 페르소나 QA: 실제 데스크톱 앱을 띄워 팀장·개�
 rem 기획자 단계에서 이 PC의 Claude Code로 실제 스킬 변환을 몇 번 실행한다. (Claude 계정 사용량이 조금 쓰인다)
 rem 이어서 GitHub 로그인 흐름을 가짜 GitHub 서버로 웹·데스크톱 모두 확인한다. (실제 GitHub 계정 불필요)
 rem 결과: qa-desktop-log.txt, e2e\desktop-qa\ (단계별 화면 + summary.json)
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 where pnpm >nul 2>nul || set "PATH=%LOCALAPPDATA%\control-plane-tools;%PATH%"
 echo 의존성을 확인합니다...
 call pnpm install --frozen-lockfile > qa-desktop-install.txt 2>&1

@@ -11,7 +11,7 @@
 # cmd 파일은 CRLF 유지 (UTF-8, 첫 줄에서 chcp 65001)
 verify-windows.cmd text eol=crlf
 start-desktop.cmd text eol=crlf
-qa-desktop.cmd text eol=crlf
+scripts/windows/qa-desktop.cmd text eol=crlf
 # Baton 키트: 훅은 LF 여야 Windows 에서도 돈다
 .claude/hooks/* text eol=lf
 .githooks/* text eol=lf

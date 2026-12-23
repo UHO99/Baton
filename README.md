@@ -141,7 +141,7 @@ API 테스트는 PGlite(메모리 PostgreSQL)를 써서 Docker 없이도 돌아�
 - `apps/api/src/http/persona.test.ts`: 팀장·개발자·기획자의 흐름과 실수(잘못된 ID, 깨진 JSON, 권한 밖 동작,
   동시 승인, CORS)를 HTTP 레벨에서 재현합니다. `pnpm test`에 포함됩니다.
 - `e2e/tests-desktop/persona-desktop.spec.ts`: 실제 데스크톱(Electron) 앱을 띄워 같은 페르소나 흐름을 따라가고,
-  기획자 단계에서 이 PC의 Claude Code로 실제 스킬 변환을 실행합니다. Windows에서는 `qa-desktop.cmd`를 더블클릭하면
+  기획자 단계에서 이 PC의 Claude Code로 실제 스킬 변환을 실행합니다. Windows에서는 `scripts/windows/qa-desktop.cmd`를 더블클릭하면
   되고, 단계별 화면과 요약이 `e2e/desktop-qa/`에 남습니다. (`QA_SKIP_SKILL=1`이면 스킬 대신 수동 양식 사용)
 - `e2e/tests/persona.spec.ts`: 브라우저에서 팀장 → 개발자 → 기획자 → 팀장 순으로 실제 클릭 흐름을 따라갑니다.
   API(메모리 내장 DB)와 웹을 E2E 전용 포트(4100/5174)로 알아서 띄우므로 Docker도, 개발 서버도 필요 없습니다.
@@ -341,7 +341,7 @@ GitHub App 없이도 됩니다. Bitbucket Cloud 만 다루고, 사내 설치판(
 - **배포** 탭: 최근 배포(대상·상태·커밋)와 각 배포로 처음 나간 티켓.
 - 머지 커밋은 PR 머지 웹훅에서 받습니다. 그래서 웹훅이 켜진 뒤 머지된 PR부터 묶입니다.
 - 토큰은 봉투 암호화로 저장하고 다시 보여 주지 않습니다. 마스터 키: `CP_MASTER_KEY`(base64 32바이트) 또는 처음 실행 때 만든 `apps/api/.data/master.key`. **이 파일을 잃으면 저장한 토큰을 다시 넣어야 합니다.**
-- 실제 플랫폼 없이 시험: `fake-deploy.cmd`(가짜 배포 서버, 4397) → 설정에서 플랫폼 "가짜 서버"로 연결 →
+- 실제 플랫폼 없이 시험: `scripts/windows/fake-deploy.cmd`(가짜 배포 서버, 4397) → 설정에서 플랫폼 "가짜 서버"로 연결 →
   `curl -X POST localhost:4397/_mock/deploy -H "content-type: application/json" -d "{\"target\":\"web-dev\",\"commitSha\":\"<머지 커밋>\"}"`
   (`"result":"error"`로 실패, `"buildMs":30000`으로 빌드 지연 재현)
 
@@ -409,7 +409,7 @@ baton db drift --project PRJ
 - **마인드맵 탭**: 토픽(계층) → 상위 티켓 → 하위 티켓 → PR·제출. 색은 상태, 담당자는 역할(팀장·개발·기획)로 표시. 노드를 누르면 티켓 상세가 열린다. **2차 편집**: 팀장은 티켓을 토픽이나 다른 상위 티켓 위로 끌어 놓아 토픽·상위 티켓을 바꾼다 (확인 후 반영, 두 단계 규칙·낙관적 잠금 적용, 티켓 이력에 "옮김"으로 남음). 개발자는 자기에게 맡겨진 상위 티켓들 사이에서 하위 티켓만 옮길 수 있고, 기획자는 보기만 한다.
 - **티켓 타임라인**: 티켓 상세의 이력이 기획서 제출 → AI 초안·결정 → 생성 → 하위 티켓 → 브랜치·제출·PR → 배포·배포 승인 → 로그 첨부까지 한 줄기로 묶인다 (묶음: 기획·작업·배포). 티켓 글에 나온 ERD 테이블도 함께 보인다.
 - **로그 탭**: 배포 대상(Vercel·Render·fake)의 로그를 **저장하지 않고** 그때그때 읽어 보여 준다. 이메일·전화번호·카드번호·토큰·JWT·비밀번호·DB 접속 비밀번호는 서버에서 가린 뒤 보낸다 (찾기도 가린 글에서만). dev 로그는 팀장·개발자, 운영(prod) 로그는 팀장만 볼 수 있고, 본 기록은 감사 로그에 남는다(따라가기 새로 고침은 제외). dev 로그는 몇 줄(최대 50)을 골라 티켓에 붙일 수 있고, 다시 가려서 티켓 타임라인에 남는다. 티켓 상세의 배포 줄에 있는 **이후 로그**로 그 배포 시각부터 바로 열 수 있다.
-  - Render: 배포 대상의 "팀 ID" 칸에 Render 워크스페이스 ID(`tea-…`)가 필요하다. Vercel: 최근 배포의 빌드 로그를 읽는다. 둘 다 실제 계정으로는 아직 확인 전(PoC 4)이며, 가짜 배포 서버(`fake-deploy.cmd`)는 배포마다 개인정보가 섞인 시험용 로그를 만든다.
+  - Render: 배포 대상의 "팀 ID" 칸에 Render 워크스페이스 ID(`tea-…`)가 필요하다. Vercel: 최근 배포의 빌드 로그를 읽는다. 둘 다 실제 계정으로는 아직 확인 전(PoC 4)이며, 가짜 배포 서버(`scripts/windows/fake-deploy.cmd`)는 배포마다 개인정보가 섞인 시험용 로그를 만든다.
 
 ## 처음 설정: GitHub App 자동 만들기
 
@@ -550,7 +550,7 @@ Herdr에는 터미널용 **herdr(TUI)** 와 **Herdr 데스크톱 앱(herdr-app)*
 TUI는 위의 `plugins/herdr`(herdr-plugin.toml)를, 데스크톱 앱은 이 mod(`~/.config/herdr-app/mods/baton`)를 씁니다.
 
 ```bash
-herdr-setup.cmd                          # Windows: CLI 빌드 → mod 설치 → herdr-app check
+scripts\windows\herdr-setup.cmd         # Windows: CLI 빌드 → mod 설치 → herdr-app check
 # 또는
 pnpm --filter "@cp/cli..." build && node plugins/herdr-app/install.mjs
 ```
@@ -560,4 +560,4 @@ pnpm --filter "@cp/cli..." build && node plugins/herdr-app/install.mjs
 - 로그인이 안 되어 있으면 mod 안에서 서버 주소(개발 모드면 아이디)를 넣고 로그인합니다.
 - `baton` 위치·서버 주소는 `mods/baton/config.json` (`install.mjs`가 이 저장소 기준으로 만듭니다).
 - 작업 시작에는 draft 브랜치가 필요합니다. 개발 모드 서버에는 GitHub 저장소가 없으므로 목록·상세·로그인까지만 확인되고, 실제 작업 시작은 GitHub 모드에서 됩니다.
-- **데모(가짜 GitHub)**: `herdr-demo.cmd` 를 실행하면 GitHub 모드 서버(:4320)와 가짜 GitHub, 웹(:5176)이 뜨고, 기획자에게 draft 브랜치가 있는 티켓 2개가 맡겨집니다. 이 동안 Herdr mod는 데모 서버를 보고(창 머리에 "데모 서버" 표시), Ctrl+C로 끝내면 원래 설정으로 돌아갑니다. 데모의 로그인·작업 폴더는 `.demo/` 에 따로 둡니다.
+- **데모(가짜 GitHub)**: `scripts/windows/herdr-demo.cmd` 를 실행하면 GitHub 모드 서버(:4320)와 가짜 GitHub, 웹(:5176)이 뜨고, 기획자에게 draft 브랜치가 있는 티켓 2개가 맡겨집니다. 이 동안 Herdr mod는 데모 서버를 보고(창 머리에 "데모 서버" 표시), Ctrl+C로 끝내면 원래 설정으로 돌아갑니다. 데모의 로그인·작업 폴더는 `.demo/` 에 따로 둡니다.
