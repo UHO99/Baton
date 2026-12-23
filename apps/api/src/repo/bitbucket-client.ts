@@ -100,7 +100,7 @@ export class BitbucketClient {
         headers: {
           authorization: this.auth(),
           accept: init.accept ?? "application/json",
-          "user-agent": "control-plane",
+          "user-agent": "baton",
           ...(init.json !== undefined ? { "content-type": "application/json" } : init.type ? { "content-type": init.type } : {}),
         },
         body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
@@ -348,7 +348,7 @@ export class BitbucketClient {
   // ───────────── 웹훅 ─────────────
 
   createHook(ws: string, slug: string, url: string, secret: string, events: readonly string[]) {
-    return this.req<{ uuid: string }>("POST", `${this.r(ws, slug)}/hooks`, { description: "Control Plane", url, active: true, secret, events });
+    return this.req<{ uuid: string }>("POST", `${this.r(ws, slug)}/hooks`, { description: "Baton", url, active: true, secret, events });
   }
 
   async deleteHook(ws: string, slug: string, uuid: string) {

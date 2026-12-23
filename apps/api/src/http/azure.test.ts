@@ -195,10 +195,10 @@ describe("기본 브랜치 보호 (브랜치 정책)", () => {
   });
 
   it("승인 0명이면 병합 방식 정책으로 PR 만 받게 하고, 예전 정책은 지운다. azure-pipelines.yml 이 있으면 파이프라인을 등록해 PR 검사로 건다", async () => {
-    await push("main", { "azure-pipelines.yml": "# Control Plane 키트\ntrigger: none\n" });
+    await push("main", { "azure-pipelines.yml": "# Baton 키트\ntrigger: none\n" });
     const r = await protect({ approvals: 0, bypass: NO });
     expect(r.json).toMatchObject({ created: false, note: null });
-    expect(az.state.pipelines).toEqual([expect.objectContaining({ name: "shop - Control Plane 검사", folder: "\\Control Plane", path: "/azure-pipelines.yml", repoId: shop().id })]);
+    expect(az.state.pipelines).toEqual([expect.objectContaining({ name: "shop - Baton 검사", folder: "\\Baton", path: "/azure-pipelines.yml", repoId: shop().id })]);
     expect(az.state.policies.map((p) => p.type.id).sort()).toEqual(["0609b952-1397-4640-95ec-e00a01b2c241", "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab"]);
     expect(az.state.policies.find((p) => p.settings.buildDefinitionId)!.settings).toMatchObject({ buildDefinitionId: az.state.pipelines[0]!.id, queueOnSourceUpdateOnly: true });
     // 다시 걸어도 파이프라인은 하나
@@ -415,19 +415,19 @@ describe("clone · 키트 · 끊기", () => {
     expect(step(a, "workflow")).toMatchObject({ ok: true, detail: expect.stringMatching(/^PR #\d+을 열었습니다/) });
     expect(step(a, "pipeline").detail).toContain("머지한 뒤");
     expect(step(a, "dev_db_url").detail).toContain("다시 넣어");
-    expect(az.state.pipelines.some((p) => p.name === "shop - Control Plane DB")).toBe(false);
+    expect(az.state.pipelines.some((p) => p.name === "shop - Baton DB")).toBe(false);
     expect(await ciTokens()).toHaveLength(0);
     const pr = shop().pulls.find((x) => x.sourceRefName === "refs/heads/control-plane/db-pipeline")!;
     const yml = fileAt("control-plane/db-pipeline", FILE)!;
     expect(yml).toContain('  - cron: "17 18 * * *"');
     expect(yml).toContain("    always: true");
     expect(yml).toContain("pool:\n  vmImage: ubuntu-latest\n");
-    expect(yml).toContain("CPLANE_PROJECT : 프로젝트 키 (PRJ)");
+    expect(yml).toContain("BATON_PROJECT : 프로젝트 키 (PRJ)");
     expect(yml).toMatch(/branches:\n {4}include:\n {6}- main\n/);
     expect(yml).toContain("          DEV_DB_URL: $(DEV_DB_URL)");
     expect(yml).not.toContain("__");
 
-    // 2) 머지한 뒤 다시: 파이프라인을 \Control Plane 에 등록하고 변수·비밀 변수를 넣는다
+    // 2) 머지한 뒤 다시: 파이프라인을 \Baton 에 등록하고 변수·비밀 변수를 넣는다
     await fetch(`${az.url}/_mock/complete`, { method: "POST", body: JSON.stringify({ id: pr.pullRequestId }) });
     const mid = await status();
     expect(mid).toMatchObject({ workflow: "installed", pipeline: null });
@@ -435,44 +435,44 @@ describe("clone · 키트 · 끊기", () => {
     const b = await install({ devDbUrl: DEV_DB });
     expect(b.ok).toBe(true);
     expect(step(b, "pipeline").detail).toContain("등록했습니다");
-    const pl = az.state.pipelines.find((p) => p.name === "shop - Control Plane DB")!;
-    expect(pl).toMatchObject({ folder: "\\Control Plane", path: `/${FILE}` });
+    const pl = az.state.pipelines.find((p) => p.name === "shop - Baton DB")!;
+    expect(pl).toMatchObject({ folder: "\\Baton", path: `/${FILE}` });
     expect(pl.variables).toMatchObject({
-      CPLANE_API_URL: { value: "https://cp.example.test", isSecret: false },
-      CPLANE_PROJECT: { value: "PRJ" },
+      BATON_API_URL: { value: "https://cp.example.test", isSecret: false },
+      BATON_PROJECT: { value: "PRJ" },
       DEV_DB_URL: { value: DEV_DB, isSecret: true },
-      CPLANE_TOKEN: { isSecret: true },
+      BATON_TOKEN: { isSecret: true },
     });
     expect(pl.variables.CP_RUNNER).toBeUndefined();
     expect(await ciTokens()).toHaveLength(1);
-    const token1 = pl.variables.CPLANE_TOKEN!.value;
+    const token1 = pl.variables.BATON_TOKEN!.value;
 
     // 3) 주소 없이 다시: 비밀 변수는 그대로 (secretsSource 로 옛 값을 지킨다), 토큰도 그대로
     const c = await install({});
     expect(step(c, "ci_token").detail).toContain("이미 있습니다");
     expect(pl.variables.DEV_DB_URL!.value).toBe(DEV_DB);
-    expect(pl.variables.CPLANE_TOKEN!.value).toBe(token1);
+    expect(pl.variables.BATON_TOKEN!.value).toBe(token1);
     const s = await status();
     expect(s).toMatchObject({
       workflow: "installed",
-      pipeline: { id: pl.id, name: "shop - Control Plane DB", url: `${az.org}/Shop%20App/_build?definitionId=${pl.id}` },
-      variables: { CPLANE_API_URL: "https://cp.example.test", CPLANE_PROJECT: "PRJ" },
+      pipeline: { id: pl.id, name: "shop - Baton DB", url: `${az.org}/Shop%20App/_build?definitionId=${pl.id}` },
+      variables: { BATON_API_URL: "https://cp.example.test", BATON_PROJECT: "PRJ" },
       schedule: { cron: "17 18 * * *", active: true },
       runner: "",
       problems: [],
     });
-    expect(s.secrets.sort()).toEqual(["CPLANE_TOKEN", "DEV_DB_URL"]);
+    expect(s.secrets.sort()).toEqual(["BATON_TOKEN", "DEV_DB_URL"]);
 
     // 4) 자체 에이전트 풀로 바꾸면 파일 PR 이 다시 열리고, 토큰을 새로 만들면 예전 것은 폐기
     const d = await install({ runner: "dev-db", rotateToken: true });
     expect(step(d, "workflow").detail).toMatch(/^PR #\d+/);
     expect(fileAt("control-plane/db-pipeline", FILE)).toContain("pool:\n  name: dev-db\n");
     expect(pl.variables.CP_RUNNER).toMatchObject({ value: "dev-db" });
-    expect(pl.variables.CPLANE_TOKEN!.value).not.toBe(token1);
+    expect(pl.variables.BATON_TOKEN!.value).not.toBe(token1);
     expect(await ciTokens()).toHaveLength(1);
     expect((await status())).toMatchObject({ workflow: "outdated", runner: "dev-db" });
 
-    // dev DB 주소는 응답·감사 로그·Control Plane DB 어디에도 없다
+    // dev DB 주소는 응답·감사 로그·Baton DB 어디에도 없다
     const dump = JSON.stringify([a, b, c, d, s, await db.select().from(schema.auditLogs), await db.select().from(schema.azureLinks)]);
     expect(dump).not.toContain("AzSecretPw");
     expect(dump).not.toContain(token1!);

@@ -51,7 +51,7 @@ export class JiraClient {
         headers: {
           authorization: `Basic ${Buffer.from(`${this.email}:${this.token}`).toString("base64")}`,
           accept: "application/json",
-          "user-agent": "control-plane",
+          "user-agent": "baton",
         },
         redirect: "manual",
       });

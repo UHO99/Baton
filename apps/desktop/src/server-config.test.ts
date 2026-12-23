@@ -62,7 +62,7 @@ describe("서버 주소", () => {
     expect(await resolveServer({ api: "h:4310", web: "http://h:8080/" }, f)).toEqual({ ok: true, api: "http://h:4310", web: "http://h:8080" });
   });
 
-  it("못 붙거나 Control Plane API 가 아니면 이유를 알려 준다", async () => {
+  it("못 붙거나 Baton API 가 아니면 이유를 알려 준다", async () => {
     const f = fake({
       "http://down:1/auth/config": "down",
       "http://web:5173/auth/config": { status: 404 },
@@ -72,7 +72,7 @@ describe("서버 주소", () => {
     expect(await resolveServer({ api: "" }, f)).toMatchObject({ ok: false, message: expect.stringContaining("http://") });
     expect(await resolveServer({ api: "down:1" }, f)).toMatchObject({ ok: false, message: expect.stringContaining("연결할 수 없습니다") });
     expect(await resolveServer({ api: "web:5173" }, f)).toMatchObject({ ok: false, message: expect.stringContaining("API 주소를 넣었는지") });
-    expect(await resolveServer({ api: "other:80" }, f)).toMatchObject({ ok: false, message: expect.stringContaining("Control Plane API 가 아닙니다") });
+    expect(await resolveServer({ api: "other:80" }, f)).toMatchObject({ ok: false, message: expect.stringContaining("Baton API 가 아닙니다") });
     // 웹 주소를 알려 주지 않는 예전 서버: 웹 주소를 넣으라고 한다
     expect(await resolveServer({ api: "old:4310" }, f)).toMatchObject({ ok: false, message: expect.stringContaining("웹 화면 주소도") });
     expect(await resolveServer({ api: "old:4310", web: "old:5173" }, f)).toMatchObject({ ok: true, web: "http://old:5173" });

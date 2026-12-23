@@ -1,5 +1,5 @@
 /**
- * cplane kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab|azure|bitbucket] [--dry-run] [--json]
+ * baton kit [폴더] [--only claude,githooks,ci,pr] [--host github|gitlab|azure|bitbucket] [--dry-run] [--json]
  * 공통 Claude Code 키트(규칙·스킬·에이전트·훅, push 전 검사, CI, PR 틀)를 프로젝트 폴더에 넣는다.
  * 이미 있는 settings.json·CLAUDE.md·.gitattributes 는 합치고, kit.json·다른 ci.yml·CODEOWNERS 는 건드리지 않는다.
  */

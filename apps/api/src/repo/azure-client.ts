@@ -109,7 +109,7 @@ export class AzureClient {
         headers: {
           authorization: `Basic ${Buffer.from(`:${this.token}`).toString("base64")}`,
           accept,
-          "user-agent": "control-plane",
+          "user-agent": "baton",
           // 로그인 화면으로 돌려보내지 말고 401 을 달라
           "x-tfs-fedauthredirect": "Suppress",
           ...(body !== undefined ? { "content-type": "application/json" } : {}),

@@ -12,7 +12,7 @@ import type { Db } from "../db/client.js";
 import { azureLinks, bitbucketLinks, gitlabLinks, repoLinks, tickets, webhookDeliveries } from "../db/schema.js";
 import { open, seal } from "../deploy/secrets.js";
 import { HostError } from "../repo/errors.js";
-import { GitlabClient, GitlabError, normalizeBaseUrl } from "../repo/gitlab-client.js";
+import { GitlabClient, GitlabError, isOurApprovalRule, normalizeBaseUrl } from "../repo/gitlab-client.js";
 import { gitlabClientOf } from "../repo/host.js";
 import { type Actor, require } from "./access.js";
 import { conflict, DomainError, invalid, notFound } from "./errors.js";
@@ -179,7 +179,7 @@ export class GitlabService {
       if (!b) return null;
       const rules = await gl.approvalsRequired(l.glProjectId).catch(() => []);
       return {
-        approvals: rules.find((r) => r.name === "Control Plane")?.approvals_required ?? 0,
+        approvals: rules.find((r) => isOurApprovalRule(r.name))?.approvals_required ?? 0,
         bypass: { admins: b.push_access_levels.some((a) => a.access_level >= 40), actions: false, deployKeys: false, users: [] },
       };
     } catch (e) {

@@ -233,7 +233,7 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
   const [rotate, setRotate] = useState(false);
   useEffect(() => {
     if (!st.data) return;
-    setApiUrl((u) => u || st.data.variables?.CPLANE_API_URL || API_BASE);
+    setApiUrl((u) => u || st.data.variables?.BATON_API_URL || API_BASE);
     setRunner(st.data.runner ?? st.data.variables?.CP_RUNNER ?? "");
   }, [st.data]);
   const install = useMutation({
@@ -259,27 +259,27 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
       <h3>매일 자동으로: DB 파이프라인 설치</h3>
       {bitbucket ? (
         <p className="hint">
-          버튼 한 번으로 연결된 Bitbucket 저장소에 저장소 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>)와 Secured 변수(<code>CPLANE_TOKEN</code>·
+          버튼 한 번으로 연결된 Bitbucket 저장소에 저장소 변수(<code>BATON_API_URL</code>·<code>BATON_PROJECT</code>)와 Secured 변수(<code>BATON_TOKEN</code>·
           <code>DEV_DB_URL</code>)를 넣고, <code>bitbucket-pipelines.yml</code> 에 DB 파이프라인(마이그레이션 변경 때 실행)을 넣는 PR을 올립니다. PR을 머지한 뒤{" "}
-          <strong>한 번 더 설치</strong>를 누르면 Pipelines 를 켜고 매일 03:17 일정을 만듭니다. dev DB 주소는 Bitbucket Secured 변수로만 보내고 Control Plane에는 저장하지 않습니다.
+          <strong>한 번 더 설치</strong>를 누르면 Pipelines 를 켜고 매일 03:17 일정을 만듭니다. dev DB 주소는 Bitbucket Secured 변수로만 보내고 Baton에는 저장하지 않습니다.
         </p>
       ) : azure ? (
         <p className="hint">
           버튼 한 번으로 연결된 Azure DevOps 저장소에 파이프라인 파일(매일 03:17·마이그레이션 변경 때 실행)을 PR로 올립니다. PR을 머지한 뒤 <strong>한 번 더 설치</strong>를 누르면
-          파이프라인을 등록하고 그 파이프라인의 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>)와 비밀 변수(<code>CPLANE_TOKEN</code>·<code>DEV_DB_URL</code>)를
-          넣습니다. dev DB 주소는 Azure DevOps 비밀 변수로만 보내고 Control Plane에는 저장하지 않습니다.
+          파이프라인을 등록하고 그 파이프라인의 변수(<code>BATON_API_URL</code>·<code>BATON_PROJECT</code>)와 비밀 변수(<code>BATON_TOKEN</code>·<code>DEV_DB_URL</code>)를
+          넣습니다. dev DB 주소는 Azure DevOps 비밀 변수로만 보내고 Baton에는 저장하지 않습니다.
         </p>
       ) : gitlab ? (
         <p className="hint">
-          버튼 한 번으로 연결된 GitLab 프로젝트에 CI/CD 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>), 가림·보호 변수(<code>CPLANE_TOKEN</code>·
+          버튼 한 번으로 연결된 GitLab 프로젝트에 CI/CD 변수(<code>BATON_API_URL</code>·<code>BATON_PROJECT</code>), 가림·보호 변수(<code>BATON_TOKEN</code>·
           <code>DEV_DB_URL</code>), 매일 03:17 파이프라인 일정을 넣고 파이프라인 파일을 MR로 올립니다. MR을 머지하면 매일 dev DB 구조가 올라오고 가린 덤프가 그 프로젝트에만
-          남습니다. dev DB 주소는 GitLab 변수로만 보내고 Control Plane에는 저장하지 않습니다.
+          남습니다. dev DB 주소는 GitLab 변수로만 보내고 Baton에는 저장하지 않습니다.
         </p>
       ) : (
         <p className="hint">
-          버튼 한 번으로 연결된 저장소에 Actions 변수(<code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>), 비밀(<code>CPLANE_TOKEN</code>·<code>DEV_DB_URL</code>)을 넣고
+          버튼 한 번으로 연결된 저장소에 Actions 변수(<code>BATON_API_URL</code>·<code>BATON_PROJECT</code>), 비밀(<code>BATON_TOKEN</code>·<code>DEV_DB_URL</code>)을 넣고
           워크플로 파일을 PR로 올립니다. PR을 머지하면 매일 dev DB 구조가 올라오고 가린 덤프가 그 저장소에만 남습니다. dev DB 주소는 저장소 공개 키로 봉인해 GitHub에만
-          보내고, Control Plane에는 저장하지 않습니다.
+          보내고, Baton에는 저장하지 않습니다.
         </p>
       )}
       {st.isError && <p className="error">{(st.error as Error).message}</p>}
@@ -315,12 +315,12 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
               {s.schedule ? `${s.schedule.cron} (${s.schedule.timezone})${s.schedule.active ? "" : " · 꺼짐"}${s.schedule.nextRunAt ? ` · 다음 ${new Date(s.schedule.nextRunAt).toLocaleString()}` : ""}` : "없음"}
             </li>
           )}
-          <li className={s.variables?.CPLANE_API_URL && s.variables?.CPLANE_PROJECT ? "ok" : ""}>
-            변수: {s.variables ? (s.variables.CPLANE_API_URL ? `${s.variables.CPLANE_API_URL} · ${s.variables.CPLANE_PROJECT ?? "?"}` : "없음") : "확인 못함"}
+          <li className={s.variables?.BATON_API_URL && s.variables?.BATON_PROJECT ? "ok" : ""}>
+            변수: {s.variables ? (s.variables.BATON_API_URL ? `${s.variables.BATON_API_URL} · ${s.variables.BATON_PROJECT ?? "?"}` : "없음") : "확인 못함"}
             {s.variables?.CP_RUNNER ? ` · ${azure ? "에이전트 풀" : "러너"} ${s.variables.CP_RUNNER}` : bitbucket && s.runner ? ` · 러너 ${s.runner}` : ""}
           </li>
-          <li className={s.secrets?.includes("CPLANE_TOKEN") ? "ok" : ""}>
-            CI 토큰: {!s.secrets ? "확인 못함" : s.secrets.includes("CPLANE_TOKEN") ? "있음" : "없음"}
+          <li className={s.secrets?.includes("BATON_TOKEN") ? "ok" : ""}>
+            CI 토큰: {!s.secrets ? "확인 못함" : s.secrets.includes("BATON_TOKEN") ? "있음" : "없음"}
             {s.ciToken ? ` (만료 ${new Date(s.ciToken.expiresAt).toLocaleDateString()}${s.ciToken.lastUsedAt ? `, 마지막 사용 ${when(s.ciToken.lastUsedAt)}` : ", 아직 안 씀"})` : ""}
           </li>
           <li className={hasDb ? "ok" : ""}>dev DB 주소: {!s.secrets ? "확인 못함" : hasDb ? "있음 (값은 볼 수 없음)" : "없음 - 아래에 넣어 주세요"}</li>
@@ -341,10 +341,10 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
       >
         <div className="form-rows">
           <label className="lbl" htmlFor="pl-api">
-            Control Plane 주소<small>{runnerName}에서 닿는 주소</small>
+            Baton 주소<small>{runnerName}에서 닿는 주소</small>
           </label>
           <div className="ctl">
-            <input id="pl-api" aria-label="Control Plane 주소" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://cp.example.com" />
+            <input id="pl-api" aria-label="Baton 주소" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://cp.example.com" />
           </div>
           <label className="lbl" htmlFor="pl-db">
             dev DB 주소<small>{gitlab ? "GitLab 가림·보호 변수로만 보냄" : azure ? "Azure DevOps 비밀 변수로만 보냄" : bitbucket ? "Bitbucket Secured 변수로만 보냄" : "GitHub에만 봉인해 보냄"} · 저장 안 함</small>
@@ -433,19 +433,19 @@ function PipelineCard({ project, me }: { project: Project; me: Member }) {
 function HowTo({ project, me }: { project: Project; me: Member }) {
   const lead = can(me.role, "db.rules.manage");
   const cmds = [
-    lead && `# 팀 dev DB 구조 올리기 (구조만, 데이터 없음)\ncplane db snapshot --url postgres://…@localhost:5433/app --project ${project.key} --source dev --label customer-pg`,
-    `# 가린 사본을 내 PC DB에 만들고 사본 구조를 올리기\ncplane db copy --from postgres://…@localhost:5433/app --to postgres://…@localhost:5434/app --clean --project ${project.key}`,
-    `# 파일로 덤프만 / 파일을 사본에 넣기\ncplane db dump --from postgres://…@localhost:5433/app --out dev-copy.sql --project ${project.key}\ncplane db restore --to postgres://…@localhost:5434/app dev-copy.sql --clean`,
-    `# MySQL·MariaDB 도 같은 명령 (주소만 mysql://). 사본 계정에 CREATE·DROP DATABASE 권한이 필요합니다\ncplane db copy --from mysql://…@localhost:3306/app --to mysql://…@localhost:3307/app --clean --project ${project.key}`,
-    `# SQL Server 도 같은 명령 (주소만 mssql://). 사본 계정에 표를 만들고 지울 권한이 필요합니다. 이 PC 밖 서버의 자체 서명 인증서는 ?trustServerCertificate=true\ncplane db copy --from mssql://…@localhost:1433/app --to mssql://…@localhost:1434/app --clean --project ${project.key}`,
-    `# SQLite 는 파일 경로로 (원본은 읽기 전용으로 엽니다)\ncplane db copy --from sqlite:./data/dev.db --to sqlite:./data/copy.db --clean --project ${project.key}`,
-    `# 드리프트를 터미널에서\ncplane db drift --project ${project.key}`,
+    lead && `# 팀 dev DB 구조 올리기 (구조만, 데이터 없음)\nbaton db snapshot --url postgres://…@localhost:5433/app --project ${project.key} --source dev --label customer-pg`,
+    `# 가린 사본을 내 PC DB에 만들고 사본 구조를 올리기\nbaton db copy --from postgres://…@localhost:5433/app --to postgres://…@localhost:5434/app --clean --project ${project.key}`,
+    `# 파일로 덤프만 / 파일을 사본에 넣기\nbaton db dump --from postgres://…@localhost:5433/app --out dev-copy.sql --project ${project.key}\nbaton db restore --to postgres://…@localhost:5434/app dev-copy.sql --clean`,
+    `# MySQL·MariaDB 도 같은 명령 (주소만 mysql://). 사본 계정에 CREATE·DROP DATABASE 권한이 필요합니다\nbaton db copy --from mysql://…@localhost:3306/app --to mysql://…@localhost:3307/app --clean --project ${project.key}`,
+    `# SQL Server 도 같은 명령 (주소만 mssql://). 사본 계정에 표를 만들고 지울 권한이 필요합니다. 이 PC 밖 서버의 자체 서명 인증서는 ?trustServerCertificate=true\nbaton db copy --from mssql://…@localhost:1433/app --to mssql://…@localhost:1434/app --clean --project ${project.key}`,
+    `# SQLite 는 파일 경로로 (원본은 읽기 전용으로 엽니다)\nbaton db copy --from sqlite:./data/dev.db --to sqlite:./data/copy.db --clean --project ${project.key}`,
+    `# 드리프트를 터미널에서\nbaton db drift --project ${project.key}`,
   ].filter(Boolean);
   return (
     <section className="card" aria-label="사용 방법">
       <h3>사용 방법</h3>
       <p className="hint">
-        덤프·복원은 내 PC의 cplane이 직접 DB에 접속해 합니다. 데이터와 접속 주소·비밀번호는 서버로 가지 않습니다. 사본은 기본적으로 이 PC(localhost)의 DB에만 넣습니다.
+        덤프·복원은 내 PC의 baton이 직접 DB에 접속해 합니다. 데이터와 접속 주소·비밀번호는 서버로 가지 않습니다. 사본은 기본적으로 이 PC(localhost)의 DB에만 넣습니다.
       </p>
       <pre className="cmd">{cmds.join("\n\n")}</pre>
       {lead && (
@@ -453,7 +453,7 @@ function HowTo({ project, me }: { project: Project; me: Member }) {
           <h4>직접 넣기 (원클릭 설치 대신)</h4>
           <p className="hint">
             dev DB 구조를 매일·마이그레이션 머지 때마다 올리고, 가린 덤프를 그 저장소의 Actions 아티팩트(3일)로만 남깁니다. 워크플로 파일을 저장소의{" "}
-            <code>.github/workflows/</code>에 넣고, 파일 맨 위 설명대로 변수 <code>CPLANE_API_URL</code>·<code>CPLANE_PROJECT</code>와 비밀 <code>CPLANE_TOKEN</code>·
+            <code>.github/workflows/</code>에 넣고, 파일 맨 위 설명대로 변수 <code>BATON_API_URL</code>·<code>BATON_PROJECT</code>와 비밀 <code>BATON_TOKEN</code>·
             <code>DEV_DB_URL</code>을 등록하세요. 러너가 dev DB와 이 서버에 닿아야 합니다.
           </p>
           <p>
@@ -465,8 +465,8 @@ function HowTo({ project, me }: { project: Project; me: Member }) {
               GitLab 판 (.gitlab/control-plane-db.yml 로 넣고 .gitlab-ci.yml 에서 include)
             </a>{" "}
             ·{" "}
-            <a href={`${API_BASE}/tools/cplane.cjs`} download="cplane.cjs">
-              cplane 한 파일 (cplane.cjs)
+            <a href={`${API_BASE}/tools/baton.cjs`} download="baton.cjs">
+              baton 한 파일 (baton.cjs)
             </a>
           </p>
         </>

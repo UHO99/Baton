@@ -32,7 +32,7 @@ export async function connect(url: string, opts: { readOnly?: boolean } = {}): P
     };
   }
   if (!/^postgres(ql)?:\/\//.test(url)) throw new Error("postgres:// · mysql:// · mssql://사용자:비밀번호@호스트:포트/DB, 또는 sqlite:파일경로 형식의 주소가 필요합니다");
-  const c = new pg.Client({ connectionString: url, application_name: "control-plane-agent" });
+  const c = new pg.Client({ connectionString: url, application_name: "baton-agent" });
   await c.connect();
   return { query: (t, p) => c.query(t, p as unknown[]), close: () => c.end() };
 }

@@ -7,11 +7,11 @@
  * 페이지 본문 = 설명 · 완료 조건(체크 목록) · 하위 티켓 · 제출 · 기록(최근 이력).
  * 같은 내용이면 다시 보내지 않는다(hash). 자동 기록을 켜 두면 1분마다 바뀐 티켓만 보낸다.
  *
- * Notion → Control Plane (1분마다, 보내기 전에 먼저 읽는다)
+ * Notion → Baton (1분마다, 보내기 전에 먼저 읽는다)
  *  - 상태: Notion 에서 바꾼 상태를 받는다. 양쪽이 다 바뀌었으면 나중에 바꾼 쪽. 규칙(할당·진행·리뷰는 담당자 필요)에 어긋나면
- *    받지 않고 Notion 페이지에 이유를 댓글로 남긴 뒤 Control Plane 상태로 되돌린다.
+ *    받지 않고 Notion 페이지에 이유를 댓글로 남긴 뒤 Baton 상태로 되돌린다.
  *  - 새 행: Notion 에서 만든 행을 티켓으로 가져온다 (키 속성 필요). 제목·우선순위·토픽·본문은 Notion 이 갖고,
- *    키·상태·담당자·PR·브랜치만 Control Plane 이 쓴다. 쓰는 도중에 가져오지 않도록 2분 넘게 손대지 않은 행만.
+ *    키·상태·담당자·PR·브랜치만 Baton 이 쓴다. 쓰는 도중에 가져오지 않도록 2분 넘게 손대지 않은 행만.
  *  - 기획서: 기획서 데이터베이스에서 «제출» 상태가 된 페이지를 기획서로 가져온다. 승인되기 전에 고치면 따라 고친다.
  *    승인되면 그 페이지에 만들어진 티켓을 댓글로 알린다.
  *
@@ -62,7 +62,7 @@ const STATUS: Record<string, string> = STATUS_NAME;
 const SETTLE_MS = 3 * 60_000;
 /** 지난번에 읽은 때보다 이만큼 앞부터 다시 읽는다 (분 단위로 잘린 시각, 아직 손대는 중이던 행) */
 const OVERLAP_MS = 5 * 60_000;
-/** Notion 에서 가져온 행에 Control Plane 이 쓰는 칸 (나머지는 Notion 이 주인) */
+/** Notion 에서 가져온 행에 Baton 이 쓰는 칸 (나머지는 Notion 이 주인) */
 const IMPORTED_OWN: readonly string[] = ["key", "status", "assignee", "pr", "branch", "parent"];
 const SUBMIT_ALIASES = ["제출", "제출됨", "검토요청", "리뷰요청", "승인요청", "개발요청", "submitted", "ready", "readyfordev", "readyfordevelopment"];
 const APPROVED_ALIASES = ["승인", "승인됨", "티켓생성", "approved"];
@@ -354,7 +354,7 @@ export class NotionTicketsService {
 
   /** 페이지에 댓글. 통합에 «댓글 쓰기» 권한이 없으면 조용히 넘어간다 */
   private async comment(token: string, pageId: string, text: string) {
-    await this.call(token, "POST", "/v1/comments", { parent: { page_id: pageId }, rich_text: txt(`Control Plane: ${text}`) }).catch(() => undefined);
+    await this.call(token, "POST", "/v1/comments", { parent: { page_id: pageId }, rich_text: txt(`Baton: ${text}`) }).catch(() => undefined);
   }
 
   // ───────────── 연결 ─────────────
@@ -693,7 +693,7 @@ export class NotionTicketsService {
     return { connected: !!c, url: p?.url ?? null, syncedAt: p?.syncedAt?.toISOString() ?? null, error: p?.error ?? null, imported: p ? !p.bodyManaged : false, note: p?.note ?? null };
   }
 
-  // ───────────── Notion → Control Plane ─────────────
+  // ───────────── Notion → Baton ─────────────
 
   /** 가져온 티켓·기획서를 만든 사람: 연결한 팀장 (없으면 프로젝트의 아무 팀장) */
   private async owner(c: Sync): Promise<Actor> {
@@ -803,7 +803,7 @@ export class NotionTicketsService {
 
   /**
    * 이어진 페이지의 상태를 본다. 우리가 마지막으로 알던 Notion 상태와 다르면 Notion 에서 바꾼 것.
-   * 그 사이 Control Plane 에서도 바뀌었으면 나중에 바꾼 쪽을 따른다 (Notion 의 시각은 분 단위라 같은 분이면 Notion).
+   * 그 사이 Baton 에서도 바뀌었으면 나중에 바꾼 쪽을 따른다 (Notion 의 시각은 분 단위라 같은 분이면 Notion).
    */
   private async pullStatus(c: Sync, token: string, page: NPage, link: Link, out: PullResult) {
     if (!c.mapping.status) return;
@@ -818,7 +818,7 @@ export class NotionTicketsService {
     if (ns === t.status) return setLink({ notionStatus: ns, note: null });
     if (link.notionStatus === null || t.status !== link.notionStatus) {
       const cpAt = await this.tickets.lastStatusChange(t.id);
-      // Control Plane 쪽이 나중: 다음 보내기 때 Notion 을 고친다
+      // Baton 쪽이 나중: 다음 보내기 때 Notion 을 고친다
       if (cpAt && cpAt.getTime() >= Date.parse(page.last_edited_time) + 60_000) return setLink({ hash: null });
     }
     const r = await this.tickets.setStatusFromOutside(c.projectId, t.id, ns, "notion");
@@ -855,11 +855,11 @@ export class NotionTicketsService {
     let note: string | null = null;
     if (ns === "assigned" || ns === "in_progress" || ns === "review") {
       if (assignee) await this.tickets.assignFromOutside(c.projectId, t.id, assignee.id, ns, "notion");
-      else note = "담당자를 Control Plane 멤버 이름으로 찾지 못해 백로그로 가져왔습니다";
+      else note = "담당자를 Baton 멤버 이름으로 찾지 못해 백로그로 가져왔습니다";
     } else if (ns === "done" || ns === "on_hold" || ns === "cancelled") await this.tickets.setStatusFromOutside(c.projectId, t.id, ns, "notion");
     // 연결을 먼저 남긴다: 키를 Notion 에 쓰기 전에 실패해도 두 번 가져오지 않는다
     await this.db.insert(ticketNotionPages).values({ ticketId: t.id, projectId: c.projectId, pageId: page.id, url: page.url ?? null, notionStatus: ns, bodyManaged: false, note });
-    await this.comment(token, page.id, `티켓 ${t.key} 로 가져왔습니다.${note ? ` ${note}.` : ""} 키·상태·담당자·PR 은 Control Plane 이 적습니다.`);
+    await this.comment(token, page.id, `티켓 ${t.key} 로 가져왔습니다.${note ? ` ${note}.` : ""} 키·상태·담당자·PR 은 Baton 이 적습니다.`);
     return true;
   }
 
@@ -918,7 +918,7 @@ export class NotionTicketsService {
         throw e;
       });
     if (!created) return false;
-    await this.comment(token, page.id, "기획서로 가져왔습니다. AI 초안과 팀장 승인을 거쳐 티켓이 만들어집니다. 승인 전에 이 페이지를 고치면 Control Plane 기획서도 따라 고쳐집니다.");
+    await this.comment(token, page.id, "기획서로 가져왔습니다. AI 초안과 팀장 승인을 거쳐 티켓이 만들어집니다. 승인 전에 이 페이지를 고치면 Baton 기획서도 따라 고쳐집니다.");
     return true;
   }
 

@@ -7,7 +7,7 @@ import { HostError } from "../repo/errors.js";
 import { createHmac, createSign, timingSafeEqual } from "node:crypto";
 import type { GithubAppConfig } from "./config.js";
 
-/** Control Plane 이 만드는 보호 규칙 이름 (다시 연결해도 이 이름으로 찾아 하나만 둔다) */
+/** Baton 이 만드는 보호 규칙 이름 (다시 연결해도 이 이름으로 찾아 하나만 둔다) */
 export const OUR_RULESET = "control-plane: 기본 브랜치 보호";
 
 export class GithubError extends HostError {
@@ -70,7 +70,7 @@ export class GithubAppClient {
         authorization: `Bearer ${auth}`,
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
-        "user-agent": "control-plane",
+        "user-agent": "baton",
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,

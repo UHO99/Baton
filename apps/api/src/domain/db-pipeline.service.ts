@@ -1,37 +1,37 @@
 /**
  * DB 파이프라인 원클릭 설치: 팀장이 버튼 한 번으로 고객 저장소에
- *   1) Actions 변수 CPLANE_API_URL · CPLANE_PROJECT · (선택) CP_RUNNER
- *   2) Actions 비밀 CPLANE_TOKEN (팀장 계정의 CI 전용 토큰을 새로 만들어 넣는다. 예전 자동 토큰은 폐기)
+ *   1) Actions 변수 BATON_API_URL · BATON_PROJECT · (선택) CP_RUNNER
+ *   2) Actions 비밀 BATON_TOKEN (팀장 계정의 CI 전용 토큰을 새로 만들어 넣는다. 예전 자동 토큰은 폐기)
  *      · (넣었으면) DEV_DB_URL — 화면에서 받은 값을 저장하지 않고 저장소 공개 키로 봉인해 GitHub에만 보낸다
  *   3) 워크플로 파일 .github/workflows/control-plane-db.yml 을 새 브랜치에 넣고 PR을 연다
  *      (기본 브랜치는 보호 규칙상 PR·승인을 거쳐야 하므로 직접 넣지 않는다. 팀장이 PR을 머지하면 끝)
  * 를 넣는다. GitHub App에 권한이 모자라면 무엇을 켜야 하는지 알려 준다.
  *
  * GitLab 저장소면 (액세스 토큰으로):
- *   1) CI/CD 변수 CPLANE_API_URL · CPLANE_PROJECT · (선택) CP_RUNNER(러너 태그)
- *   2) 가림·보호 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
- *   3) 파이프라인 일정 "Control Plane DB" (매일 03:17 한국 시간, CP_DB_PIPELINE=1)
+ *   1) CI/CD 변수 BATON_API_URL · BATON_PROJECT · (선택) CP_RUNNER(러너 태그)
+ *   2) 가림·보호 변수 BATON_TOKEN · (넣었으면) DEV_DB_URL
+ *   3) 파이프라인 일정 "Baton DB" (매일 03:17 한국 시간, CP_DB_PIPELINE=1)
  *   4) .gitlab/control-plane-db.yml 과 .gitlab-ci.yml 의 include 를 새 브랜치에 넣고 MR
  *
  * Azure DevOps 저장소면 (PAT 로):
  *   1) .azuredevops/control-plane-db.yml (일정·마이그레이션 push 트리거·에이전트 풀이 든 파일) 을 새 브랜치에 넣고 PR
- *   2) 그 파일이 기본 브랜치에 들어오면 "\Control Plane" 폴더에 파이프라인으로 등록
- *   3) 그 파이프라인의 변수 CPLANE_API_URL · CPLANE_PROJECT · CP_RUNNER, 비밀 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
+ *   2) 그 파일이 기본 브랜치에 들어오면 "\Baton" 폴더에 파이프라인으로 등록
+ *   3) 그 파이프라인의 변수 BATON_API_URL · BATON_PROJECT · CP_RUNNER, 비밀 변수 BATON_TOKEN · (넣었으면) DEV_DB_URL
  *   Azure Pipelines 는 파일이 기본 브랜치에 있어야 등록할 수 있어서, PR 을 머지한 뒤 설치를 한 번 더 누른다.
  *
  * Bitbucket 저장소면 (액세스 토큰·API 토큰으로):
- *   1) 저장소 변수 CPLANE_API_URL · CPLANE_PROJECT, Secured 변수 CPLANE_TOKEN · (넣었으면) DEV_DB_URL
+ *   1) 저장소 변수 BATON_API_URL · BATON_PROJECT, Secured 변수 BATON_TOKEN · (넣었으면) DEV_DB_URL
  *   2) bitbucket-pipelines.yml 의 pipelines: 아래에 DB 묶음(custom: control-plane-db + 기본 브랜치 마이그레이션 push)을 넣어 PR
  *      (파이프라인 파일이 그 하나뿐이다. 남이 만든 파일이면 구조를 몰라 손대지 않고 넣을 묶음을 알려 준다)
  *   3) 묶음이 기본 브랜치에 들어오면 Pipelines 를 켜고 일정(매일 03:17 한국 시간)을 만든다. 그래서 PR 을 머지한 뒤 설치를 한 번 더 누른다.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import type { AuthService } from "../auth/auth.service.js";
 import type { Db } from "../db/client.js";
-import { BB_DB_PIPELINE, bitbucketDbBlock, bitbucketDbFile, GITLAB_DB_FILE, GITLAB_DB_INCLUDE, withDbInclude } from "@cp/kit";
+import { BB_DB_PIPELINE, bitbucketDbBlock, bitbucketDbFile, GITLAB_DB_FILE, GITLAB_DB_INCLUDE, isKitFile, withDbInclude } from "@cp/kit";
 import { apiTokens, azureLinks, bitbucketLinks, gitlabLinks, projects, repoLinks } from "../db/schema.js";
 import { GithubError, type GithubAppClient } from "../github/app-client.js";
 import { AzureError, type AzBuildDefinition } from "../repo/azure-client.js";
@@ -44,7 +44,11 @@ import { invalid, notFound } from "./errors.js";
 
 export const WORKFLOW_PATH = ".github/workflows/control-plane-db.yml";
 export const PIPELINE_BRANCH = "control-plane/db-pipeline";
-export const CI_TOKEN_NAME = "ci-db (Control Plane 자동)";
+export const CI_TOKEN_NAME = "ci-db (Baton 자동)";
+/** 이름을 Baton 으로 바꾸기 전에 만든 CI 토큰 (찾아서 폐기·이어 쓰기에만) */
+const LEGACY_CI_TOKEN_NAME = "ci-db (Control Plane 자동)";
+/** 그 저장소의 CI 토큰 이름들 (새 이름, 예전 이름) */
+const ciTokenNames = (repo: string) => [`${CI_TOKEN_NAME} ${repo}`, `${LEGACY_CI_TOKEN_NAME} ${repo}`];
 
 /** App에 있어야 하는 권한 (설치 화면에서 수락해야 쓸 수 있다) */
 export const PIPELINE_PERMISSIONS = "Contents·Pull requests·Workflows·Secrets·Variables (모두 Read and write)";
@@ -89,15 +93,17 @@ const bbRunnerOf = (block: string | null) => (block === null ? null : (/runs-on:
 /** 파이프라인 파일에 적힌 자체 에이전트 풀 (Microsoft 호스팅이면 "") */
 const poolOf = (yml: string | null) => (yml ? (/^pool:\r?\n {2}name: (.+)$/m.exec(yml)?.[1]?.trim() ?? "") : null);
 
-export const SCHEDULE_NAME = "Control Plane DB";
+export const SCHEDULE_NAME = "Baton DB";
+/** 이름을 바꾸기 전에 만든 일정도 «이미 있음»으로 본다 */
+const isOurSchedule = (description: string) => description === SCHEDULE_NAME || description === "Control Plane DB";
 /** 비밀로 넣는 변수 (가림·보호) */
-const SECRET_KEYS = ["CPLANE_TOKEN", "DEV_DB_URL"];
+const SECRET_KEYS = ["BATON_TOKEN", "DEV_DB_URL"];
 
 export const InstallBody = z.object({
   apiUrl: z
     .string()
     .trim()
-    .url("Control Plane 주소가 올바르지 않습니다 (예: https://cp.example.com)")
+    .url("Baton 주소가 올바르지 않습니다 (예: https://cp.example.com)")
     .refine((u) => /^https?:\/\//.test(u), "http(s) 주소여야 합니다")
     .transform((u) => u.replace(/\/+$/, "")),
   /** 비우면 저장소의 DEV_DB_URL 비밀을 그대로 둔다 */
@@ -105,7 +111,7 @@ export const InstallBody = z.object({
     .string()
     .trim()
     .max(2000)
-    .refine((u) => !/^sqlite:/i.test(u), "SQLite 파일은 CI(GitHub Actions·GitLab CI) 에서 닿지 않습니다. 내 PC 에서 cplane db snapshot --url sqlite:… 로 올리세요")
+    .refine((u) => !/^sqlite:/i.test(u), "SQLite 파일은 CI(GitHub Actions·GitLab CI) 에서 닿지 않습니다. 내 PC 에서 baton db snapshot --url sqlite:… 로 올리세요")
     .refine((u) => u === "" || /^sqlite:/i.test(u) || /^(postgres(ql)?|mysql|mariadb):\/\//.test(u), "dev DB 주소는 postgres:// 또는 mysql:// 로 시작해야 합니다")
     .optional(),
   /** 자체 호스팅 러너 라벨. 빈 문자열이면 변수를 지워 GitHub 러너(ubuntu-latest)를 쓴다. 생략하면 그대로 */
@@ -234,7 +240,7 @@ export class DbPipelineService {
     const [tok] = await this.db
       .select({ createdAt: apiTokens.createdAt, expiresAt: apiTokens.expiresAt, lastUsedAt: apiTokens.lastUsedAt })
       .from(apiTokens)
-      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, `${CI_TOKEN_NAME} ${repo}`), isNull(apiTokens.revokedAt)));
+      .where(and(eq(apiTokens.userId, actor.userId), inArray(apiTokens.name, ciTokenNames(repo)), isNull(apiTokens.revokedAt)));
     return tok ? { createdAt: tok.createdAt.toISOString(), expiresAt: tok.expiresAt.toISOString(), lastUsedAt: tok.lastUsedAt?.toISOString() ?? null } : null;
   }
 
@@ -270,12 +276,12 @@ export class DbPipelineService {
       out.variables = Object.fromEntries(vars.filter((v) => !SECRET_KEYS.includes(v.key) && v.value !== null).map((v) => [v.key, v.value!]));
       out.secrets = vars.filter((v) => SECRET_KEYS.includes(v.key)).map((v) => v.key);
       const plain = vars.filter((v) => SECRET_KEYS.includes(v.key) && !v.masked).map((v) => v.key);
-      if (plain.length) out.problems.push(`${plain.join("·")} 가 가려지지 않았습니다 (이 GitLab 이 그 값을 가리지 못함). 작업 기록에 나오지 않게 cplane 은 값을 출력하지 않습니다`);
+      if (plain.length) out.problems.push(`${plain.join("·")} 가 가려지지 않았습니다 (이 GitLab 이 그 값을 가리지 못함). 작업 기록에 나오지 않게 baton 은 값을 출력하지 않습니다`);
     } catch (e) {
       out.problems.push(`변수: ${this.why(e)}`);
     }
     try {
-      const s = (await gl.schedules(pid)).find((x) => x.description === SCHEDULE_NAME);
+      const s = (await gl.schedules(pid)).find((x) => isOurSchedule(x.description));
       out.schedule = s ? { cron: s.cron, timezone: s.cron_timezone, nextRunAt: s.next_run_at, active: s.active } : null;
     } catch (e) {
       out.problems.push(`파이프라인 일정: ${this.why(e)}`);
@@ -294,11 +300,11 @@ export class DbPipelineService {
 
     // 1) 변수
     try {
-      await gl.putVariable(pid, "CPLANE_API_URL", input.apiUrl);
-      await gl.putVariable(pid, "CPLANE_PROJECT", key);
+      await gl.putVariable(pid, "BATON_API_URL", input.apiUrl);
+      await gl.putVariable(pid, "BATON_PROJECT", key);
       if (input.runner) await gl.putVariable(pid, "CP_RUNNER", input.runner);
       else if (input.runner === "") await gl.deleteVariable(pid, "CP_RUNNER");
-      steps.push({ step: "variables", ok: true, detail: `CPLANE_API_URL=${input.apiUrl} · CPLANE_PROJECT=${key}${input.runner ? ` · CP_RUNNER=${input.runner}` : input.runner === "" ? " · CP_RUNNER 지움(GitLab 러너)" : ""}` });
+      steps.push({ step: "variables", ok: true, detail: `BATON_API_URL=${input.apiUrl} · BATON_PROJECT=${key}${input.runner ? ` · CP_RUNNER=${input.runner}` : input.runner === "" ? " · CP_RUNNER 지움(GitLab 러너)" : ""}` });
     } catch (e) {
       steps.push({ step: "variables", ok: false, detail: this.why(e) });
     }
@@ -308,7 +314,7 @@ export class DbPipelineService {
     if (input.devDbUrl) {
       try {
         const m = await gl.putVariable(pid, "DEV_DB_URL", input.devDbUrl, { secret: true });
-        steps.push({ step: "dev_db_url", ok: true, detail: `DEV_DB_URL 을 넣었습니다 (${maskNote(m)}, Control Plane에는 저장하지 않음)` });
+        steps.push({ step: "dev_db_url", ok: true, detail: `DEV_DB_URL 을 넣었습니다 (${maskNote(m)}, Baton에는 저장하지 않음)` });
       } catch (e) {
         steps.push({ step: "dev_db_url", ok: false, detail: this.why(e) });
       }
@@ -319,30 +325,30 @@ export class DbPipelineService {
     const old = await this.db
       .select({ id: apiTokens.id })
       .from(apiTokens)
-      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, tokenName), isNull(apiTokens.revokedAt)));
+      .where(and(eq(apiTokens.userId, actor.userId), inArray(apiTokens.name, ciTokenNames(link.fullName)), isNull(apiTokens.revokedAt)));
     let hasSecret = false;
     try {
-      hasSecret = (await gl.variables(pid)).some((v) => v.key === "CPLANE_TOKEN");
+      hasSecret = (await gl.variables(pid)).some((v) => v.key === "BATON_TOKEN");
     } catch {
       /* 권한이 없으면 아래 넣기에서 알려 준다 */
     }
     if (input.rotateToken || !hasSecret || !old.length) {
       const t = await this.auth.createApiToken(actor.userId, tokenName, 180);
       try {
-        const m = await gl.putVariable(pid, "CPLANE_TOKEN", t.token, { secret: true });
+        const m = await gl.putVariable(pid, "BATON_TOKEN", t.token, { secret: true });
         for (const o of old) await this.auth.revokeApiToken(actor.userId, { id: o.id }).catch(() => undefined);
-        steps.push({ step: "ci_token", ok: true, detail: `CPLANE_TOKEN 을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일, ${maskNote(m)}${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
+        steps.push({ step: "ci_token", ok: true, detail: `BATON_TOKEN 을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일, ${maskNote(m)}${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
       } catch (e) {
         await this.auth.revokeApiToken(actor.userId, { id: t.id }).catch(() => undefined);
         steps.push({ step: "ci_token", ok: false, detail: this.why(e) });
       }
     } else {
-      steps.push({ step: "ci_token", ok: true, detail: "CPLANE_TOKEN 이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
+      steps.push({ step: "ci_token", ok: true, detail: "BATON_TOKEN 이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
     }
 
     // 4) 파이프라인 일정
     try {
-      const s = (await gl.schedules(pid)).find((x) => x.description === SCHEDULE_NAME);
+      const s = (await gl.schedules(pid)).find((x) => isOurSchedule(x.description));
       if (s) steps.push({ step: "schedule", ok: true, detail: `"${SCHEDULE_NAME}" 일정이 이미 있습니다 (${s.cron} ${s.cron_timezone})` });
       else {
         await gl.createSchedule(pid, { description: SCHEDULE_NAME, ref: link.defaultBranch, cron: "17 3 * * *", timezone: "Asia/Seoul", variables: { CP_DB_PIPELINE: "1" } });
@@ -360,7 +366,7 @@ export class DbPipelineService {
       // include 를 붙일 수 없는 .gitlab-ci.yml (이미 include: 가 있음) 은 손대지 않고 알린다
       const manualInclude = !included && ci !== null && /^include\s*:/m.test(ci);
       const nextCi = included || manualInclude ? null : ci === null ? GITLAB_DB_INCLUDE : withDbInclude(ci);
-      const blocked = ci !== null && !ci.includes("Control Plane 키트") && /^workflow\s*:/m.test(ci) && !/schedule/.test(ci);
+      const blocked = ci !== null && !isKitFile(ci) && /^workflow\s*:/m.test(ci) && !/schedule/.test(ci);
       if (cur === want && !nextCi) {
         steps.push({
           step: "workflow",
@@ -381,21 +387,21 @@ export class DbPipelineService {
             branch: PIPELINE_BRANCH,
             baseSha: head,
             base: await host.treeOf(head),
-            message: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
-            author: { name: "Control Plane", email: "control-plane@users.noreply.gitlab.com" },
+            message: cur ? "Baton DB 파이프라인 갱신" : "Baton DB 파이프라인 추가",
+            author: { name: "Baton", email: "baton@users.noreply.gitlab.com" },
             changes,
           });
         pull = await host.openPull({
           head: PIPELINE_BRANCH,
           base: link.defaultBranch,
-          title: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+          title: cur ? "Baton DB 파이프라인 갱신" : "Baton DB 파이프라인 추가",
           body: [
-            "Control Plane이 만든 MR입니다. 머지하면 매일 03:17(한국 시간, 파이프라인 일정)과 기본 브랜치의 마이그레이션 변경 때:",
-            "1. dev DB 구조(데이터 없음)를 Control Plane에 올리고 (ERD·드리프트 기준)",
+            "Baton이 만든 MR입니다. 머지하면 매일 03:17(한국 시간, 파이프라인 일정)과 기본 브랜치의 마이그레이션 변경 때:",
+            "1. dev DB 구조(데이터 없음)를 Baton에 올리고 (ERD·드리프트 기준)",
             "2. 개인정보를 가린 덤프를 이 프로젝트의 작업 아티팩트로만 3일 남깁니다 (Developer 이상만 받음).",
             "",
-            "필요한 CI/CD 변수(CPLANE_API_URL, CPLANE_PROJECT, CPLANE_TOKEN, DEV_DB_URL)와 파이프라인 일정은 Control Plane이 넣었습니다.",
-            "CPLANE_TOKEN·DEV_DB_URL 은 보호 변수라 보호된 브랜치(기본 브랜치)의 파이프라인에서만 보입니다.",
+            "필요한 CI/CD 변수(BATON_API_URL, BATON_PROJECT, BATON_TOKEN, DEV_DB_URL)와 파이프라인 일정은 Baton이 넣었습니다.",
+            "BATON_TOKEN·DEV_DB_URL 은 보호 변수라 보호된 브랜치(기본 브랜치)의 파이프라인에서만 보입니다.",
             `머지 뒤 Build → Pipeline schedules 에서 "${SCHEDULE_NAME}" 의 ▶ 로 바로 돌려 볼 수 있습니다.`,
             ...(manualInclude ? ["", `⚠ .gitlab-ci.yml 에 이미 include: 가 있어 손대지 않았습니다. 그 아래에 \`- local: ${GITLAB_DB_FILE}\` 를 더해 주세요.`] : []),
             ...(blocked ? ["", "⚠ .gitlab-ci.yml 의 workflow:rules 가 일정(schedule) 파이프라인을 막을 수 있습니다. `$CI_PIPELINE_SOURCE == \"schedule\"` 을 허용해 주세요."] : []),
@@ -415,7 +421,7 @@ export class DbPipelineService {
 
   /** Azure DevOps: 등록한 DB 파이프라인과 그 정의 (없으면 null) */
   private static async azurePipeline(az: ReturnType<typeof azureClientOf>, link: typeof azureLinks.$inferSelect) {
-    const name = `${link.repoName} - Control Plane DB`;
+    const name = `${link.repoName} - Baton DB`;
     const found = (await az.pipelines(link.adoProjectId)).find((x) => x.name === name);
     return { name, found: found ?? null, def: found ? await az.buildDefinition(link.adoProjectId, found.id) : null };
   }
@@ -493,20 +499,20 @@ export class DbPipelineService {
             branch: PIPELINE_BRANCH,
             baseSha: head,
             base: await host.treeOf(head),
-            message: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
-            author: { name: "Control Plane", email: "control-plane@users.noreply.dev.azure.com" },
+            message: cur ? "Baton DB 파이프라인 갱신" : "Baton DB 파이프라인 추가",
+            author: { name: "Baton", email: "baton@users.noreply.dev.azure.com" },
             changes: [{ path: AZURE_DB_FILE, contentBase64: Buffer.from(want).toString("base64") }],
           });
         pull = await host.openPull({
           head: PIPELINE_BRANCH,
           base: link.defaultBranch,
-          title: cur ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+          title: cur ? "Baton DB 파이프라인 갱신" : "Baton DB 파이프라인 추가",
           body: [
-            "Control Plane이 만든 PR입니다. 머지하면 매일 03:17(한국 시간)과 기본 브랜치의 마이그레이션 변경 때:",
-            "1. dev DB 구조(데이터 없음)를 Control Plane에 올리고 (ERD·드리프트 기준)",
+            "Baton이 만든 PR입니다. 머지하면 매일 03:17(한국 시간)과 기본 브랜치의 마이그레이션 변경 때:",
+            "1. dev DB 구조(데이터 없음)를 Baton에 올리고 (ERD·드리프트 기준)",
             "2. 개인정보를 가린 덤프를 그 실행의 아티팩트로만 남깁니다.",
             "",
-            `머지한 뒤 Control Plane 설정 → DB → "설치"를 한 번 더 누르면 "${PIPELINE_FOLDER}" 폴더에 파이프라인을 등록하고 변수(CPLANE_API_URL, CPLANE_PROJECT)와 비밀 변수(CPLANE_TOKEN, DEV_DB_URL)를 넣습니다.`,
+            `머지한 뒤 Baton 설정 → DB → "설치"를 한 번 더 누르면 "${PIPELINE_FOLDER}" 폴더에 파이프라인을 등록하고 변수(BATON_API_URL, BATON_PROJECT)와 비밀 변수(BATON_TOKEN, DEV_DB_URL)를 넣습니다.`,
             runner ? `에이전트 풀: ${runner} (자체 에이전트)` : "에이전트: Microsoft 호스팅 ubuntu-latest",
           ].join("\n"),
         });
@@ -542,24 +548,24 @@ export class DbPipelineService {
       const old = await this.db
         .select({ id: apiTokens.id })
         .from(apiTokens)
-        .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, tokenName), isNull(apiTokens.revokedAt)));
+        .where(and(eq(apiTokens.userId, actor.userId), inArray(apiTokens.name, ciTokenNames(link.fullName)), isNull(apiTokens.revokedAt)));
       const vars = { ...(def.variables ?? {}) };
-      const fresh = input.rotateToken || !vars.CPLANE_TOKEN || !old.length ? await this.auth.createApiToken(actor.userId, tokenName, 180) : null;
-      vars.CPLANE_API_URL = { value: input.apiUrl, allowOverride: false };
-      vars.CPLANE_PROJECT = { value: key, allowOverride: false };
+      const fresh = input.rotateToken || !vars.BATON_TOKEN || !old.length ? await this.auth.createApiToken(actor.userId, tokenName, 180) : null;
+      vars.BATON_API_URL = { value: input.apiUrl, allowOverride: false };
+      vars.BATON_PROJECT = { value: key, allowOverride: false };
       if (runner) vars.CP_RUNNER = { value: runner, allowOverride: false };
       else delete vars.CP_RUNNER;
       if (input.devDbUrl) vars.DEV_DB_URL = { value: input.devDbUrl, isSecret: true, allowOverride: false };
-      if (fresh) vars.CPLANE_TOKEN = { value: fresh.token, isSecret: true, allowOverride: false };
+      if (fresh) vars.BATON_TOKEN = { value: fresh.token, isSecret: true, allowOverride: false };
       try {
         await az.updateBuildDefinition(p, { ...def, variables: vars });
         if (fresh) for (const o of old) await this.auth.revokeApiToken(actor.userId, { id: o.id }).catch(() => undefined);
-        steps.push({ step: "variables", ok: true, detail: `CPLANE_API_URL=${input.apiUrl} · CPLANE_PROJECT=${key}${runner ? ` · CP_RUNNER=${runner}` : ""} (파이프라인 변수)` });
-        if (input.devDbUrl) steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 비밀 변수를 넣었습니다 (Control Plane에는 저장하지 않음)" });
+        steps.push({ step: "variables", ok: true, detail: `BATON_API_URL=${input.apiUrl} · BATON_PROJECT=${key}${runner ? ` · CP_RUNNER=${runner}` : ""} (파이프라인 변수)` });
+        if (input.devDbUrl) steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 비밀 변수를 넣었습니다 (Baton에는 저장하지 않음)" });
         steps.push({
           step: "ci_token",
           ok: true,
-          detail: fresh ? `CPLANE_TOKEN 비밀 변수를 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일${old.length ? ", 예전 자동 토큰 폐기" : ""})` : "CPLANE_TOKEN 비밀 변수가 이미 있습니다 (바꾸려면 '토큰 새로 만들기')",
+          detail: fresh ? `BATON_TOKEN 비밀 변수를 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일${old.length ? ", 예전 자동 토큰 폐기" : ""})` : "BATON_TOKEN 비밀 변수가 이미 있습니다 (바꾸려면 '토큰 새로 만들기')",
         });
       } catch (e) {
         if (fresh) await this.auth.revokeApiToken(actor.userId, { id: fresh.id }).catch(() => undefined);
@@ -585,7 +591,7 @@ export class DbPipelineService {
       out.runner = bbRunnerOf(block) ?? "";
       out.workflow = block === null ? "missing" : block === bitbucketDbTemplate(link.defaultBranch, out.runner) ? "installed" : "outdated";
       if (block === null && file !== null && bitbucketDbFile(file, "") === null)
-        out.problems.push(`${BB_PIPELINES_FILE} 가 Control Plane 키트 파일이 아니라 손대지 않습니다. 설치를 누르면 넣을 묶음을 알려 드립니다`);
+        out.problems.push(`${BB_PIPELINES_FILE} 가 Baton 키트 파일이 아니라 손대지 않습니다. 설치를 누르면 넣을 묶음을 알려 드립니다`);
     } catch (e) {
       out.problems.push(`파이프라인 파일: ${this.why(e)}`);
     }
@@ -635,9 +641,9 @@ export class DbPipelineService {
 
     // 1) 변수 (러너는 파일의 runs-on 이라 변수가 아니다)
     try {
-      await bb.putVariable(...ids, "CPLANE_API_URL", input.apiUrl);
-      await bb.putVariable(...ids, "CPLANE_PROJECT", key);
-      steps.push({ step: "variables", ok: true, detail: `CPLANE_API_URL=${input.apiUrl} · CPLANE_PROJECT=${key} (저장소 변수)` });
+      await bb.putVariable(...ids, "BATON_API_URL", input.apiUrl);
+      await bb.putVariable(...ids, "BATON_PROJECT", key);
+      steps.push({ step: "variables", ok: true, detail: `BATON_API_URL=${input.apiUrl} · BATON_PROJECT=${key} (저장소 변수)` });
     } catch (e) {
       steps.push({ step: "variables", ok: false, detail: this.why(e) });
     }
@@ -648,7 +654,7 @@ export class DbPipelineService {
       try {
         await bb.putVariable(...ids, "DEV_DB_URL", input.devDbUrl, true);
         hasDb = true;
-        steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 을 넣었습니다 (Secured 변수, Control Plane에는 저장하지 않음)" });
+        steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 을 넣었습니다 (Secured 변수, Baton에는 저장하지 않음)" });
       } catch (e) {
         steps.push({ step: "dev_db_url", ok: false, detail: this.why(e) });
       }
@@ -659,11 +665,11 @@ export class DbPipelineService {
     const old = await this.db
       .select({ id: apiTokens.id })
       .from(apiTokens)
-      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, tokenName), isNull(apiTokens.revokedAt)));
+      .where(and(eq(apiTokens.userId, actor.userId), inArray(apiTokens.name, ciTokenNames(link.fullName)), isNull(apiTokens.revokedAt)));
     let hasSecret = false;
     try {
       const vars = await bb.variables(...ids);
-      hasSecret = vars.some((v) => v.key === "CPLANE_TOKEN");
+      hasSecret = vars.some((v) => v.key === "BATON_TOKEN");
       hasDb ||= vars.some((v) => v.key === "DEV_DB_URL");
     } catch {
       /* 권한이 없으면 아래 넣기에서 알려 준다 */
@@ -671,15 +677,15 @@ export class DbPipelineService {
     if (input.rotateToken || !hasSecret || !old.length) {
       const t = await this.auth.createApiToken(actor.userId, tokenName, 180);
       try {
-        await bb.putVariable(...ids, "CPLANE_TOKEN", t.token, true);
+        await bb.putVariable(...ids, "BATON_TOKEN", t.token, true);
         for (const o of old) await this.auth.revokeApiToken(actor.userId, { id: o.id }).catch(() => undefined);
-        steps.push({ step: "ci_token", ok: true, detail: `CPLANE_TOKEN 을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일, Secured 변수${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
+        steps.push({ step: "ci_token", ok: true, detail: `BATON_TOKEN 을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일, Secured 변수${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
       } catch (e) {
         await this.auth.revokeApiToken(actor.userId, { id: t.id }).catch(() => undefined);
         steps.push({ step: "ci_token", ok: false, detail: this.why(e) });
       }
     } else {
-      steps.push({ step: "ci_token", ok: true, detail: "CPLANE_TOKEN 이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
+      steps.push({ step: "ci_token", ok: true, detail: "BATON_TOKEN 이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
     }
     if (!hasDb && !input.devDbUrl) steps.push({ step: "dev_db_url", ok: false, detail: "DEV_DB_URL 이 없습니다. dev DB 주소를 넣고 다시 설치하세요" });
 
@@ -690,7 +696,7 @@ export class DbPipelineService {
         steps.push({
           step: "workflow",
           ok: false,
-          detail: `${BB_PIPELINES_FILE} 가 Control Plane 키트 파일이 아니라 손대지 않았습니다. docs/db-pipeline-bitbucket.yml 의 "시작"~"끝" 묶음을 그 파일의 pipelines: 아래에 직접 더한 뒤 설치를 다시 누르세요`,
+          detail: `${BB_PIPELINES_FILE} 가 Baton 키트 파일이 아니라 손대지 않았습니다. docs/db-pipeline-bitbucket.yml 의 "시작"~"끝" 묶음을 그 파일의 pipelines: 아래에 직접 더한 뒤 설치를 다시 누르세요`,
         });
       } else {
         const base = await host.branchSha(link.defaultBranch);
@@ -703,21 +709,21 @@ export class DbPipelineService {
             branch: PIPELINE_BRANCH,
             baseSha: head,
             base: await host.treeOf(head),
-            message: curBlock ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
-            author: { name: "Control Plane", email: "control-plane@users.noreply.bitbucket.org" },
+            message: curBlock ? "Baton DB 파이프라인 갱신" : "Baton DB 파이프라인 추가",
+            author: { name: "Baton", email: "baton@users.noreply.bitbucket.org" },
             changes: [{ path: BB_PIPELINES_FILE, contentBase64: Buffer.from(next).toString("base64") }],
           });
         pull = await host.openPull({
           head: PIPELINE_BRANCH,
           base: link.defaultBranch,
-          title: curBlock ? "Control Plane DB 파이프라인 갱신" : "Control Plane DB 파이프라인 추가",
+          title: curBlock ? "Baton DB 파이프라인 갱신" : "Baton DB 파이프라인 추가",
           body: [
-            "Control Plane이 만든 PR입니다. 머지하면 매일 03:17(한국 시간, 일정)과 기본 브랜치의 마이그레이션 변경 때:",
-            "1. dev DB 구조(데이터 없음)를 Control Plane에 올리고 (ERD·드리프트 기준)",
+            "Baton이 만든 PR입니다. 머지하면 매일 03:17(한국 시간, 일정)과 기본 브랜치의 마이그레이션 변경 때:",
+            "1. dev DB 구조(데이터 없음)를 Baton에 올리고 (ERD·드리프트 기준)",
             "2. 개인정보를 가린 덤프를 그 실행의 아티팩트로만 남깁니다 (Bitbucket 기본 14일).",
             "",
-            "저장소 변수(CPLANE_API_URL, CPLANE_PROJECT)와 Secured 변수(CPLANE_TOKEN, DEV_DB_URL)는 Control Plane이 넣었습니다.",
-            `머지한 뒤 Control Plane 설정 → DB → "설치"를 한 번 더 누르면 Pipelines 를 켜고 일정(custom: ${BB_DB_PIPELINE})을 만듭니다.`,
+            "저장소 변수(BATON_API_URL, BATON_PROJECT)와 Secured 변수(BATON_TOKEN, DEV_DB_URL)는 Baton이 넣었습니다.",
+            `머지한 뒤 Baton 설정 → DB → "설치"를 한 번 더 누르면 Pipelines 를 켜고 일정(custom: ${BB_DB_PIPELINE})을 만듭니다.`,
             runner ? `러너: 자체 러너 (runs-on: self.hosted, linux, ${runner})` : "러너: Bitbucket 클라우드 러너",
           ].join("\n"),
         });
@@ -765,11 +771,11 @@ export class DbPipelineService {
 
     // 1) 변수
     try {
-      await gh.putVariable(...ids, "CPLANE_API_URL", input.apiUrl);
-      await gh.putVariable(...ids, "CPLANE_PROJECT", key);
+      await gh.putVariable(...ids, "BATON_API_URL", input.apiUrl);
+      await gh.putVariable(...ids, "BATON_PROJECT", key);
       if (input.runner) await gh.putVariable(...ids, "CP_RUNNER", input.runner);
       else if (input.runner === "") await gh.deleteVariable(...ids, "CP_RUNNER");
-      steps.push({ step: "variables", ok: true, detail: `CPLANE_API_URL=${input.apiUrl} · CPLANE_PROJECT=${key}${input.runner ? ` · CP_RUNNER=${input.runner}` : input.runner === "" ? " · CP_RUNNER 지움(GitHub 러너)" : ""}` });
+      steps.push({ step: "variables", ok: true, detail: `BATON_API_URL=${input.apiUrl} · BATON_PROJECT=${key}${input.runner ? ` · CP_RUNNER=${input.runner}` : input.runner === "" ? " · CP_RUNNER 지움(GitHub 러너)" : ""}` });
     } catch (e) {
       steps.push({ step: "variables", ok: false, detail: this.why(e) });
     }
@@ -778,7 +784,7 @@ export class DbPipelineService {
     if (input.devDbUrl) {
       try {
         await gh.putSecret(...ids, "DEV_DB_URL", input.devDbUrl);
-        steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 비밀을 넣었습니다 (Control Plane에는 저장하지 않음)" });
+        steps.push({ step: "dev_db_url", ok: true, detail: "DEV_DB_URL 비밀을 넣었습니다 (Baton에는 저장하지 않음)" });
       } catch (e) {
         steps.push({ step: "dev_db_url", ok: false, detail: this.why(e) });
       }
@@ -789,25 +795,25 @@ export class DbPipelineService {
     const old = await this.db
       .select({ id: apiTokens.id })
       .from(apiTokens)
-      .where(and(eq(apiTokens.userId, actor.userId), eq(apiTokens.name, tokenName), isNull(apiTokens.revokedAt)));
+      .where(and(eq(apiTokens.userId, actor.userId), inArray(apiTokens.name, ciTokenNames(link.fullName)), isNull(apiTokens.revokedAt)));
     let hasSecret = false;
     try {
-      hasSecret = (await gh.secretNames(...ids)).includes("CPLANE_TOKEN");
+      hasSecret = (await gh.secretNames(...ids)).includes("BATON_TOKEN");
     } catch {
       /* 권한이 없으면 아래 넣기에서 알려 준다 */
     }
     if (input.rotateToken || !hasSecret || !old.length) {
       const t = await this.auth.createApiToken(actor.userId, tokenName, 180);
       try {
-        await gh.putSecret(...ids, "CPLANE_TOKEN", t.token);
+        await gh.putSecret(...ids, "BATON_TOKEN", t.token);
         for (const o of old) await this.auth.revokeApiToken(actor.userId, { id: o.id }).catch(() => undefined);
-        steps.push({ step: "ci_token", ok: true, detail: `CPLANE_TOKEN 비밀을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
+        steps.push({ step: "ci_token", ok: true, detail: `BATON_TOKEN 비밀을 넣었습니다 (팀장 계정의 CI 전용 토큰, 180일${old.length ? ", 예전 자동 토큰 폐기" : ""})` });
       } catch (e) {
         await this.auth.revokeApiToken(actor.userId, { id: t.id }).catch(() => undefined);
         steps.push({ step: "ci_token", ok: false, detail: this.why(e) });
       }
     } else {
-      steps.push({ step: "ci_token", ok: true, detail: "CPLANE_TOKEN 비밀이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
+      steps.push({ step: "ci_token", ok: true, detail: "BATON_TOKEN 비밀이 이미 있습니다 (바꾸려면 '토큰 새로 만들기')" });
     }
 
     // 4) 워크플로: 새 브랜치에 넣고 PR
@@ -824,20 +830,20 @@ export class DbPipelineService {
           await gh.putFile(...ids, {
             path: WORKFLOW_PATH,
             branch: PIPELINE_BRANCH,
-            message: cur ? "Control Plane DB 파이프라인 워크플로 갱신" : "Control Plane DB 파이프라인 워크플로 추가",
+            message: cur ? "Baton DB 파이프라인 워크플로 갱신" : "Baton DB 파이프라인 워크플로 추가",
             text: want,
             ...(onBranch ? { sha: onBranch.sha } : {}),
           });
         pull = await gh.openPull(...ids, {
           head: PIPELINE_BRANCH,
           base: link.defaultBranch,
-          title: cur ? "Control Plane DB 파이프라인 워크플로 갱신" : "Control Plane DB 파이프라인 추가",
+          title: cur ? "Baton DB 파이프라인 워크플로 갱신" : "Baton DB 파이프라인 추가",
           body: [
-            "Control Plane이 만든 PR입니다. 머지하면 매일 03:17(한국 시간)과 마이그레이션 변경 시에:",
-            "1. dev DB 구조(데이터 없음)를 Control Plane에 올리고 (ERD·드리프트 기준)",
+            "Baton이 만든 PR입니다. 머지하면 매일 03:17(한국 시간)과 마이그레이션 변경 시에:",
+            "1. dev DB 구조(데이터 없음)를 Baton에 올리고 (ERD·드리프트 기준)",
             "2. 개인정보를 가린 덤프를 이 저장소의 Actions 아티팩트로만 3일 남깁니다.",
             "",
-            "필요한 변수·비밀(CPLANE_API_URL, CPLANE_PROJECT, CPLANE_TOKEN, DEV_DB_URL)은 Control Plane이 넣었습니다.",
+            "필요한 변수·비밀(BATON_API_URL, BATON_PROJECT, BATON_TOKEN, DEV_DB_URL)은 Baton이 넣었습니다.",
             "머지 뒤 Actions 탭에서 control-plane-db 를 Run workflow로 바로 돌려 볼 수 있습니다.",
           ].join("\n"),
         });

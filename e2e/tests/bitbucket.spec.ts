@@ -101,7 +101,7 @@ test("Bitbucket 연결 → 브랜치 제한 → 키트 PR 버튼 → 티켓 draf
   await expect(state).toContainText("파이프라인 파일: 아직 없음");
   await expect(state).toContainText("파이프라인 일정: 없음");
   await expect(pipe).toContainText("Bitbucket Pipelines 러너에서 닿는 주소");
-  await pipe.getByLabel("Control Plane 주소").fill("https://cp.example.test");
+  await pipe.getByLabel("Baton 주소").fill("https://cp.example.test");
   await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eBitbucketPw@db.internal:5432/app");
   await pipe.getByRole("button", { name: "설치", exact: true }).click();
   const result = pipe.getByRole("list", { name: "설치 결과" });

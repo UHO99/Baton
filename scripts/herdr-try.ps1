@@ -1,16 +1,16 @@
-﻿# Herdr 앱에서 Control Plane mod를 열고 화면을 저장한다 (로그: herdr-try-log.txt, 화면: herdr-shot-*.png)
+﻿# Herdr 앱에서 Baton mod를 열고 화면을 저장한다 (로그: herdr-try-log.txt, 화면: herdr-shot-*.png)
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 Start-Transcript -Path (Join-Path $root "herdr-try-log.txt") -Force | Out-Null
 $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 $app = Join-Path $env:LOCALAPPDATA "Programs\herdr-app\herdr-app.exe"
-$cp = "apps\cli\bin\cplane.js"
+$cp = "apps\cli\bin\baton.js"
 $api = "http://localhost:4310"
 
 & node plugins\herdr-app\install.mjs 2>&1 | Out-Host
 
-Write-Host "== cplane 로그인 (개발 모드 서버: demo-planner)"
+Write-Host "== baton 로그인 (개발 모드 서버: demo-planner)"
 & node $cp login --api $api --as demo-planner 2>&1 | Out-Host
 
 $mine = (& node $cp tickets --json 2>$null) | ConvertFrom-Json

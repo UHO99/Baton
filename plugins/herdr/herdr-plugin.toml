@@ -1,17 +1,17 @@
-# Control Plane × herdr
+# Baton × herdr
 # 내 티켓을 herdr 안에서 보고, 티켓 하나를 고르면 작업 폴더에서 Claude Code를 옆 창에 띄운다.
-# 기능은 cplane CLI가 하고, 이 플러그인은 herdr 화면·창과 잇는다. (cplane login 먼저)
+# 기능은 baton CLI가 하고, 이 플러그인은 herdr 화면·창과 잇는다. (baton login 먼저)
 id = "controlplane.tickets"
-name = "Control Plane"
+name = "Baton"
 version = "0.1.0"
 min_herdr_version = "0.7.5"
-description = "Control Plane 티켓: 내 티켓 보기, 동기화, 제출, Claude Code로 티켓 작업 시작"
+description = "Baton 티켓: 내 티켓 보기, 동기화, 제출, Claude Code로 티켓 작업 시작"
 platforms = ["linux", "macos", "windows"]
 
 # 내 티켓 목록 (터미널 화면). 번호를 골라 작업 시작·동기화·제출.
 [[panes]]
 id = "tickets"
-title = "Control Plane: 내 티켓"
+title = "Baton: 내 티켓"
 placement = "popup"
 width = "80%"
 height = "70%"
@@ -19,13 +19,13 @@ command = ["node", "pane.mjs"]
 
 [[actions]]
 id = "open-tickets"
-title = "Control Plane: 내 티켓 열기"
+title = "Baton: 내 티켓 열기"
 contexts = ["workspace"]
 command = ["node", "action.mjs", "open-tickets"]
 
 # 마지막으로 고른 티켓을 이어서: 작업 폴더에서 Claude Code를 옆 창에 띄운다.
 [[actions]]
 id = "resume-last"
-title = "Control Plane: 마지막 티켓 이어서 작업"
+title = "Baton: 마지막 티켓 이어서 작업"
 contexts = ["workspace"]
 command = ["node", "action.mjs", "resume-last"]

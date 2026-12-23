@@ -40,7 +40,7 @@ services:
     volumes:
       - ./docker/customer-sample.sql:/docker-entrypoint-initdb.d/01-sample.sql:ro
 
-  # 개발자 PC의 사본 DB 역할 (빈 DB). cplane db copy 로 가린 데이터를 넣는다
+  # 개발자 PC의 사본 DB 역할 (빈 DB). baton db copy 로 가린 데이터를 넣는다
   copy-pg:
     image: postgres:16
     environment:

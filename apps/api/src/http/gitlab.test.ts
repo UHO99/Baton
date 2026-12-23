@@ -166,7 +166,7 @@ describe("기본 브랜치 보호", () => {
     const r = await protect({ approvals: 2, bypass: { admins: true, actions: false, deployKeys: false, users: [] } });
     expect(r.json).toMatchObject({ created: false, note: null });
     expect(shop().protected.main!.push).toBe(40);
-    expect(shop().approvalRules).toEqual([expect.objectContaining({ name: "Control Plane", approvals_required: 2, protected_branch_ids: [shop().protected.main!.id] })]);
+    expect(shop().approvalRules).toEqual([expect.objectContaining({ name: "Baton", approvals_required: 2, protected_branch_ids: [shop().protected.main!.id] })]);
     await protect({ approvals: 1, bypass: { admins: false, actions: false, deployKeys: false, users: [] } });
     expect(shop().approvalRules).toHaveLength(1);
     expect((await call(LEAD, "GET", `/projects/${P}/gitlab/protect`)).json.settings).toEqual({
@@ -376,7 +376,7 @@ describe("읽기 토큰 · 키트 · 끊기", () => {
     expect(r.json.message).toMatch(/^MR !\d+을 열었습니다/);
     const m = shop().mrs.find((x) => x.source_branch === "control-plane/claude-kit")!;
     expect(m).toMatchObject({ target_branch: "main", state: "opened" });
-    expect(m.description).toContain("Control Plane 이 만든 MR");
+    expect(m.description).toContain("Baton 이 만든 MR");
     expect(m.description).toContain("**GitLab CI**");
     expect(fileAt("control-plane/claude-kit", ".claude/KIT.md")).toBeDefined();
     expect(Object.keys(gl.state.commits[shop().branches["control-plane/claude-kit"]!]!.files).some((p) => p.startsWith(".github/"))).toBe(false);
@@ -397,26 +397,26 @@ describe("읽기 토큰 · 키트 · 끊기", () => {
     expect(JSON.stringify(r.json)).not.toContain("Sup3rSecretPw");
     // 변수: 보통 변수는 값 그대로, 비밀은 가림·숨김·보호
     const vars = Object.fromEntries(shop().variables.map((v) => [v.key, v]));
-    expect(vars.CPLANE_API_URL).toMatchObject({ value: "https://cp.example.test", masked: false, protected: false });
-    expect(vars.CPLANE_PROJECT!.value).toBe(before.project);
+    expect(vars.BATON_API_URL).toMatchObject({ value: "https://cp.example.test", masked: false, protected: false });
+    expect(vars.BATON_PROJECT!.value).toBe(before.project);
     expect(vars.DEV_DB_URL).toMatchObject({ value: DEV_DB, masked: true, hidden: true, protected: true, raw: true });
-    expect(vars.CPLANE_TOKEN).toMatchObject({ masked: true, hidden: true, protected: true });
-    expect(vars.CPLANE_TOKEN!.value).toMatch(/^cpat_/);
+    expect(vars.BATON_TOKEN).toMatchObject({ masked: true, hidden: true, protected: true });
+    expect(vars.BATON_TOKEN!.value).toMatch(/^cpat_/);
     // 일정: 매일 03:17 한국 시간, CP_DB_PIPELINE=1
-    expect(shop().schedules).toEqual([expect.objectContaining({ description: "Control Plane DB", ref: "main", cron: "17 3 * * *", cron_timezone: "Asia/Seoul", variables: [{ key: "CP_DB_PIPELINE", value: "1" }] })]);
+    expect(shop().schedules).toEqual([expect.objectContaining({ description: "Baton DB", ref: "main", cron: "17 3 * * *", cron_timezone: "Asia/Seoul", variables: [{ key: "CP_DB_PIPELINE", value: "1" }] })]);
     // MR 브랜치: 파이프라인 파일 + .gitlab-ci.yml(없었으므로 include 만)
     const mr = shop().mrs.find((m) => m.source_branch === "control-plane/db-pipeline")!;
-    expect(mr.description).toContain("Control Plane이 만든 MR");
+    expect(mr.description).toContain("Baton이 만든 MR");
     expect(fileAt("control-plane/db-pipeline", GITLAB_DB_FILE)?.text).toBe(workflowTemplate(before.project, "gitlab"));
     expect(fileAt("control-plane/db-pipeline", ".gitlab-ci.yml")?.text).toBe(GITLAB_DB_INCLUDE);
-    // dev DB 주소는 Control Plane DB(감사 로그 포함)에 없다
+    // dev DB 주소는 Baton DB(감사 로그 포함)에 없다
     const dump = JSON.stringify(await db.select().from(schema.auditLogs)) + JSON.stringify(await db.select().from(schema.gitlabLinks));
     expect(dump).not.toContain("Sup3rSecretPw");
 
     // 머지 전: 아직 없음 · MR 대기, 머지 뒤: 설치됨
     const mid = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
-    expect(mid).toMatchObject({ workflow: "missing", pull: { number: mr.iid }, secrets: expect.arrayContaining(["DEV_DB_URL", "CPLANE_TOKEN"]), schedule: { cron: "17 3 * * *", active: true } });
-    expect(mid.variables).toEqual({ CPLANE_API_URL: "https://cp.example.test", CPLANE_PROJECT: before.project });
+    expect(mid).toMatchObject({ workflow: "missing", pull: { number: mr.iid }, secrets: expect.arrayContaining(["DEV_DB_URL", "BATON_TOKEN"]), schedule: { cron: "17 3 * * *", active: true } });
+    expect(mid.variables).toEqual({ BATON_API_URL: "https://cp.example.test", BATON_PROJECT: before.project });
     await fetch(`${gl.url}/_mock/merge`, { method: "POST", body: JSON.stringify({ project: 42, iid: mr.iid }) });
     const after = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
     expect(after).toMatchObject({ workflow: "installed", problems: [] });

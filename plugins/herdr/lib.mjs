@@ -1,5 +1,5 @@
 /**
- * herdr 플러그인 공통 기능. 실제 일은 cplane CLI가 하고, 여기서는 herdr 창과 잇는다.
+ * herdr 플러그인 공통 기능. 실제 일은 baton CLI가 하고, 여기서는 herdr 창과 잇는다.
  * herdr가 넣어 주는 환경변수: HERDR_BIN_PATH, HERDR_PLUGIN_ROOT, HERDR_PLUGIN_CONFIG_DIR, HERDR_PLUGIN_STATE_DIR, HERDR_PANE_ID …
  */
 import { execFile } from "node:child_process";
@@ -13,19 +13,19 @@ const here = dirname(fileURLToPath(import.meta.url));
 const viaNode = (p) => (/\.[cm]?js$/.test(p) ? [process.execPath, p] : [p]);
 
 /**
- * cplane 실행 방법을 찾는다.
- * 1) 플러그인 설정 폴더의 config.json {"cplane": "경로"}  2) CPLANE_BIN  3) 이 저장소의 apps/cli (plugin link로 쓸 때)  4) PATH의 cplane
+ * baton 실행 방법을 찾는다.
+ * 1) 플러그인 설정 폴더의 config.json {"baton": "경로"}  2) BATON_BIN  3) 이 저장소의 apps/cli (plugin link로 쓸 때)  4) PATH의 baton
  */
 export function resolveCplane(env = process.env) {
   const cfgFile = env.HERDR_PLUGIN_CONFIG_DIR ? join(env.HERDR_PLUGIN_CONFIG_DIR, "config.json") : null;
   if (cfgFile && existsSync(cfgFile)) {
     const c = JSON.parse(readFileSync(cfgFile, "utf8"));
-    if (c.cplane) return viaNode(c.cplane);
+    if (c.baton || c.cplane) return viaNode(c.baton || c.cplane);
   }
-  if (env.CPLANE_BIN) return viaNode(env.CPLANE_BIN);
-  const repoCli = resolve(env.HERDR_PLUGIN_ROOT ?? here, "..", "..", "apps", "cli", "bin", "cplane.js");
+  if (env.BATON_BIN || env.CPLANE_BIN) return viaNode(env.BATON_BIN || env.CPLANE_BIN);
+  const repoCli = resolve(env.HERDR_PLUGIN_ROOT ?? here, "..", "..", "apps", "cli", "bin", "baton.js");
   if (existsSync(repoCli)) return [process.execPath, repoCli];
-  return [process.platform === "win32" ? "cplane.cmd" : "cplane"];
+  return [process.platform === "win32" ? "baton.cmd" : "baton"];
 }
 
 function run(argv, env = process.env) {
@@ -36,15 +36,15 @@ function run(argv, env = process.env) {
   });
 }
 
-/** cplane 실행. --json 결과를 풀어 준다. 실패하면 사람이 읽을 메시지로 던진다. */
-export async function cplane(args, env = process.env) {
+/** baton 실행. --json 결과를 풀어 준다. 실패하면 사람이 읽을 메시지로 던진다. */
+export async function baton(args, env = process.env) {
   const r = await run([...resolveCplane(env), ...args], env);
   if (args.includes("--json")) {
     const data = JSON.parse(r.out || "{}");
     if (data && data.error) throw new Error(data.error);
     return { ...r, data };
   }
-  if (r.code !== 0) throw new Error((r.err || r.out).trim() || `cplane ${args[0]} 실패 (${r.code})`);
+  if (r.code !== 0) throw new Error((r.err || r.out).trim() || `baton ${args[0]} 실패 (${r.code})`);
   return r;
 }
 
@@ -65,9 +65,9 @@ export async function herdr(args, env = process.env) {
  * Claude에는 --append-system-prompt-file로 티켓 맥락을 넘긴다. (작업 폴더 밖 임시 파일)
  */
 export async function startTicket(key, env = process.env) {
-  const started = await cplane(["start", key, "--no-claude"], env); // 표준 출력 = 작업 폴더
+  const started = await baton(["start", key, "--no-claude"], env); // 표준 출력 = 작업 폴더
   const dir = started.out.trim().split(/\r?\n/).pop();
-  const ctx = await cplane(["context", key], env);
+  const ctx = await baton(["context", key], env);
   const stateDir = env.HERDR_PLUGIN_STATE_DIR || join(here, ".state");
   mkdirSync(stateDir, { recursive: true });
   const ctxFile = join(stateDir, `${key.replace(/[^A-Za-z0-9-]/g, "_")}.md`);

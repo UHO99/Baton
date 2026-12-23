@@ -1,7 +1,7 @@
 /**
  * DB 사본 (8단계): 마스킹 규칙과 스키마 스냅샷·드리프트.
  *
- * 실데이터는 SaaS를 거치지 않는다. 덤프·마스킹·복원은 고객 쪽(개발자 PC의 cplane, 고객 저장소의 GitHub Actions)에서 하고,
+ * 실데이터는 SaaS를 거치지 않는다. 덤프·마스킹·복원은 고객 쪽(개발자 PC의 baton, 고객 저장소의 GitHub Actions)에서 하고,
  * 여기에는 마스킹 규칙과 "구조만" 담긴 스냅샷이 온다. 스냅샷 형식을 엄격히 검사해 데이터 행이 섞여 들어올 틈을 막는다.
  */
 import { createHash } from "node:crypto";
@@ -173,7 +173,7 @@ export class DbCopiesService {
     const migs = s.files.filter((f) => isMigration(f.path));
     if (!migs.length) return { ...head, hasMigrations: false as const };
     const dev = await this.latest(actor.projectId, "dev");
-    if (!dev) return { ...head, hasMigrations: true as const, base: null, error: "비교할 dev DB 구조가 없습니다 (팀장이 cplane db snapshot --source dev 로 올리면 볼 수 있습니다)" };
+    if (!dev) return { ...head, hasMigrations: true as const, base: null, error: "비교할 dev DB 구조가 없습니다 (팀장이 baton db snapshot --source dev 로 올리면 볼 수 있습니다)" };
     const key = `${s.id}:${dev.s.id}`;
     const cached = this.previewCache.get(key);
     if (cached) return cached;

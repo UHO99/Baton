@@ -18,7 +18,7 @@ contextBridge.exposeInMainWorld("cp", {
     submit: (args: { projectId: string; ticketId: string; userId?: string; message: string }) =>
       ipcRenderer.invoke("workspace:submit", args),
   },
-  /** Control Plane 안에서 보기: 티켓의 Herdr 터미널 */
+  /** Baton 안에서 보기: 티켓의 Herdr 터미널 */
   term: {
     available: () => ipcRenderer.invoke("term:available"),
     open: (args: { projectId: string; ticketId: string; userId?: string; cols?: number; rows?: number }) => ipcRenderer.invoke("term:open", args),

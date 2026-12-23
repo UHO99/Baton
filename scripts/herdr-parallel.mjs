@@ -1,6 +1,6 @@
 /**
  * 데모: Herdr 앱에서 같은 저장소의 티켓 두 개를 동시에 작업한다.
- * mod의 "Claude로 작업 시작"과 같은 순서(cplane start → tab.new)로 탭 두 개를 열고,
+ * mod의 "Claude로 작업 시작"과 같은 순서(baton start → tab.new)로 탭 두 개를 열고,
  * 두 Claude에게 동시에 일을 맡긴 뒤, 각자 제출 → 개발자 수락 → 다시 받기까지 확인한다. (결과: herdr-parallel-log.txt)
  */
 import { execFile, execFileSync } from "node:child_process";
@@ -14,7 +14,7 @@ writeFileSync(log, "");
 const say = (...a) => { const s = a.join(" "); console.log(s); appendFileSync(log, s + "\n"); };
 const L = process.env.LOCALAPPDATA;
 const APP = join(L, "Programs", "herdr-app", "herdr-app.exe"), HC = join(L, "Programs", "herdr-core", "hc.exe");
-const W = join(root, ".demo", "cplane-demo.mjs");
+const W = join(root, ".demo", "baton-demo.mjs");
 const run = (cmd, args) => new Promise((ok) => execFile(cmd, args, { maxBuffer: 16 << 20, windowsHide: true }, (e, so, se) => ok({ ok: !e, out: String(so).trim(), err: String(se).trim() })));
 const cp = (...a) => run(process.execPath, [W, ...a]);
 
@@ -23,7 +23,7 @@ const TASKS = {
   "PRJ-2": "티켓 PRJ-2 작업을 해줘. docs/checkout.md 의 '결제 버튼 문구' 줄을 '결제 버튼 문구: {최종 금액}원 결제하기' 로 바꾸고, 그 아래에 금액이 0원일 때 문구('무료로 주문하기')를 한 줄 추가해. 다른 내용은 건드리지 말고, git commit·push는 하지 마.",
 };
 
-say("== 1) 두 티켓의 작업 폴더를 동시에 준비 (cplane start, mod 버튼과 같은 순서). 이미 열린 탭이 있으면 그대로 쓴다");
+say("== 1) 두 티켓의 작업 폴더를 동시에 준비 (baton start, mod 버튼과 같은 순서). 이미 열린 탭이 있으면 그대로 쓴다");
 const tabs = {};
 const lsTabs = async () => {
   const ls = JSON.parse((await run(APP, ["ls"])).out);

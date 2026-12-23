@@ -1,10 +1,11 @@
 /**
- * Control Plane VS Code 확장.
+ * Baton VS Code 확장.
  * - 사이드바 "내 티켓": 상태별로 묶어 보여 주고, 항목 버튼으로 동기화·제출·Claude로 작업 시작
  * - 로그인: GitHub 모드는 기본 브라우저 + 루프백(데스크톱 앱·CLI와 같은 방식), 개발 모드는 아이디 입력
  * - 토큰: VS Code SecretStorage (OS 자격 증명 저장소)
  * 동기화·제출 로직은 데스크톱 앱·CLI와 같은 @cp/agent를 쓴다.
  */
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
@@ -23,9 +24,24 @@ import {
 } from "@cp/agent";
 import { contextValue, groupTickets, submissionsDocument, type TicketRow, ticketTooltip } from "./model";
 
-const SECRET = "controlPlane.token";
+const SECRET = "baton.token";
 
 type Node = { kind: "group"; label: string; tickets: TicketRow[] } | { kind: "ticket"; t: TicketRow };
+
+/** 설정 값. 새 이름(baton.*)에 없으면 이름을 바꾸기 전의 controlPlane.* 값을 쓴다 */
+function setting(key: string, fallback: string): string {
+  const pick = (section: string) => {
+    const i = vscode.workspace.getConfiguration(section).inspect<string>(key);
+    return i?.workspaceFolderValue ?? i?.workspaceValue ?? i?.globalValue;
+  };
+  return pick("baton") ?? pick("controlPlane") ?? fallback;
+}
+/** 문서\Baton. 예전 문서\Control Plane 만 있으면 그것을 (데스크톱 앱·CLI 와 같은 규칙) */
+function defaultRoot() {
+  const next = join(homedir(), "Documents", "Baton");
+  const old = join(homedir(), "Documents", "Control Plane");
+  return !existsSync(next) && existsSync(old) ? old : next;
+}
 
 class TicketsProvider implements vscode.TreeDataProvider<Node> {
   private emitter = new vscode.EventEmitter<Node | undefined>();
@@ -86,24 +102,24 @@ class Extension {
   constructor(private readonly ctx: vscode.ExtensionContext) {}
 
   get apiUrl() {
-    return vscode.workspace.getConfiguration("controlPlane").get<string>("apiUrl", "http://localhost:4310").replace(/\/$/, "");
+    return setting("apiUrl", "http://localhost:4310").replace(/\/$/, "");
   }
   get root() {
-    return vscode.workspace.getConfiguration("controlPlane").get<string>("workspaceDir") || join(homedir(), "Documents", "Control Plane");
+    return setting("workspaceDir", "") || defaultRoot();
   }
 
   async client(ask = true): Promise<CpClient | null> {
     const token = await this.ctx.secrets.get(SECRET);
-    await vscode.commands.executeCommand("setContext", "controlPlane.loggedIn", !!token);
+    await vscode.commands.executeCommand("setContext", "baton.loggedIn", !!token);
     if (token) return new CpClient(this.apiUrl, token);
-    if (ask) void vscode.window.showWarningMessage("Control Plane에 로그인하세요.", "로그인").then((a) => a && this.login());
+    if (ask) void vscode.window.showWarningMessage("Baton에 로그인하세요.", "로그인").then((a) => a && this.login());
     return null;
   }
 
   async handleError(e: unknown) {
     if (e instanceof ApiError && e.status === 401) {
       await this.ctx.secrets.delete(SECRET);
-      await vscode.commands.executeCommand("setContext", "controlPlane.loggedIn", false);
+      await vscode.commands.executeCommand("setContext", "baton.loggedIn", false);
       void vscode.window.showWarningMessage("로그인이 만료되었습니다. 다시 로그인하세요.", "로그인").then((a) => a && this.login());
       return;
     }
@@ -142,7 +158,7 @@ class Extension {
       await this.ctx.secrets.store(SECRET, token);
       const me = await new CpClient(this.apiUrl, token).me();
       void vscode.window.showInformationMessage(`${me.user.name} (@${me.user.login}) 로 로그인했습니다.`);
-      await vscode.commands.executeCommand("setContext", "controlPlane.loggedIn", true);
+      await vscode.commands.executeCommand("setContext", "baton.loggedIn", true);
       this.tree.refresh();
     } catch (e) {
       await this.handleError(e);
@@ -153,7 +169,7 @@ class Extension {
     const c = await this.client(false);
     if (c) await c.logout().catch(() => {});
     await this.ctx.secrets.delete(SECRET);
-    await vscode.commands.executeCommand("setContext", "controlPlane.loggedIn", false);
+    await vscode.commands.executeCommand("setContext", "baton.loggedIn", false);
     this.tree.refresh();
   }
 
@@ -245,7 +261,7 @@ class Extension {
 export function activate(ctx: vscode.ExtensionContext) {
   const ext = new Extension(ctx);
   ext.tree = new TicketsProvider(ext);
-  ctx.subscriptions.push(vscode.window.registerTreeDataProvider("controlPlane.tickets", ext.tree));
+  ctx.subscriptions.push(vscode.window.registerTreeDataProvider("baton.tickets", ext.tree));
   const onTicket = (fn: (t: TicketRow) => Promise<unknown>) => async (n?: Node) => {
     if (n?.kind !== "ticket") return;
     try {
@@ -255,20 +271,20 @@ export function activate(ctx: vscode.ExtensionContext) {
     }
   };
   const reg = (id: string, fn: (...a: any[]) => unknown) => ctx.subscriptions.push(vscode.commands.registerCommand(id, fn));
-  reg("controlPlane.login", () => ext.login());
-  reg("controlPlane.logout", () => ext.logout());
-  reg("controlPlane.refresh", () => ext.tree.refresh());
-  reg("controlPlane.toggleAll", () => {
+  reg("baton.login", () => ext.login());
+  reg("baton.logout", () => ext.logout());
+  reg("baton.refresh", () => ext.tree.refresh());
+  reg("baton.toggleAll", () => {
     ext.tree.showAll = !ext.tree.showAll;
     void vscode.window.setStatusBarMessage(ext.tree.showAll ? "프로젝트 전체 티켓" : "내 티켓", 2000);
     ext.tree.refresh();
   });
-  reg("controlPlane.sync", onTicket((t) => ext.sync(t)));
-  reg("controlPlane.submit", onTicket((t) => ext.submit(t)));
-  reg("controlPlane.submissions", onTicket((t) => ext.submissions(t)));
-  reg("controlPlane.startClaude", onTicket((t) => ext.startClaude(t)));
+  reg("baton.sync", onTicket((t) => ext.sync(t)));
+  reg("baton.submit", onTicket((t) => ext.submit(t)));
+  reg("baton.submissions", onTicket((t) => ext.submissions(t)));
+  reg("baton.startClaude", onTicket((t) => ext.startClaude(t)));
   reg(
-    "controlPlane.openFolder",
+    "baton.openFolder",
     onTicket(async (t) => {
       const c = await ext.client();
       if (!c) return;
@@ -279,7 +295,7 @@ export function activate(ctx: vscode.ExtensionContext) {
     }),
   );
   reg(
-    "controlPlane.copyContext",
+    "baton.copyContext",
     onTicket(async (t) => {
       const c = await ext.client();
       if (!c) return;
@@ -289,9 +305,9 @@ export function activate(ctx: vscode.ExtensionContext) {
     }),
   );
   reg(
-    "controlPlane.openInBrowser",
+    "baton.openInBrowser",
     onTicket(async () => {
-      const web = vscode.workspace.getConfiguration("controlPlane").get<string>("webUrl", "http://localhost:5173");
+      const web = setting("webUrl", "http://localhost:5173");
       await vscode.env.openExternal(vscode.Uri.parse(web));
     }),
   );

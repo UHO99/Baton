@@ -1,8 +1,8 @@
 /**
- * Herdr 연동 (Control Plane이 Herdr를 조종한다).
+ * Herdr 연동 (Baton이 Herdr를 조종한다).
  * PC에 깔린 Herdr 데스크톱 앱의 명령(herdr-app ls · do tab.new · do tab.select)으로 티켓마다 탭을 열고 Claude Code를 띄우며,
- * 탭의 에이전트 상태(작업 중·입력 대기·끝남)를 읽어 Control Plane 티켓에 알린다.
- * Herdr 화면을 Control Plane 안에 그리지는 않는다 (Herdr가 그 방법을 공식으로 열어 두지 않았다).
+ * 탭의 에이전트 상태(작업 중·입력 대기·끝남)를 읽어 Baton 티켓에 알린다.
+ * Herdr 화면을 Baton 안에 그리지는 않는다 (Herdr가 그 방법을 공식으로 열어 두지 않았다).
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -56,7 +56,7 @@ async function coreStates(exec: Exec, bins: HerdrBins): Promise<Map<string, { st
   return m;
 }
 
-/** Herdr가 주는 상태 글을 Control Plane 상태로 */
+/** Herdr가 주는 상태 글을 Baton 상태로 */
 export function normalizeState(s: unknown): AgentState {
   const v = String(s ?? "").toLowerCase();
   if (!v) return "unknown";
@@ -149,7 +149,7 @@ export async function pollStates(
 }
 
 /**
- * Control Plane 안에서 보기 (선택안 C): 티켓 탭의 터미널에 붙는 명령. Herdr 코어(hc)가 터미널을 살려 두므로
+ * Baton 안에서 보기 (선택안 C): 티켓 탭의 터미널에 붙는 명령. Herdr 코어(hc)가 터미널을 살려 두므로
  * 이 명령(붙기)만 끝내면 에이전트는 계속 돈다. 붙을 터미널이 없으면 null.
  */
 export async function attachCommand(exec: Exec, bins: HerdrBins, key: string): Promise<{ file: string; args: string[]; terminal: string } | null> {

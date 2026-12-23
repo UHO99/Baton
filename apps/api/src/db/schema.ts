@@ -543,7 +543,7 @@ export const apiTokens = pgTable("api_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
   tokenHash: text("token_hash").notNull().unique(),
   userId: uuid("user_id").notNull().references(() => users.id),
-  /** 어디서 쓰는 토큰인지 (예: "cplane on DESKTOP-1") */
+  /** 어디서 쓰는 토큰인지 (예: "baton on DESKTOP-1") */
   name: text("name").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),

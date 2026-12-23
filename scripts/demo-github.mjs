@@ -2,7 +2,7 @@
  * GitHub 모드 데모 서버 (가짜 GitHub). 실제 GitHub 등록 없이 "작업 시작 → 제출 → 검토" 흐름을 손으로 해 볼 수 있다.
  *  - 가짜 GitHub :4398, API(GitHub 모드, 메모리 DB) :4320, 웹 :5176
  *  - 팀장이 저장소를 연결하고, 기획자(demo-planner)에게 draft 브랜치가 있는 티켓 2개를 맡겨 둔다
- *  - .demo/cplane-demo.mjs: 데모 서버용 cplane (로그인·작업 폴더를 평소 것과 분리, git 주소는 로컬 저장소로)
+ *  - .demo/baton-demo.mjs: 데모 서버용 baton (로그인·작업 폴더를 평소 것과 분리, git 주소는 로컬 저장소로)
  *  - Herdr 앱 mod 설정을 데모로 바꾸고, 끝낼 때(Ctrl+C) 원래대로 돌린다
  * 사용: node scripts/demo-github.mjs [--check]   (--check: 준비 후 작업 시작 계획만 확인하고 끝낸다)
  */
@@ -33,8 +33,8 @@ for (const old of readdirSync(demoBase)) {
   try { rmSync(join(demoBase, old), { recursive: true, force: true }); } catch { /* 사용 중이면 남긴다 */ }
 }
 mkdirSync(demo, { recursive: true });
-// 늘 같은 경로로 부를 수 있게: .demo/cplane-demo.mjs 는 이번 실행의 것을 부른다
-writeFileSync(join(demoBase, "cplane-demo.mjs"), `import { spawnSync } from "node:child_process";\nconst r = spawnSync(process.execPath, [${JSON.stringify(join(demo, "cplane-demo.mjs"))}, ...process.argv.slice(2)], { stdio: "inherit" });\nprocess.exit(r.status ?? 1);\n`);
+// 늘 같은 경로로 부를 수 있게: .demo/baton-demo.mjs 는 이번 실행의 것을 부른다
+writeFileSync(join(demoBase, "baton-demo.mjs"), `import { spawnSync } from "node:child_process";\nconst r = spawnSync(process.execPath, [${JSON.stringify(join(demo, "baton-demo.mjs"))}, ...process.argv.slice(2)], { stdio: "inherit" });\nprocess.exit(r.status ?? 1);\n`);
 
 // ── 서버 띄우기 ─────────────────────────────────────────────
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -160,38 +160,38 @@ async function mirror() {
 }
 const mirrorTimer = setInterval(mirror, 1500);
 
-// ── 데모용 cplane: 평소 로그인·작업 폴더와 분리, git 주소는 로컬 저장소로 ─────
-const wrapper = join(demo, "cplane-demo.mjs");
-writeFileSync(wrapper, `// 데모 서버(:${API_PORT})용 cplane. scripts/demo-github.mjs 가 만든다.
+// ── 데모용 baton: 평소 로그인·작업 폴더와 분리, git 주소는 로컬 저장소로 ─────
+const wrapper = join(demo, "baton-demo.mjs");
+writeFileSync(wrapper, `// 데모 서버(:${API_PORT})용 baton. scripts/demo-github.mjs 가 만든다.
 import { spawnSync } from "node:child_process";
 const env = {
   ...process.env,
-  CPLANE_CONFIG_DIR: ${JSON.stringify(join(demo, "config"))},
+  BATON_CONFIG_DIR: ${JSON.stringify(join(demo, "config"))},
   CP_WORKSPACE_DIR: ${JSON.stringify(join(demo, "workspaces"))},
-  CPLANE_QA_LOGIN_AS: "demo-planner",
+  BATON_QA_LOGIN_AS: "demo-planner",
   GIT_CONFIG_COUNT: "1",
   GIT_CONFIG_KEY_0: ${JSON.stringify(`url.${slash(reposDir)}/.insteadOf`)},
   GIT_CONFIG_VALUE_0: ${JSON.stringify(`${GH}/`)},
 };
-const r = spawnSync(process.execPath, [${JSON.stringify(join(root, "apps", "cli", "bin", "cplane.js"))}, ...process.argv.slice(2)], { env, stdio: "inherit" });
+const r = spawnSync(process.execPath, [${JSON.stringify(join(root, "apps", "cli", "bin", "baton.js"))}, ...process.argv.slice(2)], { env, stdio: "inherit" });
 process.exit(r.status ?? 1);
 `);
-const cplane = (...a) => execFileSync(process.execPath, [wrapper, ...a], { encoding: "utf8" }).trim();
-console.log(cplane("login", "--api", API));
+const baton = (...a) => execFileSync(process.execPath, [wrapper, ...a], { encoding: "utf8" }).trim();
+console.log(baton("login", "--api", API));
 
 // ── Herdr 앱 mod 설정을 데모로 (끝나면 원래대로) ───────────────────
 const modCfg = join(process.env.HERDR_APP_HOME_DIR ?? join(homedir(), ".config", "herdr-app"), "mods", "control-plane", "config.json");
 let savedCfg = null;
 if (!check && existsSync(dirname(modCfg))) {
   savedCfg = existsSync(modCfg) ? readFileSync(modCfg, "utf8") : null;
-  writeFileSync(modCfg, JSON.stringify({ node: "node", cplane: slash(wrapper), apiUrl: API, demo: true }, null, 2) + "\n");
+  writeFileSync(modCfg, JSON.stringify({ node: "node", baton: slash(wrapper), apiUrl: API, demo: true }, null, 2) + "\n");
 }
 function restoreHerdrConfig() {
   if (savedCfg !== null) { try { writeFileSync(modCfg, savedCfg); } catch {} savedCfg = null; }
 }
 
 if (check) {
-  const plan = JSON.parse(cplane("start", tickets[0].key, "--no-claude", "--json"));
+  const plan = JSON.parse(baton("start", tickets[0].key, "--no-claude", "--json"));
   console.log(JSON.stringify({ tickets, plan }, null, 2));
   clearInterval(mirrorTimer);
   cleanup();
@@ -204,12 +204,12 @@ console.log(`
    기획자 demo-planner 에게 맡긴 티켓:
 ${tickets.map((t) => `     ${t.key}  ${t.title}   [${t.branch}]`).join("\n")}
 
- 1) Herdr 앱: Ctrl+Shift+P → "Control Plane: 내 티켓" → 티켓 → "Claude로 작업 시작"
+ 1) Herdr 앱: Ctrl+Shift+P → "Baton: 내 티켓" → 티켓 → "Claude로 작업 시작"
     (작업 폴더: ${join(demo, "workspaces")})
  2) 고친 뒤 같은 창에서 제출 설명을 적고 "제출"
  3) 웹 ${WEB} 에서 개발자(demo-dev)로 로그인해 제출을 검토·수락
     (가짜 GitHub 로그인 화면에서 아이디를 고릅니다)
- 터미널에서도: node .demo\\cplane-demo.mjs tickets   (작업 폴더: 티켓마다 따로)
+ 터미널에서도: node .demo\\baton-demo.mjs tickets   (작업 폴더: 티켓마다 따로)
 
  끝내려면 이 창에서 Ctrl+C (Herdr mod 설정이 원래대로 돌아갑니다)
 ──────────────────────────────────────────────`);

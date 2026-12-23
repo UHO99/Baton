@@ -15,7 +15,7 @@ export interface DesktopLoginResult {
 }
 
 const page = (msg: string) =>
-  `<!doctype html><meta charset="utf-8"><title>Control Plane 로그인</title>` +
+  `<!doctype html><meta charset="utf-8"><title>Baton 로그인</title>` +
   `<body style="font-family:system-ui;padding:40px"><p>${msg.replace(/[<>&"]/g, (c) => `&#${c.charCodeAt(0)};`)}</p></body>`;
 
 export async function desktopLogin(opts: {
@@ -25,7 +25,7 @@ export async function desktopLogin(opts: {
   timeoutMs?: number;
   /** desktop = 세션 쿠키용 토큰, cli = 개인 API 토큰(cpat_, 90일) */
   kind?: "desktop" | "cli";
-  /** API 토큰 이름 (예: "cplane on MY-PC") */
+  /** API 토큰 이름 (예: "baton on MY-PC") */
   tokenName?: string;
 }): Promise<DesktopLoginResult> {
   let settle!: { resolve: (code: string) => void; reject: (e: Error) => void };
@@ -39,7 +39,7 @@ export async function desktopLogin(opts: {
     const code = u.searchParams.get("code");
     const err = u.searchParams.get("login_error");
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(page(code ? "로그인했습니다. 이 창을 닫고 Control Plane 앱으로 돌아가세요." : `로그인하지 못했습니다: ${err ?? "알 수 없는 오류"}`));
+    res.end(page(code ? "로그인했습니다. 이 창을 닫고 Baton 앱으로 돌아가세요." : `로그인하지 못했습니다: ${err ?? "알 수 없는 오류"}`));
     if (code) settle.resolve(code);
     else settle.reject(new Error(err ?? "로그인이 취소되었습니다"));
   });
@@ -56,7 +56,7 @@ export async function desktopLogin(opts: {
     const res = await fetch(`${opts.apiUrl}/auth/${opts.kind === "cli" ? "cli" : "desktop"}/exchange`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-cp-csrf": "1" },
-      body: JSON.stringify(opts.kind === "cli" ? { code, name: opts.tokenName ?? "cplane" } : { code }),
+      body: JSON.stringify(opts.kind === "cli" ? { code, name: opts.tokenName ?? "baton" } : { code }),
     });
     const json = (await res.json()) as Partial<DesktopLoginResult> & { message?: string };
     if (!res.ok || !json.token) throw new Error(json.message ?? `세션을 받지 못했습니다 (${res.status})`);

@@ -25,7 +25,7 @@ function fakeHerdr(initial: Record<string, string | null> = {}) {
 }
 
 describe("Herdr 연동", () => {
-  it("상태 글을 Control Plane 상태로", () => {
+  it("상태 글을 Baton 상태로", () => {
     expect(["working", "busy", "idle", "blocked", "waiting_for_input", "done", "exited", "", "zzz"].map(normalizeState)).toEqual([
       "working",
       "working",

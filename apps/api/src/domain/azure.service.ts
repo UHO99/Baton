@@ -35,7 +35,7 @@ const MERGE_STRATEGY = "Require a merge strategy";
 const BUILD = "Build";
 /** 키트가 넣는 검사 파이프라인 파일과, 등록할 파이프라인 이름 */
 export const AZURE_PIPELINE_FILE = "azure-pipelines.yml";
-export const PIPELINE_FOLDER = "\\Control Plane";
+export const PIPELINE_FOLDER = "\\Baton";
 const EVENTS = ["git.push", "git.pullrequest.created", "git.pullrequest.updated"] as const;
 
 /** 작업 폴더 이름에도 쓰므로 영문·숫자·._- 만 남긴다 */
@@ -233,10 +233,10 @@ export class AzureService {
       if (yml === null) notes.push(`${AZURE_PIPELINE_FILE} 이 없어 PR 검사는 걸지 않았습니다. 키트를 넣고 머지한 뒤 다시 적용하면 걸립니다`);
       else if (!build) notes.push("이 Azure DevOps 에서 빌드 유효성 검사 정책을 찾지 못해 PR 검사는 걸지 않았습니다");
       else {
-        const name = `${l.repoName} - Control Plane 검사`;
+        const name = `${l.repoName} - Baton 검사`;
         const found = (await az.pipelines(p)).find((x) => x.name === name);
         const def = found ?? (await az.createPipeline(p, { name, folder: PIPELINE_FOLDER, path: `/${AZURE_PIPELINE_FILE}`, repoId: l.repoId, repoName: l.repoName }));
-        await make(build, { buildDefinitionId: def.id, displayName: "Control Plane 검사", queueOnSourceUpdateOnly: true, manualQueueOnly: false, validDuration: 720 });
+        await make(build, { buildDefinitionId: def.id, displayName: "Baton 검사", queueOnSourceUpdateOnly: true, manualQueueOnly: false, validDuration: 720 });
       }
     } catch (e) {
       // 반쯤 만든 정책은 지운다

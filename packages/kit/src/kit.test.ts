@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { azurePipelines, detectInfra, INFRA_SCRIPT, infraArgs, BB_DB_BEGIN, BB_DB_END, bitbucketDbBlock, bitbucketDbFile, bitbucketPipelines, changes, ciWorkflow, detect, GITLAB_DB_INCLUDE, gitlabCi, withDbInclude, installedVersion, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
+import { azurePipelines, detectInfra, INFRA_SCRIPT, infraArgs, BB_DB_BEGIN, BB_DB_END, bitbucketDbBlock, bitbucketDbFile, bitbucketPipelines, changes, ciWorkflow, detect, GITLAB_DB_INCLUDE, gitlabCi, withDbInclude, installedVersion, isKitFile, mergeSettings, modulesFor, plan, taskNames, usesHooksPath } from "./index.js";
 
 const reader = (files: Record<string, string>) => (p: string) => files[p] ?? null;
 /** 파일 묶음 → [읽기, 목록(하위 폴더는 끝에 /)] */
@@ -351,7 +351,7 @@ describe("짐작과 계획", () => {
     expect(f2.find((f) => f.path === ".gitlab-ci.yml")).toMatchObject({ action: "skip" });
     expect(f2.some((f) => f.path === ".gitlab/CODEOWNERS")).toBe(false);
     // 키트가 넣은 것은 고친다
-    const [r3, l3] = tree({ ...repo, ".gitlab-ci.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
+    const [r3, l3] = tree({ ...repo, ".gitlab-ci.yml": "# Baton 키트가 넣은 CI. 옛날 판\n" });
     expect(plan({ ...o, modules: ["ci"] }, r3, l3, "gitlab").find((f) => f.path === ".gitlab-ci.yml")).toMatchObject({ action: "update" });
     // DB 파이프라인이 키트 .gitlab-ci.yml 끝에 include 를 붙였으면, 키트를 다시 넣어도 그대로 (같은 글)
     const kitCi = gitlabCi(o);
@@ -390,7 +390,7 @@ describe("짐작과 계획", () => {
     expect(detect(r2, l2, "azure").modules).toEqual(["claude", "githooks", "pr"]);
     expect(plan({ ...o, modules: ["ci"] }, r2, l2, "azure").find((f) => f.path === "azure-pipelines.yml")).toMatchObject({ action: "skip" });
     // 키트가 넣은 것은 고친다
-    const [r3, l3] = tree({ ...repo, "azure-pipelines.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
+    const [r3, l3] = tree({ ...repo, "azure-pipelines.yml": "# Baton 키트가 넣은 CI. 옛날 판\n" });
     expect(plan({ ...o, modules: ["ci"] }, r3, l3, "azure").find((f) => f.path === "azure-pipelines.yml")).toMatchObject({ action: "update" });
     // 검사 명령이 없으면 안내만 하는 작업 하나
     expect(azurePipelines({ ...o, parts: [], dockerfiles: [], checkCommand: "", lintCommand: "", testCommand: "" })).toContain("- job: noop");
@@ -432,7 +432,7 @@ describe("짐작과 계획", () => {
     const [r2, l2] = tree({ ...repo, "bitbucket-pipelines.yml": "pipelines:\n  default: []\n" });
     expect(detect(r2, l2, "bitbucket").modules).toEqual(["claude", "githooks"]);
     expect(plan({ ...o, modules: ["ci"] }, r2, l2, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "skip" });
-    const [r3, l3] = tree({ ...repo, "bitbucket-pipelines.yml": "# Control Plane 키트가 넣은 CI. 옛날 판\n" });
+    const [r3, l3] = tree({ ...repo, "bitbucket-pipelines.yml": "# Baton 키트가 넣은 CI. 옛날 판\n" });
     expect(plan({ ...o, modules: ["ci"] }, r3, l3, "bitbucket").find((f) => f.path === "bitbucket-pipelines.yml")).toMatchObject({ action: "update" });
   });
 
@@ -534,7 +534,7 @@ describe("짐작과 계획", () => {
     expect(bitbucketDbFile(withDb.replace(/\n/g, "\r\n"), block2)).toBe(withDb.replace(block, block2));
     // 파일이 없으면 묶음만 든 파일 (키트 표시가 있어 키트가 이어서 쓴다)
     const only = bitbucketDbFile(null, block)!;
-    expect(only).toMatch(/^# Control Plane 키트가 넣은 Bitbucket Pipelines 파일/);
+    expect(only).toMatch(/^# Baton 키트가 넣은 Bitbucket Pipelines 파일/);
     expect(only).toContain(`\npipelines:\n${block}\n`);
     expect(detect(...tree({ "bitbucket-pipelines.yml": only }), "bitbucket").modules).toContain("ci");
     // 남의 파일은 null, 그래도 사람이 묶음을 넣어 두었으면 그 자리는 고친다
@@ -769,3 +769,16 @@ describe("훅", { timeout: 30_000 }, () => {
 });
 
 void dirname;
+
+describe("이름을 Baton 으로 바꾸기 전에 넣은 키트", () => {
+  it("예전 표식(Control Plane 키트)도 키트 파일로 알아보고, Bitbucket DB 묶음도 찾아 새 표식으로 바꿔 넣는다", () => {
+    expect(isKitFile("# Control Plane 키트가 넣은 CI.\n")).toBe(true);
+    expect(isKitFile("# Baton 키트가 넣은 CI.\n")).toBe(true);
+    expect(isKitFile("name: other\n")).toBe(false);
+    const old = "pipelines:\n  # --- Control Plane DB 파이프라인 시작 (설명) ---\n  custom:\n    control-plane-db: []\n  # --- Control Plane DB 파이프라인 끝 ---\n";
+    expect(bitbucketDbBlock(old)).toContain("control-plane-db");
+    const next = bitbucketDbFile(old, `${BB_DB_BEGIN} ---\n  custom: {}\n${BB_DB_END}`)!;
+    expect(next).toContain("Baton DB 파이프라인 시작");
+    expect(next).not.toContain("Control Plane DB");
+  });
+});

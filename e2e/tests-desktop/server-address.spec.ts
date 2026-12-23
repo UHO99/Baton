@@ -45,7 +45,7 @@ test("서버 주소 바꾸기: 잘못된 주소는 이유를 보이고, API 주�
   // 웹 화면 주소를 API 자리에 넣은 실수
   await api.fill("localhost:5174");
   await page.getByRole("button", { name: "연결" }).click();
-  await expect(page.getByRole("alert")).toContainText("Control Plane API 가 아닙니다");
+  await expect(page.getByRole("alert")).toContainText("Baton API 가 아닙니다");
   // 꺼진 서버
   await api.fill("http://127.0.0.1:9");
   await page.getByRole("button", { name: "연결" }).click();

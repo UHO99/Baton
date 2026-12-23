@@ -486,7 +486,7 @@ test("팀장: production에 승인 규칙을 걸면, GitHub이 물어 온 배포
   const box = page.getByRole("region", { name: "배포 승인 연결" });
   await box.getByRole("button", { name: "승인 규칙 걸기" }).click();
   await expect(box.getByRole("status")).toContainText("production 환경에 승인 규칙을 걸었습니다");
-  await expect(box).toContainText("Control Plane 승인이 필요합니다");
+  await expect(box).toContainText("Baton 승인이 필요합니다");
 
   // GitHub Actions가 production 배포를 시작 → GitHub이 우리 App에 물어 온다
   await hook("deployment_protection_rule", {
@@ -525,13 +525,13 @@ test("팀장: DB 탭에서 DB 파이프라인을 버튼 한 번으로 설치하�
   await form.getByRole("button", { name: "설치" }).click();
   const result = card.getByRole("list", { name: "설치 결과" });
   await expect(result).toContainText("PR #");
-  await expect(result).toContainText("CPLANE_TOKEN 비밀을 넣었습니다");
+  await expect(result).toContainText("BATON_TOKEN 비밀을 넣었습니다");
   await expect(result).toContainText("DEV_DB_URL 비밀을 넣었습니다");
   await expect(card.getByRole("list", { name: "설치 상태" })).toContainText("머지 대기");
   await expect(card.getByRole("list", { name: "설치 상태" })).toContainText("dev DB 주소: 있음");
   const state = (await (await fetch(`${GH}/_mock/state`)).json()) as { secrets: Record<string, Record<string, string>>; variables: Record<string, Record<string, string>> };
   expect(state.secrets["demo-org/shop"]!.DEV_DB_URL).toBe("postgres://ro:e2e-secret@db.internal:5432/app");
-  expect(state.variables["demo-org/shop"]).toMatchObject({ CPLANE_PROJECT: expect.any(String), CP_RUNNER: "self-hosted" });
+  expect(state.variables["demo-org/shop"]).toMatchObject({ BATON_PROJECT: expect.any(String), CP_RUNNER: "self-hosted" });
   // 화면에는 비밀값이 남지 않는다
   await expect(form.getByLabel("dev DB 주소")).toHaveValue("");
   await expect(card).not.toContainText("e2e-secret");

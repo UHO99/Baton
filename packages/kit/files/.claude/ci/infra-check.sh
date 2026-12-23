@@ -1,5 +1,5 @@
 #!/bin/sh
-# Control Plane 키트: 인프라 파일 검사. CI 가 부른다 (내 PC 에서도 sh 로 돌릴 수 있다).
+# Baton 키트: 인프라 파일 검사. CI 가 부른다 (내 PC 에서도 sh 로 돌릴 수 있다).
 #   --compose 파일   docker compose 문법·구조 (docker compose config). env_file 이 저장소에 없어도 된다
 #   --chart 폴더     Helm 차트: 의존 차트 받기 → helm lint → helm template 결과를 kubeconform 으로
 #   --kustomize 폴더 kustomize build 결과를 kubeconform 으로

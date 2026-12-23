@@ -388,7 +388,7 @@ function BranchProtection({ project, me, isProtected, onSaved }: { project: Proj
     <>
       {others.length > 0 && (
         <p className="hint warning" role="note" aria-label="이미 있는 보호">
-          이 저장소에는 이미 다른 보호가 걸려 있습니다: {others.join(", ")}. Control Plane 규칙과 함께 걸려 더 엄격한 쪽이 적용됩니다. 겹치지 않게 하려면 GitHub 저장소 설정 → Rules·Branches 에서 정리하세요.
+          이 저장소에는 이미 다른 보호가 걸려 있습니다: {others.join(", ")}. Baton 규칙과 함께 걸려 더 엄격한 쪽이 적용됩니다. 겹치지 않게 하려면 GitHub 저장소 설정 → Rules·Branches 에서 정리하세요.
         </p>
       )}
     <BranchProtectionForm
@@ -628,8 +628,8 @@ function Members({ project, me }: { project: Project; me: Member }) {
 export function inviteGuide(project: Project, who: { login: string; role: Role }) {
   const web = `${location.origin}/?project=${project.id}`;
   return [
-    `Control Plane «${project.name}» 프로젝트에 ${ROLE_LABEL[who.role]}(으)로 초대했습니다.`,
-    `1) 데스크톱 앱이 있으면 이 링크로 바로 열립니다 (서버 주소도 채워집니다): controlplane://open?project=${project.id}&api=${encodeURIComponent(API_BASE)}`,
+    `Baton «${project.name}» 프로젝트에 ${ROLE_LABEL[who.role]}(으)로 초대했습니다.`,
+    `1) 데스크톱 앱이 있으면 이 링크로 바로 열립니다 (서버 주소도 채워집니다): baton://open?project=${project.id}&api=${encodeURIComponent(API_BASE)}`,
     `   웹으로 열기: ${web}`,
     `   데스크톱 앱의 서버 주소: ${API_BASE}`,
     `2) GitHub 아이디 ${who.login} 으로 로그인하면 바로 참여됩니다.`,

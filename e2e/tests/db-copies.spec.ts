@@ -62,7 +62,7 @@ test("DB 탭: 마스킹 규칙과 드리프트", async ({ page, request }) => {
   expect(href).toContain("/tools/db-workflow.yml?project=");
   const yml = await request.get(href);
   expect(yml.status()).toBe(200);
-  expect(await yml.text()).toContain("node cplane.cjs db dump");
+  expect(await yml.text()).toContain("node baton.cjs db dump");
 
   // dev 구조 → 개발자 사본(같음) → dev 변경
   expect((await up(leadId, "dev", false, "customer-pg")).status()).toBe(201);
@@ -79,7 +79,7 @@ test("DB 탭: 마스킹 규칙과 드리프트", async ({ page, request }) => {
   // 개발자는 규칙을 읽기만
   await expect(rules.getByText("members.password_hash")).toBeVisible();
   await expect(rules.getByRole("button", { name: "저장" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "사용 방법" })).toContainText("cplane db copy");
+  await expect(page.getByRole("region", { name: "사용 방법" })).toContainText("baton db copy");
   await expect(page.getByRole("link", { name: /워크플로 내려받기/ })).toHaveCount(0);
 
   // 사본을 맞추면 같음

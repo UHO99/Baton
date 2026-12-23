@@ -155,7 +155,7 @@ export class ApprovalsService {
       await gh.reviewDeployment(l.installationId, l.repoId, l.fullName, claimed.callbackUrl, {
         environment: claimed.environment,
         state: decision,
-        comment: comment || (decision === "approved" ? "Control Plane에서 승인" : "Control Plane에서 거절"),
+        comment: comment || (decision === "approved" ? "Baton에서 승인" : "Baton에서 거절"),
       });
     } catch (e) {
       const msg = e instanceof GithubError ? e.message : (e as Error).message;

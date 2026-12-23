@@ -147,7 +147,7 @@ export function Logs({ project, me, preset }: { project: Project; me: Member; pr
       </div>
       <p className="hint">
         {target?.environment === "prod" ? <strong className="env env-prod">운영 로그 · 팀장만 </strong> : null}
-        플랫폼에서 그때그때 읽어 오며 Control Plane에 저장하지 않습니다. 이메일·전화번호·카드번호·토큰·비밀번호 같은 값은 가려서 보여 줍니다. 본 기록은 감사 로그에 남습니다.
+        플랫폼에서 그때그때 읽어 오며 Baton에 저장하지 않습니다. 이메일·전화번호·카드번호·토큰·비밀번호 같은 값은 가려서 보여 줍니다. 본 기록은 감사 로그에 남습니다.
       </p>
       {logs.error && <p className="error" role="alert">{(logs.error as Error).message}</p>}
       {msg && <p className={msg.kind === "error" ? "error" : "hint"} role={msg.kind === "error" ? "alert" : "status"}>{msg.text}</p>}

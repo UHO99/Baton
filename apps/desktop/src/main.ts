@@ -23,11 +23,22 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { type Launched, launchServers, repairDb, StartFailed } from "./servers";
-import { deepLinkFromArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
+import { deepLinkFromArgv, LEGACY_PROTOCOL, linkInArgv, parseDeepLink, PROTOCOL, projectUrl } from "./deeplink";
 import { compareVersions, initialChoice, loadChoice, loadFailMessage, normalizeOrigin, resolveServer, saveChoice, serverVersion, type ServerChoice, versionMessages } from "./server-config";
 import { hostname, networkInterfaces } from "node:os";
 import { addressCandidates, choosePort, loadTeamConfig, publicNetworks, saveTeamConfig, TeamServer, type TeamServerConfig, type TeamServerState } from "./team-server";
 import { TEAM_SCREEN, type TeamScreenModel } from "./team-screen";
+import { migrateUserData, workspaceDir } from "./rename-migrate";
+
+// 이름을 Baton 으로 바꾼 설치본: 사용자 폴더를 쓰기 전에(한 번만 실행 잠금보다 먼저) 예전 Control Plane 폴더를 옮겨 온다
+// CP_NO_MIGRATE=1: 시험이 이 PC 의 예전 폴더를 시험용 폴더로 복사하지 않게
+if (app.isPackaged && process.env.CP_NO_MIGRATE !== "1") {
+  try {
+    migrateUserData(app.getPath("appData"), app.getPath("userData"));
+  } catch (e) {
+    console.error("예전 데이터 폴더를 옮기지 못했습니다:", e);
+  }
+}
 
 /**
  * 붙을 서버 (server-config.ts): 개발 실행(패키징 전)은 앱이 API·웹 서버를 직접 켜고(local),
@@ -65,8 +76,8 @@ const SKILL_FILE =
 const allowedOrigin = () => new URL(WEB_URL).origin;
 /** 앱 아이콘. Windows는 작은 크기가 따로 들어 있는 .ico, 나머지는 1024px PNG */
 const APP_ICON = join(APP_DIR, "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
-/** 티켓 작업 폴더를 받는 곳. 기본값: 문서\Control Plane */
-const workspaceRoot = () => process.env.CP_WORKSPACE_DIR ?? join(app.getPath("documents"), "Control Plane");
+/** 티켓 작업 폴더를 받는 곳. 기본값: 문서\Baton */
+const workspaceRoot = () => process.env.CP_WORKSPACE_DIR ?? workspaceDir(app.getPath("documents"));
 
 /**
  * 메인 프로세스에서 API를 부른다.
@@ -105,7 +116,7 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1400,
     height: 900,
-    title: "Control Plane",
+    title: "Baton",
     icon: APP_ICON,
     // 다크 테마: 창이 뜰 때 흰 화면이 번쩍이지 않게, 제목 표시줄도 어둡게
     backgroundColor: "#0d0e10", // styles.css --chrome
@@ -149,7 +160,7 @@ function createWindow() {
   void start(win);
 }
 
-/** 초대 링크(controlplane://open?project=…&api=…)로 열린 프로젝트. 화면을 열 때 한 번 쓴다 */
+/** 초대 링크(baton://open?project=…&api=…)로 열린 프로젝트. 화면을 열 때 한 번 쓴다 */
 const firstLink = deepLinkFromArgv(process.argv);
 let pendingProject = firstLink?.project;
 /** 초대 링크가 알려 준 서버 주소: 지금 서버와 다르면 서버 주소 화면에 채워서 묻는다 */
@@ -190,7 +201,7 @@ async function useChoice(win: BrowserWindow, c: ServerChoice) {
   openApp(win);
 }
 
-const STARTING = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+const STARTING = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Baton</title><style>
 body{margin:0;height:100vh;display:grid;place-items:center;background:#0d0e10;color:#b6b8be;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
 html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}</style></head>
 <body><div role="status">팀 서버를 켜는 중…</div></body></html>`;
@@ -231,8 +242,8 @@ const canTeam = () => existsSync(join(TEAM_BUNDLE(), "main.mjs"));
 
 function teamGuide(url: string) {
   return [
-    "Control Plane 팀 서버에 참여해 주세요.",
-    "1) Control Plane 데스크톱 앱을 설치하고 실행합니다.",
+    "Baton 팀 서버에 참여해 주세요.",
+    "1) Baton 데스크톱 앱을 설치하고 실행합니다.",
     `2) 서버 주소 화면에 이 주소를 넣고 «연결»을 누릅니다: ${url}`,
     "3) GitHub 으로 로그인합니다. 팀장이 GitHub 아이디로 초대해야 프로젝트가 보입니다.",
     "같은 사내망이나 VPN 에 있어야 붙을 수 있습니다.",
@@ -348,7 +359,7 @@ function updateTray() {
   }
   const s = team.state;
   const label = s.state === "on" ? `팀 서버 켜짐 · ${s.url}` : s.state === "setup" ? `처음 설정 전 · ${s.url}` : s.state === "failed" ? "팀 서버를 켜지 못했습니다" : "팀 서버를 켜는 중…";
-  tray.setToolTip(`Control Plane - ${label}`);
+  tray.setToolTip(`Baton - ${label}`);
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label, enabled: false },
@@ -386,7 +397,7 @@ async function setAutoStart(on: boolean) {
 
 // ───────────── 서버 주소 화면 ─────────────
 
-const SERVER_SCREEN = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+const SERVER_SCREEN = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Baton</title><style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
 html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}
 main{width:min(560px,90vw)} h1{font-size:18px;margin:0 0 4px} p{margin:0 0 12px;color:#b6b8be} label{display:block;margin:12px 0 4px;font-weight:600}
@@ -396,7 +407,7 @@ button{background:#1c1e22;color:#e6e7ea;border:1px solid #33363c;border-radius:6
 button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:disabled{opacity:.5;cursor:default}
 #notice{display:none;color:#e0b25c} #err{display:none;border:1px solid #5a2a2a;background:#2a1517;border-radius:8px;padding:10px 14px;margin-top:12px;color:#e6e7ea}
 </style></head><body><main><h1>서버 주소</h1>
-<p>팀장이 알려 준 Control Plane 서버(API) 주소를 넣으세요. 초대 링크로 열면 미리 채워집니다.</p>
+<p>팀장이 알려 준 Baton 서버(API) 주소를 넣으세요. 초대 링크로 열면 미리 채워집니다.</p>
 <p id="notice" role="note"></p>
 <form id="f" onsubmit="go(event)"><label for="api">서버(API) 주소</label>
 <input id="api" name="api" placeholder="예: http://192.168.0.10:4320 또는 https://cp-api.example.com" autocomplete="url" required>
@@ -500,14 +511,14 @@ function openApp(win: BrowserWindow) {
 
 // ───────────── 서버 켜기 (시작 화면) ─────────────
 
-const SPLASH = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+const SPLASH = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Baton</title><style>
 body{margin:0;height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
 html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}
 main{width:min(560px,90vw)} h1{font-size:18px;margin:0 0 12px} #s{color:#b6b8be} #notes{color:#e0b25c;font-size:13px}
 #err{display:none;border:1px solid #5a2a2a;background:#2a1517;border-radius:8px;padding:14px 16px;margin-top:12px}
 #err p{margin:0 0 10px} .row{display:flex;gap:8px;flex-wrap:wrap} button{background:#1c1e22;color:#e6e7ea;border:1px solid #33363c;border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
 button.primary{background:#e8eaee;color:#111215;border-color:#e8eaee} button:disabled{opacity:.5;cursor:default} #hint{color:#8b8e95;font-size:12px;margin-top:10px} #team{color:#8b8e95;font-size:12px;margin-top:24px}
-</style></head><body><main><h1>Control Plane</h1><div id="s" role="status">서버를 켜는 중…</div><div id="notes"></div>
+</style></head><body><main><h1>Baton</h1><div id="s" role="status">서버를 켜는 중…</div><div id="notes"></div>
 <div id="err" role="alert"><p id="msg"></p><div class="row">
 <button class="primary" id="repair" onclick="act('repair')">DB 백업하고 고치기</button>
 <button onclick="act('retry')">다시 시도</button><button onclick="act('log')">로그 열기</button></div><div id="hint"></div></div>
@@ -757,7 +768,7 @@ async function syncTicket(args: { projectId: string; ticketId: string; userId?: 
   }
 }
 
-// ───────────── Herdr 연동: Control Plane이 Herdr 탭을 열고, 에이전트 상태를 티켓에 알린다 ─────────────
+// ───────────── Herdr 연동: Baton이 Herdr 탭을 열고, 에이전트 상태를 티켓에 알린다 ─────────────
 
 const herdrExec: Exec = (bin, args) =>
   new Promise((ok) =>
@@ -827,7 +838,7 @@ async function herdrTick() {
 }
 setInterval(() => void herdrTick(), 5000).unref();
 
-// ───────────── Control Plane 안에서 보기 (선택안 C): 티켓의 Herdr 터미널에 붙어 화면에 그린다 ─────────────
+// ───────────── Baton 안에서 보기 (선택안 C): 티켓의 Herdr 터미널에 붙어 화면에 그린다 ─────────────
 // node-pty(Windows용 미리 빌드된 파일 포함)로 `hc attach <터미널>`을 돌린다. 창을 닫으면 붙기만 끝나고 에이전트는 Herdr에서 계속 돈다.
 
 interface Pty {
@@ -977,11 +988,14 @@ ipcMain.handle("workspace:open", async (e, args: { projectId: string; ticketId: 
   if (err) throw new Error(`폴더를 열 수 없습니다: ${err}`);
 });
 
-// 초대 링크: 설치된 앱만 controlplane:// 을 맡는다 (개발 실행은 레지스트리를 건드리지 않는다)
+// 초대 링크: 설치된 앱만 baton:// (와 예전 controlplane://) 을 맡는다 (개발 실행은 레지스트리를 건드리지 않는다)
 if (app.isPackaged) {
   if (!app.requestSingleInstanceLock()) app.quit();
   // CP_NO_PROTOCOL=1: 시험에서 설치하지 않은 앱이 레지스트리의 링크 연결을 바꾸지 않게 (설치 프로그램이 등록한다)
-  if (process.env.CP_NO_PROTOCOL !== "1") app.setAsDefaultProtocolClient(PROTOCOL);
+  if (process.env.CP_NO_PROTOCOL !== "1") {
+    app.setAsDefaultProtocolClient(PROTOCOL);
+    app.setAsDefaultProtocolClient(LEGACY_PROTOCOL);
+  }
 }
 /** 이미 떠 있는 앱에 링크가 오면 그 프로젝트로 */
 function openLink(url: string | undefined) {
@@ -1006,7 +1020,7 @@ function openLink(url: string | undefined) {
   if (win.webContents.getURL().startsWith("data:")) pendingProject = link.project;
   else void win.loadURL(projectUrl(WEB_URL, link.project));
 }
-app.on("second-instance", (_e, argv) => openLink(argv.find((a) => a.startsWith(`${PROTOCOL}:`))));
+app.on("second-instance", (_e, argv) => openLink(linkInArgv(argv)));
 app.on("open-url", (e, url) => {
   e.preventDefault();
   if (app.isReady()) openLink(url);
@@ -1048,7 +1062,7 @@ app.on("browser-window-created", (_e, win) => {
       teamCfg = { ...teamCfg, closeNoticeShown: true };
       void saveTeamConfig(TEAM_FILE(), teamCfg);
       if (Notification.isSupported()) {
-        new Notification({ title: "Control Plane", body: "팀 서버는 계속 켜져 있습니다. 끄려면 트레이 아이콘에서 «팀 서버 끄고 종료»를 누르세요.", icon: APP_ICON }).show();
+        new Notification({ title: "Baton", body: "팀 서버는 계속 켜져 있습니다. 끄려면 트레이 아이콘에서 «팀 서버 끄고 종료»를 누르세요.", icon: APP_ICON }).show();
       }
     }
   });

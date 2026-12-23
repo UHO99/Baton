@@ -324,7 +324,7 @@ export class ReportsService {
     require(actor, "report.manage");
     const c = await this.getChannel(actor.projectId, id);
     try {
-      const r = await this.deliver(c, `# Control Plane 연결 확인\n\n## 확인\n- «${c.label}» 로 보고서를 보낼 수 있습니다\n`);
+      const r = await this.deliver(c, `# Baton 연결 확인\n\n## 확인\n- «${c.label}» 로 보고서를 보낼 수 있습니다\n`);
       return { ok: true, url: r.url };
     } catch (e) {
       return { ok: false, error: e instanceof SendError ? e.message : `보내지 못했습니다: ${(e as Error).message}` };

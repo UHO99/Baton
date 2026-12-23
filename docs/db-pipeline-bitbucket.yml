@@ -1,15 +1,15 @@
-# Control Plane DB 파이프라인 (Bitbucket). Bitbucket 은 파이프라인 파일을 bitbucket-pipelines.yml 하나만 읽어서,
-# 아래 "시작"부터 "끝"까지의 묶음을 그 파일의 pipelines: 아래에 넣는다 (키트 파일이면 Control Plane 이 PR 로 넣는다).
+# Baton DB 파이프라인 (Bitbucket). Bitbucket 은 파이프라인 파일을 bitbucket-pipelines.yml 하나만 읽어서,
+# 아래 "시작"부터 "끝"까지의 묶음을 그 파일의 pipelines: 아래에 넣는다 (키트 파일이면 Baton 이 PR 로 넣는다).
 #
-# 하는 일 (실데이터는 Control Plane 서버로 가지 않는다):
-#   1) dev DB의 구조(테이블·칸·관계, 데이터 없음)를 Control Plane에 올린다 → ERD·드리프트·제출물 스키마 미리 보기의 기준
+# 하는 일 (실데이터는 Baton 서버로 가지 않는다):
+#   1) dev DB의 구조(테이블·칸·관계, 데이터 없음)를 Baton에 올린다 → ERD·드리프트·제출물 스키마 미리 보기의 기준
 #   2) 개인정보를 가린 덤프를 만들어 그 실행의 아티팩트로만 남긴다 (Bitbucket 기본 14일, 저장소를 읽을 수 있는 사람이 받음)
 #      → 개발자가 받아 내 PC 사본에 넣는다
 #
-# 준비 (Control Plane 이 넣는다. 저장소 설정 → Pipelines → Repository variables):
-#   CPLANE_API_URL : Control Plane API 주소 (Bitbucket 러너에서 닿아야 한다)
-#   CPLANE_PROJECT : 프로젝트 키
-#   CPLANE_TOKEN   : 팀장 계정의 CI 전용 토큰 (Secured)
+# 준비 (Baton 이 넣는다. 저장소 설정 → Pipelines → Repository variables):
+#   BATON_API_URL : Baton API 주소 (Bitbucket 러너에서 닿아야 한다)
+#   BATON_PROJECT : 프로젝트 키
+#   BATON_TOKEN   : 팀장 계정의 CI 전용 토큰 (Secured)
 #   DEV_DB_URL     : dev DB 접속 주소 (Secured, 읽기 전용 계정 권장)
 #   자체 러너: dev DB 가 사내에만 있으면 그 망의 Linux 러너에 라벨을 붙이고 설정 → DB 의 "러너"에 적는다 (runs-on 으로 들어감)
 #
@@ -18,22 +18,22 @@
 #
 # 개발자가 가린 덤프를 받아 내 PC 사본에 넣기:
 #   Pipelines → 그 실행 → Artifacts → masked-dump.sql 내려받기
-#   cplane db restore --to postgres://app:app@localhost:5434/app masked-dump.sql --clean
+#   baton db restore --to postgres://app:app@localhost:5434/app masked-dump.sql --clean
 pipelines:
-  # --- Control Plane DB 파이프라인 시작 (설정 → DB 에서 넣음. 끝 줄까지는 Control Plane 이 고칩니다) ---
+  # --- Baton DB 파이프라인 시작 (설정 → DB 에서 넣음. 끝 줄까지는 Baton 이 고칩니다) ---
   custom:
     control-plane-db:
       - step: &cp-db
-          name: "Control Plane DB"
+          name: "Baton DB"
           image: node:22
           max-time: 30
 __RUNS_ON__
           script:
-            # 명령은 셸 변수 대신 환경변수 DEV_DB_URL·CPLANE_PROJECT 를 cplane 이 읽는다 (값을 출력하지 않는다)
-            - node -e "fetch(process.env.CPLANE_API_URL+'/tools/cplane.cjs').then(r=>{if(!r.ok)throw new Error('cplane 받기 실패 '+r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('cplane.cjs',Buffer.from(b)))"
-            - node cplane.cjs db snapshot --source dev --label dev-db
+            # 명령은 셸 변수 대신 환경변수 DEV_DB_URL·BATON_PROJECT 를 baton 이 읽는다 (값을 출력하지 않는다)
+            - node -e "fetch(process.env.BATON_API_URL+'/tools/baton.cjs').then(r=>{if(!r.ok)throw new Error('baton 받기 실패 '+r.status);return r.arrayBuffer()}).then(b=>require('fs').writeFileSync('baton.cjs',Buffer.from(b)))"
+            - node baton.cjs db snapshot --source dev --label dev-db
             # 큰 테이블은 --max-rows 5000 처럼 줄일 수 있다
-            - node cplane.cjs db dump --out masked-dump.sql
+            - node baton.cjs db dump --out masked-dump.sql
           artifacts:
             - masked-dump.sql
   branches:
@@ -47,4 +47,4 @@ __RUNS_ON__
                 - "drizzle/**"
                 - "migrations/**"
                 - "prisma/migrations/**"
-  # --- Control Plane DB 파이프라인 끝 ---
+  # --- Baton DB 파이프라인 끝 ---

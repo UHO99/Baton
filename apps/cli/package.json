@@ -2,9 +2,10 @@
   "name": "@cp/cli",
   "version": "0.1.0",
   "private": true,
-  "description": "Control Plane 명령줄 도구 (cplane). VS Code 확장·herdr 플러그인도 이 기능을 쓴다.",
+  "description": "Baton 명령줄 도구 (baton). VS Code 확장·herdr 플러그인도 이 기능을 쓴다.",
   "bin": {
-    "cplane": "bin/cplane.js"
+    "baton": "bin/baton.js",
+    "cplane": "bin/baton.js"
   },
   "main": "dist/cli.js",
   "scripts": {

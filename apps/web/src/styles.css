@@ -1,4 +1,4 @@
-/* ═══════════════ Control Plane 디자인 (2026-12-20 정리) ═══════════════
+/* ═══════════════ Baton 디자인 (2026-12-20 정리) ═══════════════
    근거 두 갈래를 한 벌로 묶었다.
    ① 바탕·면 색 = Herdr(graphite) 실측. 데스크톱에서 Herdr 창과 나란히 쓰므로 같은 집처럼 보여야 한다.
       (herdr-shot-*.png 픽셀 실측: 창 #0a0b0d · 사이드바 #101114 · 터미널 #0f1013 · 고른 줄 #262629
@@ -795,7 +795,7 @@ ol.timeline li.tl-deploy::before { background: var(--green); }
 .log-attach { display: flex; gap: 8px; align-items: center; font-size: var(--fs-sm); }
 .log-lines-attached { font-family: var(--mono); font-size: var(--fs-sm); background: var(--chrome); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; margin-top: 2px; white-space: pre-wrap; word-break: break-all; color: var(--fg-2); }
 
-/* ───────────── 20. Control Plane 안의 Herdr 터미널 ─────────────
+/* ───────────── 20. Baton 안의 Herdr 터미널 ─────────────
    Herdr 창과 같은 틀: 바탕 = Herdr 터미널 #0f1013, 머리줄 = 크롬 색 */
 .term-overlay { position: fixed; inset: 28px 28px 28px calc(var(--side-w) + 12px); z-index: 50; background: #0f1013; border: 1px solid var(--line-2); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); display: flex; flex-direction: column; overflow: hidden; }
 .term-head { display: flex; gap: 12px; align-items: center; height: 40px; padding: 0 8px 0 16px; background: var(--chrome); border-bottom: 1px solid var(--line); color: var(--fg); font-size: var(--fs-sm); }

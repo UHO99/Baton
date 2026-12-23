@@ -1,5 +1,5 @@
 /**
- * Control Plane 안에서 보기 (데스크톱 앱 전용): 티켓의 Herdr 터미널을 xterm.js로 그린다.
+ * Baton 안에서 보기 (데스크톱 앱 전용): 티켓의 Herdr 터미널을 xterm.js로 그린다.
  * 입력은 그대로 그 터미널로 간다 (Claude에게 답하기·승인하기). 닫으면 붙기만 끝나고 에이전트는 Herdr에서 계속 돈다.
  */
 import { FitAddon } from "@xterm/addon-fit";

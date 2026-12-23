@@ -332,7 +332,7 @@ export class TicketsService {
   }
 
   /**
-   * 바깥(Notion)에서 바꾼 상태를 받는다. 사람 권한 대신 Control Plane 의 상태 규칙만 본다:
+   * 바깥(Notion)에서 바꾼 상태를 받는다. 사람 권한 대신 Baton 의 상태 규칙만 본다:
    * 할당·진행·리뷰는 담당자가 있어야 하고, 백로그로 돌리면 담당자를 비운다. 어기면 이유를 돌려준다.
    */
   async setStatusFromOutside(projectId: string, id: string, status: TicketStatus, via: "notion"): Promise<{ ok: true; ticket: Ticket } | { ok: false; reason: string; retry?: true }> {
@@ -340,13 +340,13 @@ export class TicketsService {
     if (!t) return { ok: false, reason: "티켓이 없습니다" };
     if (t.status === status) return { ok: true, ticket: t };
     if ((status === "assigned" || status === "in_progress" || status === "review") && !t.assigneeId)
-      return { ok: false, reason: "담당자가 없는 티켓은 할당·진행·리뷰로 옮길 수 없습니다. Control Plane 에서 먼저 담당자를 정하세요" };
+      return { ok: false, reason: "담당자가 없는 티켓은 할당·진행·리뷰로 옮길 수 없습니다. Baton 에서 먼저 담당자를 정하세요" };
     const [updated] = await this.db
       .update(tickets)
       .set({ status, ...(status === "backlog" ? { assigneeId: null } : {}), version: sql`${tickets.version} + 1` })
       .where(and(eq(tickets.id, id), eq(tickets.version, t.version)))
       .returning();
-    if (!updated) return { ok: false, reason: "같은 때 Control Plane 에서도 바뀌었습니다", retry: true };
+    if (!updated) return { ok: false, reason: "같은 때 Baton 에서도 바뀌었습니다", retry: true };
     await this.db.insert(ticketEvents).values({ orgId: t.orgId, ticketId: id, type: "status_changed", actorId: null, payload: { from: t.status, to: status, via } });
     return { ok: true, ticket: updated };
   }

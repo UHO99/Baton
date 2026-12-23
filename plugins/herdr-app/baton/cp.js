@@ -1,30 +1,30 @@
-// cplane CLI 호출 (실제 일은 CLI가 한다: 데스크톱 앱·VS Code·herdr TUI 플러그인과 같은 코드)
+// baton CLI 호출 (실제 일은 CLI가 한다: 데스크톱 앱·VS Code·herdr TUI 플러그인과 같은 코드)
 import { exec, readTextFile, appHome } from "herdr";
 
-/** mods/control-plane/config.json: { "node": "node", "cplane": "C:/.../apps/cli/bin/cplane.js", "apiUrl": "http://localhost:4310" } */
+/** mods/baton/config.json: { "node": "node", "baton": "C:/.../apps/cli/bin/baton.js", "apiUrl": "http://localhost:4310" } */
 export async function config() {
   // 매번 읽는다: 데모 스크립트처럼 실행 중에 설정이 바뀔 수 있다 (작은 파일이라 부담 없음)
-  const text = await readTextFile(`${appHome()}/mods/control-plane/config.json`).catch(() => null);
+  const text = await readTextFile(`${appHome()}/mods/baton/config.json`).catch(() => null);
   let c = {};
   try { c = text ? JSON.parse(text) : {}; } catch { c = {}; }
-  return { node: c.node || "node", cplane: c.cplane || "cplane", apiUrl: c.apiUrl || "http://localhost:4310", demo: Boolean(c.demo) };
+  return { node: c.node || "node", baton: c.baton || c.cplane || "baton", apiUrl: c.apiUrl || "http://localhost:4310", demo: Boolean(c.demo) };
 }
 
-const viaNode = (c) => /\.[cm]?js$/.test(c.cplane);
+const viaNode = (c) => /\.[cm]?js$/.test(c.baton);
 
-/** cplane 실행. --json이면 풀어서 돌려준다. 실패하면 사람이 읽을 메시지로 던진다. */
-export async function cplane(args, timeout = 120000) {
+/** baton 실행. --json이면 풀어서 돌려준다. 실패하면 사람이 읽을 메시지로 던진다. */
+export async function baton(args, timeout = 120000) {
   const c = await config();
-  const [cmd, argv] = viaNode(c) ? [c.node, [c.cplane, ...args]] : [c.cplane, args];
+  const [cmd, argv] = viaNode(c) ? [c.node, [c.baton, ...args]] : [c.baton, args];
   const r = await exec(cmd, argv, { timeout });
   if (args.includes("--json")) {
     let data = null;
     try { data = JSON.parse(r.stdout || "null"); } catch { /* JSON이 아니면 아래에서 오류 */ }
     if (data && data.error) throw Object.assign(new Error(data.error), { code: r.code });
-    if (r.code !== 0 || data === null) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `cplane ${args[0]} 실패`), { code: r.code });
+    if (r.code !== 0 || data === null) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `baton ${args[0]} 실패`), { code: r.code });
     return { data, notice: r.stderr.trim() };
   }
-  if (r.code !== 0) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `cplane ${args[0]} 실패 (${r.code})`), { code: r.code });
+  if (r.code !== 0) throw Object.assign(new Error((r.stderr || r.stdout).trim() || `baton ${args[0]} 실패 (${r.code})`), { code: r.code });
   return { out: r.stdout.trim(), notice: r.stderr.trim() };
 }
 
@@ -35,7 +35,7 @@ export const needsLogin = (e) => e?.code === 3 || /로그인/.test(e?.message ??
 
 /** 작업 시작: 동기화 → 맥락 파일 → 새 탭에서 Claude Code (맥락은 --append-system-prompt-file) */
 export async function startPlan(key) {
-  const { data, notice } = await cplane(["start", key, "--no-claude", "--json"]);
+  const { data, notice } = await baton(["start", key, "--no-claude", "--json"]);
   return {
     notice,
     tab: { name: key, folder: data.dir, argv: ["claude", "--append-system-prompt-file", data.contextFile] },

@@ -1,5 +1,5 @@
 /**
- * Control Plane 공통 키트: 어느 프로젝트에나 도움이 되는 Claude Code 스킬·에이전트·훅과 CI·PR 틀.
+ * Baton 공통 키트: 어느 프로젝트에나 도움이 되는 Claude Code 스킬·에이전트·훅과 CI·PR 틀.
  * (플래너 키트에서 프로젝트 고유 부분을 걷어 내고 일반화했다)
  *
  *   detect(읽기, 목록)    → 저장소를 보고 언어·패키지 관리자·검사 명령·훅 도구를 짐작
@@ -13,7 +13,7 @@
  * - 여러 언어가 섞인 저장소(backend/ 는 Java, web/ 은 Node 처럼)는 폴더마다 언어를 짐작해 parts 로 둔다.
  *   push 전 검사는 바뀐 폴더만, CI 는 폴더마다 따로 돈다
  *
- * 쓰는 곳: API(GitHub App 으로 PR 열기), CLI(cplane kit, 로컬 폴더에 바로 쓰기)
+ * 쓰는 곳: API(GitHub App 으로 PR 열기), CLI(baton kit, 로컬 폴더에 바로 쓰기)
  */
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
@@ -52,32 +52,41 @@ export function modulesFor(host: Host = "github"): Record<KitModule, { label: st
     pr: { label: "MR 틀", detail: "MR 기본 설명 틀(.gitlab/merge_request_templates/Default.md)과 CODEOWNERS 틀" },
   };
 }
-const KIT_MARK = "Control Plane 키트";
-/** GitLab DB 파이프라인 (Control Plane 이 MR 로 넣는다). .gitlab-ci.yml 끝의 include 로 불러온다 */
+const KIT_MARK = "Baton 키트";
+/** 이름을 Baton 으로 바꾸기 전에 넣은 키트의 표식. 이미 설치된 저장소를 «우리 파일»로 알아보는 데만 쓴다 */
+const LEGACY_KIT_MARK = "Control Plane 키트";
+/** 키트가 넣은 파일인가 (예전 이름으로 넣은 것도) */
+export const isKitFile = (text: string) => text.includes(KIT_MARK) || text.includes(LEGACY_KIT_MARK);
+/** GitLab DB 파이프라인 (Baton 이 MR 로 넣는다). .gitlab-ci.yml 끝의 include 로 불러온다 */
 export const GITLAB_DB_FILE = ".gitlab/control-plane-db.yml";
-export const GITLAB_DB_INCLUDE = `# Control Plane DB 파이프라인 (설정 → DB 에서 넣음)\ninclude:\n  - local: ${GITLAB_DB_FILE}\n`;
+export const GITLAB_DB_INCLUDE = `# Baton DB 파이프라인 (설정 → DB 에서 넣음)\ninclude:\n  - local: ${GITLAB_DB_FILE}\n`;
 /** .gitlab-ci.yml 끝에 DB 파이프라인 include 를 붙인다 (키트가 다시 만들어도 같은 글이 되게) */
 export const withDbInclude = (text: string) => `${text.replace(/\s*$/, "")}\n\n${GITLAB_DB_INCLUDE}`;
 /** GitLab: 키트가 넣지 않은 .gitlab-ci.yml 이 있는지 */
 const otherGitlabCi = (read: Read) => {
   const cur = read(".gitlab-ci.yml");
-  return cur !== null && !cur.includes(KIT_MARK);
+  return cur !== null && !isKitFile(cur);
 };
 /**
  * Bitbucket DB 파이프라인: 파이프라인 파일이 bitbucket-pipelines.yml 하나뿐이라, 그 파일의 pipelines: 아래에 표시한 묶음으로 넣는다.
  * 키트가 파일을 다시 만들어도 이 묶음은 그대로 둔다.
  */
-export const BB_DB_BEGIN = "  # --- Control Plane DB 파이프라인 시작";
-export const BB_DB_END = "  # --- Control Plane DB 파이프라인 끝 ---";
+export const BB_DB_BEGIN = "  # --- Baton DB 파이프라인 시작";
+export const BB_DB_END = "  # --- Baton DB 파이프라인 끝 ---";
+/** 이름을 바꾸기 전에 넣은 묶음의 표식 (찾을 때만 쓰고, 다시 쓸 때는 새 표식으로) */
+const BB_DB_LEGACY = ["  # --- Control Plane DB 파이프라인 시작", "  # --- Control Plane DB 파이프라인 끝 ---"] as const;
 /** 일정·수동 실행에서 고르는 custom 파이프라인 이름 */
 export const BB_DB_PIPELINE = "control-plane-db";
 /** bitbucket-pipelines.yml 안의 DB 파이프라인 묶음 (시작 줄부터 끝 줄까지, 없으면 null) */
 export function bitbucketDbBlock(text: string | null): string | null {
   if (!text) return null;
   const t = text.replace(/\r\n/g, "\n");
-  const i = t.indexOf(BB_DB_BEGIN);
-  const j = t.indexOf(BB_DB_END, i);
-  return i < 0 || j < 0 ? null : t.slice(i, j + BB_DB_END.length);
+  for (const [begin, end] of [[BB_DB_BEGIN, BB_DB_END], BB_DB_LEGACY]) {
+    const i = t.indexOf(begin);
+    const j = i < 0 ? -1 : t.indexOf(end, i);
+    if (i >= 0 && j >= 0) return t.slice(i, j + end.length);
+  }
+  return null;
 }
 /** DB 묶음을 바꿔 넣거나 끝에 붙인다 (block 이 null 이면 뺀다). 키트 파일처럼 pipelines: 가 마지막 최상위 칸이어야 한다 */
 export function withBitbucketDb(text: string, block: string | null): string {
@@ -92,18 +101,18 @@ export function withBitbucketDb(text: string, block: string | null): string {
  */
 export function bitbucketDbFile(cur: string | null, block: string): string | null {
   if (cur === null) return `# ${KIT_MARK}가 넣은 Bitbucket Pipelines 파일. 키트의 PR 검사를 넣으면 이 파일에 함께 들어갑니다.\npipelines:\n${block}\n`;
-  if (!cur.includes(KIT_MARK) && !bitbucketDbBlock(cur)) return null;
+  if (!isKitFile(cur) && !bitbucketDbBlock(cur)) return null;
   return withBitbucketDb(cur, block);
 }
 /** Bitbucket: 키트가 넣지 않은 bitbucket-pipelines.yml 이 있는지 */
 const otherBitbucketPipelines = (read: Read) => {
   const cur = read("bitbucket-pipelines.yml");
-  return cur !== null && !cur.includes(KIT_MARK);
+  return cur !== null && !isKitFile(cur);
 };
 /** Azure DevOps: 키트가 넣지 않은 azure-pipelines.yml 이 있는지 */
 const otherAzurePipelines = (read: Read) => {
   const cur = read("azure-pipelines.yml");
-  return cur !== null && !cur.includes(KIT_MARK);
+  return cur !== null && !isKitFile(cur);
 };
 
 export type PackageManager = "pnpm" | "npm" | "yarn" | "bun";
@@ -188,7 +197,7 @@ const run = (pm: PackageManager, script: string) => (pm === "npm" ? `npm run ${s
 
 /** 이 저장소의 다른 CI 워크플로 (키트의 ci.yml 말고) */
 export function otherWorkflows(read: Read, list: List): string[] {
-  const ours = (read(".github/workflows/ci.yml") ?? "").includes("Control Plane 키트");
+  const ours = isKitFile(read(".github/workflows/ci.yml") ?? "");
   return list(".github/workflows").filter((n) => /\.ya?ml$/.test(n) && !(n === "ci.yml" && ours));
 }
 
@@ -687,7 +696,7 @@ export function mergeSettings(existing: string | null): string {
 export function kitConfig(o: KitOptions, installed: Record<string, string> = {}): string {
   return `${JSON.stringify(
     {
-      $comment: "Control Plane 키트 설정. 훅과 .githooks/pre-push 가 읽습니다. 고쳐도 됩니다 (다시 넣어도 이 파일은 그대로 둡니다)",
+      $comment: "Baton 키트 설정. 훅과 .githooks/pre-push 가 읽습니다. 고쳐도 됩니다 (다시 넣어도 이 파일은 그대로 둡니다)",
       version: KIT_VERSION,
       protectedBranches: o.protectedBranches,
       checkCommand: o.checkCommand,
@@ -838,7 +847,7 @@ export function ciWorkflow(o: KitOptions): string {
     : [];
   const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker, ...infra];
   return [
-    "# Control Plane 키트가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).",
+    "# Baton 키트가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).",
     "# 명령은 .claude/kit.json 과 같게 두세요. 시험이 느리면 matrix 로 나눌 수 있습니다 (vitest --shard=${{ matrix.shard }}/4).",
     "name: ci",
     "on:",
@@ -982,7 +991,7 @@ export function gitlabCi(o: KitOptions, opts: { dbPipeline?: boolean } = {}): st
 
 /**
  * azure-pipelines.yml: PR 마다 타입 검사·린트·시험을 따로.
- * Azure Repos 는 YAML 의 pr 트리거를 쓰지 않아, Control Plane 이 기본 브랜치 보호를 걸 때 이 파일을 빌드 유효성 검사로 등록한다.
+ * Azure Repos 는 YAML 의 pr 트리거를 쓰지 않아, Baton 이 기본 브랜치 보호를 걸 때 이 파일을 빌드 유효성 검사로 등록한다.
  * 작업은 Microsoft 호스팅 ubuntu 에이전트에서 GitLab 판과 같은 언어 이미지를 docker 로 돌린다 (컨테이너 작업의 glibc·ENTRYPOINT 제약을 피함).
  */
 export function azurePipelines(o: KitOptions): string {
@@ -1055,7 +1064,7 @@ export function azurePipelines(o: KitOptions): string {
   return [
     `# ${KIT_MARK}가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).`,
     "# 명령은 .claude/kit.json 과 같게 두세요.",
-    "# Azure Repos 는 YAML 로 PR 트리거를 걸 수 없습니다. Control Plane 설정에서 기본 브랜치 보호를 걸면 이 파일을 PR 검사(빌드 유효성 검사)로 등록합니다.",
+    "# Azure Repos 는 YAML 로 PR 트리거를 걸 수 없습니다. Baton 설정에서 기본 브랜치 보호를 걸면 이 파일을 PR 검사(빌드 유효성 검사)로 등록합니다.",
     "# 작업은 Microsoft 호스팅 에이전트에서 언어 이미지를 docker 로 돌립니다. 자체 에이전트를 쓰면 그 에이전트에 docker 가 있어야 합니다.",
     "trigger: none",
     "",
@@ -1138,7 +1147,7 @@ export function bitbucketPipelines(o: KitOptions): string {
 }
 
 const CLAUDE_IMPORT = "@.claude/KIT.md";
-const ATTR = ["# Control Plane 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf", ".claude/ci/* text eol=lf"];
+const ATTR = ["# Baton 키트: 훅은 LF 여야 Windows 에서도 돈다", ".claude/hooks/* text eol=lf", ".githooks/* text eol=lf", ".claude/ci/* text eol=lf"];
 
 /** 넣을 파일 목록 */
 export function plan(o: KitOptions, read: Read, list: List = noList, host: Host = "github"): PlannedFile[] {
@@ -1193,7 +1202,7 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
     const md = read("CLAUDE.md");
     if (md === null) put("CLAUDE.md", `# 프로젝트 규칙\n\n<!-- 이 프로젝트의 스택, 명령, 근거 문서 위치를 적으세요 -->\n\n${CLAUDE_IMPORT}\n`);
     else if (md.includes(CLAUDE_IMPORT)) out.push({ path: "CLAUDE.md", text: md, action: "same" });
-    else out.push({ path: "CLAUDE.md", text: `${md.replace(/\s*$/, "")}\n\n<!-- Control Plane 공통 규칙 -->\n${CLAUDE_IMPORT}\n`, action: "merge", note: "끝에 공통 규칙 불러오기 한 줄을 더합니다" });
+    else out.push({ path: "CLAUDE.md", text: `${md.replace(/\s*$/, "")}\n\n<!-- Baton 공통 규칙 -->\n${CLAUDE_IMPORT}\n`, action: "merge", note: "끝에 공통 규칙 불러오기 한 줄을 더합니다" });
   }
   if (has("claude") || has("githooks")) {
     const ga = read(".gitattributes");
@@ -1246,7 +1255,7 @@ export function plan(o: KitOptions, read: Read, list: List = noList, host: Host 
     const p = ".github/workflows/ci.yml";
     const cur = read(p);
     const others = otherWorkflows(read, list).filter((n) => n !== "ci.yml");
-    if (cur !== null && !cur.includes("Control Plane 키트")) out.push({ path: p, text: cur, action: "skip", note: "이미 다른 ci.yml 이 있어 건드리지 않습니다" });
+    if (cur !== null && !isKitFile(cur)) out.push({ path: p, text: cur, action: "skip", note: "이미 다른 ci.yml 이 있어 건드리지 않습니다" });
     else put(p, ciWorkflow(o), others.length ? { note: `다른 워크플로(${others.join(", ")})가 이미 있어 같은 검사가 두 번 돌 수 있습니다. 겹치면 하나를 끄세요` } : {});
   }
   if (has("pr") && host === "bitbucket") {

@@ -228,7 +228,7 @@ describe("데스크톱 로그인 (시스템 브라우저 + 루프백)", () => {
 
 describe("개인 API 토큰 (CLI·VS Code·herdr)", () => {
   const LOOP = "http://127.0.0.1:53222/callback";
-  async function cliLogin(login: string, name = "cplane on test-pc") {
+  async function cliLogin(login: string, name = "baton on test-pc") {
     const start = await call("GET", `/auth/github/start?desktop=1&redirect=${encodeURIComponent(LOOP)}&login=${login}`);
     const atGithub = await fetch(start.headers.location as string, { redirect: "manual" });
     const cb = new URL(atGithub.headers.get("location")!);

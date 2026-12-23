@@ -547,7 +547,7 @@ export function ApprovalSettings({ project, me }: { project: Project; me: Member
       </p>
       {q.data.environment && (
         <p>
-          지금: <span className="env env-prod">{q.data.environment}</span> 환경 배포는 Control Plane 승인이 필요합니다.
+          지금: <span className="env env-prod">{q.data.environment}</span> 환경 배포는 Baton 승인이 필요합니다.
         </p>
       )}
       {msg && (

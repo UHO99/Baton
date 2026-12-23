@@ -68,7 +68,7 @@ export function initialChoice(o: { packaged: boolean; env: NodeJS.ProcessEnv; sa
 type Fetch = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
 /**
- * 넣은 주소가 Control Plane API 인지 확인하고, 웹 화면 주소를 정한다.
+ * 넣은 주소가 Baton API 인지 확인하고, 웹 화면 주소를 정한다.
  * 웹 주소를 비워 두면 서버가 알려 준 주소(/auth/config 의 webUrl)를 쓴다
  */
 export async function resolveServer(
@@ -84,14 +84,14 @@ export async function resolveServer(
   try {
     const res = await fetcher(`${api}/auth/config`, { signal: AbortSignal.timeout(timeoutMs) });
     body = res.ok ? await res.json().catch(() => undefined) : undefined;
-    if (!res.ok) return { ok: false, message: `${api} 가 Control Plane 서버로 응답하지 않습니다 (HTTP ${res.status}). 웹 화면 주소가 아니라 API 주소를 넣었는지 확인하세요` };
+    if (!res.ok) return { ok: false, message: `${api} 가 Baton 서버로 응답하지 않습니다 (HTTP ${res.status}). 웹 화면 주소가 아니라 API 주소를 넣었는지 확인하세요` };
   } catch {
     return { ok: false, message: `${api} 에 연결할 수 없습니다. 주소·포트와 서버가 켜져 있는지, 방화벽을 확인하세요` };
   }
   const cfg = body as { mode?: unknown; webUrl?: unknown } | undefined;
   // setup: 처음 설정 전인 팀 서버 (붙으면 처음 설정 화면이 나온다)
   if (!cfg || (cfg.mode !== "dev" && cfg.mode !== "github" && cfg.mode !== "setup")) {
-    return { ok: false, message: `${api} 는 Control Plane API 가 아닙니다. 웹 화면 주소가 아니라 API 주소를 넣었는지 확인하세요` };
+    return { ok: false, message: `${api} 는 Baton API 가 아닙니다. 웹 화면 주소가 아니라 API 주소를 넣었는지 확인하세요` };
   }
   const web = webIn ?? (typeof cfg.webUrl === "string" ? normalizeOrigin(cfg.webUrl) : null);
   if (!web) return { ok: false, message: "서버가 웹 화면 주소를 알려 주지 않았습니다. 웹 화면 주소도 넣으세요" };

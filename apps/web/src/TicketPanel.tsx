@@ -769,7 +769,7 @@ function WorkGuide({
   repo: boolean | null;
 }) {
   const [copied, setCopied] = useState(false);
-  const cmd = `cplane start ${t.key}`;
+  const cmd = `baton start ${t.key}`;
   const readable = spec && !spec.hidden ? spec : null;
   return (
     <div className="work-guide" role="note" aria-label="작업 안내">

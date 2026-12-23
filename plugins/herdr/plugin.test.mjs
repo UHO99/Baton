@@ -1,11 +1,11 @@
-// herdr 없이 플러그인 확인: 매니페스트 검사 + 가짜 herdr·cplane 실행 파일로 작업 시작 흐름 확인
+// herdr 없이 플러그인 확인: 매니페스트 검사 + 가짜 herdr·baton 실행 파일로 작업 시작 흐름 확인
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
 import { describe, expect, it } from "vitest";
-import { cplane, lastTicket, resolveCplane, startTicket } from "./lib.mjs";
+import { baton, lastTicket, resolveCplane, startTicket } from "./lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -42,13 +42,13 @@ describe("매니페스트", () => {
   });
 });
 
-describe("cplane 찾기", () => {
-  it("설정 파일 > CPLANE_BIN > 이 저장소의 apps/cli", () => {
+describe("baton 찾기", () => {
+  it("설정 파일 > BATON_BIN > 이 저장소의 apps/cli", () => {
     const cfg = mkdtempSync(join(tmpdir(), "herdr-cfg-"));
-    expect(resolveCplane({})[1]).toMatch(/apps[\\/]cli[\\/]bin[\\/]cplane\.js$/);
-    expect(resolveCplane({ CPLANE_BIN: "/x/cplane" })).toEqual(["/x/cplane"]);
-    writeFileSync(join(cfg, "config.json"), JSON.stringify({ cplane: "/y/cplane.js" }));
-    expect(resolveCplane({ CPLANE_BIN: "/x/cplane", HERDR_PLUGIN_CONFIG_DIR: cfg })).toEqual([process.execPath, "/y/cplane.js"]);
+    expect(resolveCplane({})[1]).toMatch(/apps[\\/]cli[\\/]bin[\\/]baton\.js$/);
+    expect(resolveCplane({ BATON_BIN: "/x/baton" })).toEqual(["/x/baton"]);
+    writeFileSync(join(cfg, "config.json"), JSON.stringify({ baton: "/y/baton.js" }));
+    expect(resolveCplane({ BATON_BIN: "/x/baton", HERDR_PLUGIN_CONFIG_DIR: cfg })).toEqual([process.execPath, "/y/baton.js"]);
   });
 });
 
@@ -58,7 +58,7 @@ describe("티켓 작업 시작", () => {
     const ws = join(dir, "ws", "demo-org", "shop");
     const cp = fakeBin(
       dir,
-      "cplane",
+      "baton",
       `const [cmd, key] = argv;
 if (cmd === "start") { console.error("새 커밋을 받음"); console.log(${JSON.stringify(ws)}); }
 else if (cmd === "context") console.log("# 티켓 " + key + "\\n- git commit·push는 하지 않는다");
@@ -73,7 +73,7 @@ else console.log("{}");`,
     );
     const env = {
       ...process.env,
-      CPLANE_BIN: cp,
+      BATON_BIN: cp,
       HERDR_BIN_PATH: hd,
       HERDR_PANE_ID: "w1:p1",
       HERDR_PLUGIN_STATE_DIR: join(dir, "state"),
@@ -85,7 +85,7 @@ else console.log("{}");`,
     const { dir, ws, env } = setup();
     const r = await startTicket("PRJ-1", env);
     expect(r.dir).toBe(ws);
-    expect(r.notice).toBe("새 커밋을 받음"); // cplane의 stderr 안내가 그대로 전달된다
+    expect(r.notice).toBe("새 커밋을 받음"); // baton의 stderr 안내가 그대로 전달된다
     expect(readFileSync(r.ctxFile, "utf8")).toContain("git commit·push는 하지 않는다");
     expect(r.ctxFile.startsWith(join(dir, "state"))).toBe(true); // 작업 폴더(저장소) 밖
     const h = calls(dir, "herdr");
@@ -95,11 +95,11 @@ else console.log("{}");`,
     expect(lastTicket(env)).toBe("PRJ-1");
   });
 
-  it("cplane --json 오류는 사람이 읽을 메시지로", async () => {
+  it("baton --json 오류는 사람이 읽을 메시지로", async () => {
     const { env } = setup();
-    expect((await cplane(["tickets", "--json"], env)).data).toEqual([{ key: "PRJ-1" }]);
-    await expect(cplane(["tickets", "--json"], { ...env, FAIL: "1" })).rejects.toThrow("로그인이 필요합니다");
-    await expect(cplane(["nope"], env)).rejects.toThrow("모름");
+    expect((await baton(["tickets", "--json"], env)).data).toEqual([{ key: "PRJ-1" }]);
+    await expect(baton(["tickets", "--json"], { ...env, FAIL: "1" })).rejects.toThrow("로그인이 필요합니다");
+    await expect(baton(["nope"], env)).rejects.toThrow("모름");
   });
 
   it("herdr가 새 창 번호를 안 주면 멈춘다", async () => {

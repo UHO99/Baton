@@ -4,7 +4,7 @@
  * 데스크톱 설치본의 «이 PC를 팀 서버로»와 Docker(클라우드)가 같은 묶음을 쓴다 (docs/specs/team-server.md §4.5).
  *   pnpm --filter @cp/api bundle            → apps/api/bundle/
  *   node bundle/main.mjs                    → Node 22+ 또는 ELECTRON_RUN_AS_NODE=1 의 Electron 으로 실행
- * 묶음 폴더: main.mjs · pglite.wasm · pglite.data · drizzle/ · web/ · docs/ · cplane.cjs
+ * 묶음 폴더: main.mjs · pglite.wasm · pglite.data · drizzle/ · web/ · docs/ · baton.cjs
  */
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -72,12 +72,12 @@ for (const f of ["db-pipeline-workflow.yml", "db-pipeline-gitlab.yml", "db-pipel
   cpSync(join(root, "docs", f), join(out, "docs", f));
 }
 
-// 4) CI 에서 내려받는 cplane 한 파일
+// 4) CI 에서 내려받는 baton 한 파일
 // 늘 새로 빌드한다: 예전 dist 가 남아 있으면 오래된 CLI 가 묶음에 들어간다 (CLI 를 고쳐도 반영되지 않던 문제)
-const cplane = join(root, "apps", "cli", "dist", "cplane.cjs");
+const baton = join(root, "apps", "cli", "dist", "baton.cjs");
 execFileSync("pnpm", ["--filter", "@cp/cli", "build"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
-if (!existsSync(cplane)) throw new Error("cplane.cjs 를 만들지 못했습니다 (apps/cli 빌드를 확인하세요)");
-cpSync(cplane, join(out, "cplane.cjs"));
+if (!existsSync(baton)) throw new Error("baton.cjs 를 만들지 못했습니다 (apps/cli 빌드를 확인하세요)");
+cpSync(baton, join(out, "baton.cjs"));
 
 // 5) 웹 화면: 화면을 내보낸 서버를 부르도록 (VITE_API_URL=same-origin)
 execFileSync("pnpm", ["--filter", "@cp/web", "exec", "vite", "build", "--outDir", join(out, "web"), "--emptyOutDir", "--logLevel", "warn"], {

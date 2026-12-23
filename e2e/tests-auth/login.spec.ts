@@ -61,9 +61,9 @@ test("팀장: 설정에서 아직 로그인한 적 없는 사람을 GitHub 아�
   // 보낼 참여 안내: 앱 링크와 웹 링크, 로그인할 아이디
   const guide = members.getByRole("group", { name: "참여 안내" });
   await expect(guide).toContainText("기획자(으)로 초대했습니다");
-  await expect(guide).toContainText("controlplane://open?project=");
+  await expect(guide).toContainText("baton://open?project=");
   // 앱 링크에 서버 주소가 실려, 처음 여는 앱의 서버 주소 화면이 채워진다
-  await expect(guide).toContainText(/controlplane:\/\/open\?project=[0-9a-f-]{36}&api=http%3A%2F%2Flocalhost%3A\d+/);
+  await expect(guide).toContainText(/baton:\/\/open\?project=[0-9a-f-]{36}&api=http%3A%2F%2Flocalhost%3A\d+/);
   await expect(guide).toContainText(/데스크톱 앱의 서버 주소: http:\/\/localhost:\d+/);
   await expect(guide).toContainText("GitHub 아이디 newbie 으로 로그인");
   inviteLink = /웹으로 열기: (\S+)/.exec((await guide.locator("pre").textContent()) ?? "")![1]!;

@@ -92,12 +92,12 @@ test("GitLab 연결 → 보호 브랜치 → 키트 MR 버튼 → 티켓 draft �
   await expect(pipe.getByRole("list", { name: "설치 상태" })).toContainText("파이프라인 파일: 아직 없음");
   await expect(pipe.getByRole("list", { name: "설치 상태" })).toContainText("파이프라인 일정: 없음");
   await expect(pipe).toContainText("GitLab 러너에서 닿는 주소");
-  await pipe.getByLabel("Control Plane 주소").fill("https://cp.example.test");
+  await pipe.getByLabel("Baton 주소").fill("https://cp.example.test");
   await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eSecretPw@db.internal:5432/app");
   await pipe.getByLabel("러너 태그").fill("dev-db");
   await pipe.getByRole("button", { name: "설치", exact: true }).click();
   const result = pipe.getByRole("list", { name: "설치 결과" });
-  await expect(result).toContainText("파이프라인 일정: \"Control Plane DB\" 일정을 만들었습니다");
+  await expect(result).toContainText("파이프라인 일정: \"Baton DB\" 일정을 만들었습니다");
   await expect(result.getByRole("link", { name: /^MR !\d+ 열기$/ })).toBeVisible();
   await expect(result).toContainText(/파이프라인 파일: MR !\d+을 열었습니다/);
   await expect(pipe.getByRole("list", { name: "설치 상태" })).toContainText("17 3 * * * (Asia/Seoul)");

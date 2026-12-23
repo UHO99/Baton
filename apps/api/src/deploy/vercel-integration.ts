@@ -5,7 +5,7 @@
  * 준비 (한 번, 팀장): Vercel Integration Console에서 Integration을 만들고
  *   - Redirect URL: {API 주소}/vercel/callback
  *   - 권한: Projects·Deployments 읽기 (빌드 로그도 보려면 Deployments)
- * 그 Integration의 slug·Client ID·Client Secret을 Control Plane 설정에 넣는다 (.env의 VERCEL_INTEGRATION_* 가 있으면 그것이 우선).
+ * 그 Integration의 slug·Client ID·Client Secret을 Baton 설정에 넣는다 (.env의 VERCEL_INTEGRATION_* 가 있으면 그것이 우선).
  */
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -103,7 +103,7 @@ export class VercelIntegrationService {
   /** Vercel이 돌려보낸 code → 토큰 (한 번, 30분 안) → 봉인 저장. 같은 팀을 다시 연결하면 토큰을 바꾸고, 그 연결을 쓰는 배포 대상도 함께 */
   async callback(q: { code?: string; state?: string; teamId?: string; configurationId?: string }) {
     const st = q.state ? this.states.get(q.state) : undefined;
-    if (!st || Date.now() - st.at > STATE_TTL) throw invalid("연결 요청이 만료되었거나 올바르지 않습니다. Control Plane에서 'Vercel 연결'을 다시 눌러 주세요");
+    if (!st || Date.now() - st.at > STATE_TTL) throw invalid("연결 요청이 만료되었거나 올바르지 않습니다. Baton에서 'Vercel 연결'을 다시 눌러 주세요");
     this.states.delete(q.state!);
     if (!q.code || !/^[A-Za-z0-9_.-]{4,200}$/.test(q.code)) throw invalid("Vercel이 코드를 주지 않았습니다");
     const cfg = readVercelIntegration();

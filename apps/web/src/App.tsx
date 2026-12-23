@@ -119,7 +119,7 @@ function TeamSetupPage() {
   return (
     <div className="app">
       <header>
-        <strong>Control Plane</strong>
+        <strong>Baton</strong>
       </header>
       <main className="specs">
         <section className="card" aria-label="팀 서버 처음 설정">
@@ -139,7 +139,7 @@ function RestartingAfterSetup() {
   return (
     <div className="app">
       <header>
-        <strong>Control Plane</strong>
+        <strong>Baton</strong>
       </header>
       <main className="specs">
         <section className="card" aria-label="팀 서버 다시 켜는 중">
@@ -212,7 +212,7 @@ function GithubApp() {
     return (
       <div className="app">
         <header>
-          <strong>Control Plane</strong>
+          <strong>Baton</strong>
           {userBox}
         </header>
         <main className="specs">
@@ -257,7 +257,7 @@ function LoginPage({ onLoggedIn }: { onLoggedIn: () => void }) {
   return (
     <main className="login">
       <section className="card" aria-label="로그인">
-        <h2>Control Plane</h2>
+        <h2>Baton</h2>
         {params.get("setup") === "github_app" && (
           <p className="hint" role="status">
             GitHub App({params.get("slug")})을 만들었습니다. GitHub으로 로그인한 뒤 설정에서 App을 저장소에 설치하세요.
@@ -425,7 +425,7 @@ function Shell({
       <aside className="sidebar" aria-label="메뉴">
         <div className="brand">
           <span className="brand-dot" aria-hidden="true" />
-          <span className="brand-name">Control Plane</span>
+          <span className="brand-name">Baton</span>
           <button className="side-toggle" aria-label={side.collapsed ? "메뉴 펼치기" : "메뉴 접기"} aria-expanded={!side.collapsed} title={side.collapsed ? "메뉴 펼치기" : "메뉴 접기 (아이콘만)"} onClick={side.toggle}>
             <Icon name="sidebar" />
           </button>

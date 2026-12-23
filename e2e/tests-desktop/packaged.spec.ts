@@ -11,14 +11,14 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron, expect, test } from "@playwright/test";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const exe = join(resolve(here, "..", ".."), "apps", "desktop", "release", "win-unpacked", "Control Plane.exe");
+const exe = join(resolve(here, "..", ".."), "apps", "desktop", "release", "win-unpacked", "Baton.exe");
 const SHOTS = process.env.SHOT_DIR;
 
 test.skip(!existsSync(exe), "묶은 앱이 없습니다 (pnpm --filter @cp/desktop package --dir)");
 
 test("묶은 앱: 처음 실행하면 서버 주소를 묻고, 연결하면 웹 화면이 열린다. 네이티브 모듈·스킬 파일도 찾는다", async () => {
   const serverFile = join(mkdtempSync(join(tmpdir(), "cp-packaged-")), "server.json");
-  const env = { ...process.env, CP_SERVER_FILE: serverFile, CP_NO_PROTOCOL: "1" } as Record<string, string>;
+  const env = { ...process.env, CP_SERVER_FILE: serverFile, CP_NO_PROTOCOL: "1", CP_NO_MIGRATE: "1" } as Record<string, string>;
   delete env.CP_API_URL;
   delete env.CP_WEB_URL;
   // 설치한 앱과 설정 폴더를 나누어 쓴다 (묶은 앱은 한 번에 하나만 뜨므로, 같은 폴더면 설치한 앱이 켜져 있을 때 바로 꺼진다)

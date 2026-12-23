@@ -50,7 +50,7 @@ await build({
 // 2) 앱 폴더의 package.json (배포되는 것은 이것뿐)
 writeFileSync(
   join(pack, "package.json"),
-  JSON.stringify({ name: "control-plane-desktop", productName: "Control Plane", version: pkg.version, description: "Control Plane 데스크톱 앱", author: "Control Plane", main: "main.js" }, null, 2),
+  JSON.stringify({ name: "baton-desktop", productName: "Baton", version: pkg.version, description: "Baton 데스크톱 앱", author: "Baton", main: "main.js" }, null, 2),
 );
 cpSync(join(desktop, "assets"), join(pack, "assets"), { recursive: true });
 // 도우미 패널의 로컬 화면 (main.js 옆 assistant/)

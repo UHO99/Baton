@@ -1,4 +1,4 @@
-/** cplane kit: 빈 git 저장소에 넣으면 파일·hooksPath 가 생기고, 다시 하면 바뀌는 것이 없다. 기존 CLAUDE.md 는 합친다 */
+/** baton kit: 빈 git 저장소에 넣으면 파일·hooksPath 가 생기고, 다시 하면 바뀌는 것이 없다. 기존 CLAUDE.md 는 합친다 */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ function io() {
   return { out, err, io: { out: (s: string) => out.push(s), err: (s: string) => err.push(s), env: {} } };
 }
 
-describe("cplane kit", () => {
+describe("baton kit", () => {
   it("넣기 → 다시 넣기", async () => {
     const d = mkdtempSync(join(tmpdir(), "cpkit-"));
     execFileSync("git", ["init", "-q"], { cwd: d });

@@ -82,7 +82,7 @@ export class ConnectService {
     const current = await this.github.protection(actor).catch(() => null);
     const suggested: Protection = current ?? { approvals, bypass: { admins: false, actions: pushers.length > 0, deployKeys: false, users: [] } };
     if (current) reasons.splice(0, reasons.length, "이미 보호 규칙이 있어 지금 설정을 그대로 둡니다");
-    // 이 저장소에 원래 있던 보호: Control Plane 규칙과 함께 걸려 더 엄격한 쪽이 적용된다
+    // 이 저장소에 원래 있던 보호: Baton 규칙과 함께 걸려 더 엄격한 쪽이 적용된다
     const others = await this.github.otherProtection(actor).catch(() => []);
     if (others.length) reasons.push(`이미 다른 보호가 걸려 있습니다: ${others.join(", ")}. 함께 걸려 더 엄격한 쪽이 적용됩니다 (겹치지 않게 하려면 GitHub 설정 → Rules·Branches 에서 정리)`);
 

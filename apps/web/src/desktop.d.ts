@@ -24,7 +24,7 @@ interface CpDesktopApi {
     }>;
     submit(args: { projectId: string; ticketId: string; userId?: string; message: string }): Promise<unknown>;
   };
-  /** Control Plane 안에서 보기: 티켓의 Herdr 터미널 (hc attach) */
+  /** Baton 안에서 보기: 티켓의 Herdr 터미널 (hc attach) */
   term?: {
     available(): Promise<{ available: boolean }>;
     open(args: { projectId: string; ticketId: string; userId?: string; cols?: number; rows?: number }): Promise<{ id: string; terminal: string; key: string }>;

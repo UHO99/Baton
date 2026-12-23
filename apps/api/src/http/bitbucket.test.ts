@@ -200,7 +200,7 @@ describe("기본 브랜치 보호 (브랜치 제한)", () => {
 
   it("승인 0명이면 승인 조건을 지우고, bitbucket-pipelines.yml 이 있으면 빌드 통과 조건을 건다. 남이 넣은 push 예외 사용자는 그대로 둔다", async () => {
     bb.state.restrictions.find((x) => x.kind === "push")!.users = [{ uuid: "{deploy-bot}" }];
-    await push("main", { "bitbucket-pipelines.yml": "# Control Plane 키트\npipelines: {}\n" });
+    await push("main", { "bitbucket-pipelines.yml": "# Baton 키트\npipelines: {}\n" });
     const r = await protect({ approvals: 0, bypass: NO });
     expect(r.json).toMatchObject({ created: false });
     expect(kinds()).toEqual(["delete:main", "force:main", "push:main", "require_passing_builds_to_merge:main=1"]);
@@ -439,10 +439,10 @@ describe("clone · 키트 · 끊기", () => {
     expect(step(a, "workflow").detail).toMatch(/^PR #\d+을 열었습니다/);
     expect(step(a, "schedule")).toMatchObject({ ok: true, pending: true });
     expect(a.ok).toBe(true);
-    expect(varOf("CPLANE_API_URL")).toMatchObject({ value: "https://cp.example.test", secured: false });
-    expect(varOf("CPLANE_PROJECT")).toMatchObject({ secured: false });
+    expect(varOf("BATON_API_URL")).toMatchObject({ value: "https://cp.example.test", secured: false });
+    expect(varOf("BATON_PROJECT")).toMatchObject({ secured: false });
     expect(varOf("DEV_DB_URL")).toMatchObject({ value: DEV_DB, secured: true });
-    expect(varOf("CPLANE_TOKEN")).toMatchObject({ secured: true });
+    expect(varOf("BATON_TOKEN")).toMatchObject({ secured: true });
     expect(bb.state.schedules).toHaveLength(0);
     const yml = fileAt("control-plane/db-pipeline", FILE)!;
     // 키트의 PR 검사는 그대로 두고 pipelines: 아래에 묶음을 붙인다
@@ -459,15 +459,15 @@ describe("clone · 키트 · 끊기", () => {
     // 2) 머지한 뒤: 묶음은 있는데 일정이 없다고 알려 주고, 다시 설치하면 Pipelines 를 켜고 일정을 만든다 (토큰은 그대로)
     await merge("control-plane/db-pipeline");
     const s1 = await status();
-    expect(s1).toMatchObject({ workflow: "installed", secrets: expect.arrayContaining(["CPLANE_TOKEN", "DEV_DB_URL"]), variables: { CPLANE_API_URL: "https://cp.example.test" } });
+    expect(s1).toMatchObject({ workflow: "installed", secrets: expect.arrayContaining(["BATON_TOKEN", "DEV_DB_URL"]), variables: { BATON_API_URL: "https://cp.example.test" } });
     expect(s1.problems.join(" ")).toContain("Pipelines 가 꺼져");
-    const tokenBefore = varOf("CPLANE_TOKEN")!.value;
+    const tokenBefore = varOf("BATON_TOKEN")!.value;
     const b = await install({});
     expect(b.ok).toBe(true);
     expect(step(b, "schedule").detail).toContain("Pipelines 를 켰습니다");
     expect(step(b, "workflow").detail).toContain("이미");
     expect(step(b, "ci_token").detail).toContain("이미 있습니다");
-    expect(varOf("CPLANE_TOKEN")!.value).toBe(tokenBefore);
+    expect(varOf("BATON_TOKEN")!.value).toBe(tokenBefore);
     expect(bb.state.pipelinesEnabled).toBe(true);
     expect(bb.state.schedules).toEqual([
       expect.objectContaining({ enabled: true, cron_pattern: "0 17 18 * * ? *", target: expect.objectContaining({ ref_name: "main", selector: { type: "custom", pattern: "control-plane-db" } }) }),

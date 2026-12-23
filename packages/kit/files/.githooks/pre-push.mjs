@@ -1,4 +1,4 @@
-// push 전 검사 (Control Plane 키트)
+// push 전 검사 (Baton 키트)
 // 1) 보호 브랜치로 push 막기  2) 코드가 바뀌었으면 검사·린트(동시에) → 시험(혼자)
 // 설정: .claude/kit.json 의 protectedBranches · checkCommand · lintCommand · testCommand
 //       parts: [{ dir, checkCommand, lintCommand, testCommand }] - 그 폴더가 바뀌었을 때만 그 폴더에서 돈다

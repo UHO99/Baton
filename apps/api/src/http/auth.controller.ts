@@ -130,7 +130,7 @@ export class AuthController {
   @Post("auth/cli/exchange")
   async cliExchange(@Body() body: unknown, @Req() req: FastifyRequest) {
     if (this.cfg.mode !== "github") throw new DomainError("not_found", "GitHub 로그인이 설정되지 않았습니다");
-    const r = z.object({ code: z.string().min(10).max(200), name: z.string().max(100).default("cplane") }).safeParse(body);
+    const r = z.object({ code: z.string().min(10).max(200), name: z.string().max(100).default("baton") }).safeParse(body);
     if (!r.success) throw new DomainError("invalid", "코드가 필요합니다");
     const t = await this.auth.exchangeLoginCodeForToken(r.data.code, r.data.name);
     const who = await this.auth.resolveApiToken(t.token);

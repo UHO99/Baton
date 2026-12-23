@@ -218,7 +218,7 @@ export function useToasts(onOpen: (n: AppNotification) => void) {
     timer.current = setTimeout(() => setToast(undefined), 8000);
     const away = document.visibilityState !== "visible" || !document.hasFocus();
     if (away && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const os = new Notification(`Control Plane · ${n.ticketKey}`, { body: notificationText(n), tag: n.id });
+      const os = new Notification(`Baton · ${n.ticketKey}`, { body: notificationText(n), tag: n.id });
       os.onclick = () => {
         window.focus();
         onOpen(n);

@@ -1,18 +1,18 @@
 /**
- * cplane: Control Plane 명령줄 도구.
- *   cplane login [--api URL] [--as 아이디(개발 모드)]   로그인 (GitHub 모드: 기본 브라우저). --api 가 없으면 지난 서버 → 4310 → 4000
- *   cplane logout | whoami
- *   cplane tickets [--all] [--json]                     내 티켓 (--all: 프로젝트 전체)
- *   cplane show <KEY> [--json]                          티켓 상세
- *   cplane sync <KEY> [--json]                          draft 브랜치를 내 PC로 가져오기·최신으로
- *   cplane changes <KEY> [--json]                       제출할 바뀐 파일
- *   cplane submit <KEY> -m "설명" [--json]              제출
- *   cplane context <KEY>                                AI 에이전트에게 줄 티켓 맥락(마크다운)
- *   cplane path <KEY>                                   작업 폴더 경로
- *   cplane start <KEY> [--no-claude]                    동기화 후 작업 폴더에서 Claude Code 시작
- *   cplane clean [--dry-run]                            완료·취소된 내 티켓의 작업 폴더 정리
- *   cplane kit [폴더]                                  공통 Claude Code 키트 넣기 - kit.ts
- *   cplane db …                                         DB 사본 (마스킹 덤프·복원·스냅샷·드리프트) — db.ts
+ * baton: Baton 명령줄 도구.
+ *   baton login [--api URL] [--as 아이디(개발 모드)]   로그인 (GitHub 모드: 기본 브라우저). --api 가 없으면 지난 서버 → 4310 → 4000
+ *   baton logout | whoami
+ *   baton tickets [--all] [--json]                     내 티켓 (--all: 프로젝트 전체)
+ *   baton show <KEY> [--json]                          티켓 상세
+ *   baton sync <KEY> [--json]                          draft 브랜치를 내 PC로 가져오기·최신으로
+ *   baton changes <KEY> [--json]                       제출할 바뀐 파일
+ *   baton submit <KEY> -m "설명" [--json]              제출
+ *   baton context <KEY>                                AI 에이전트에게 줄 티켓 맥락(마크다운)
+ *   baton path <KEY>                                   작업 폴더 경로
+ *   baton start <KEY> [--no-claude]                    동기화 후 작업 폴더에서 Claude Code 시작
+ *   baton clean [--dry-run]                            완료·취소된 내 티켓의 작업 폴더 정리
+ *   baton kit [폴더]                                  공통 Claude Code 키트 넣기 - kit.ts
+ *   baton db …                                         DB 사본 (마스킹 덤프·복원·스냅샷·드리프트) - db.ts
  */
 import { spawn } from "node:child_process";
 import { dbCommand, DB_FLAGS, DB_HELP } from "./db.js";
@@ -34,6 +34,7 @@ import {
   removeTicketWorkspace,
   writeContextFile,
   currentBranch,
+  withLegacyEnv,
 } from "@cp/agent";
 
 export interface Io {
@@ -65,7 +66,13 @@ function parse(argv: string[]) {
   return { cmd: args[0], args: args.slice(1), flags };
 }
 
-export const workspaceRoot = (env: NodeJS.ProcessEnv) => env.CP_WORKSPACE_DIR ?? join(homedir(), "Documents", "Control Plane");
+/** 작업 폴더. 이름을 바꾸기 전의 문서\Control Plane 만 있으면 그것을 계속 쓴다 (데스크톱 앱과 같은 규칙) */
+export const workspaceRoot = (env: NodeJS.ProcessEnv) => {
+  if (env.CP_WORKSPACE_DIR) return env.CP_WORKSPACE_DIR;
+  const next = join(homedir(), "Documents", "Baton");
+  const old = join(homedir(), "Documents", "Control Plane");
+  return !existsSync(next) && existsSync(old) ? old : next;
+};
 
 async function copyToClipboard(text: string): Promise<boolean> {
   const [cmd, args] = process.platform === "win32" ? ["clip", []] : process.platform === "darwin" ? ["pbcopy", []] : ["xclip", ["-selection", "clipboard"]];
@@ -94,7 +101,7 @@ async function openBrowser(url: string): Promise<void> {
 /** --api 를 안 주었을 때 찾아볼 서버: start-desktop(내장 DB) 4310, pnpm dev 4000 */
 export const DEFAULT_APIS = ["http://localhost:4310", "http://localhost:4000"];
 
-/** 차례로 /auth/config 를 불러 처음 응답한 Control Plane 서버를 고른다 */
+/** 차례로 /auth/config 를 불러 처음 응답한 Baton 서버를 고른다 */
 export async function findApi(candidates: string[], timeoutMs = 3000): Promise<{ url: string; mode: "dev" | "github" }> {
   const tried: string[] = [];
   for (const c of candidates) {
@@ -112,13 +119,13 @@ export async function findApi(candidates: string[], timeoutMs = 3000): Promise<{
   throw new ApiError(0, `서버(${tried.join(", ")})에 연결할 수 없습니다. --api <서버 주소> 로 알려 주세요`);
 }
 
-const HELP = `사용법: cplane <명령> [옵션]
+const HELP = `사용법: baton <명령> [옵션]
 
   login [--api URL] [--as 아이디]   로그인 (개발 모드에서는 --as 로 사용자 지정)
                                    --api 가 없으면 지난 서버, localhost:4310(start-desktop), localhost:4000(pnpm dev) 순으로 찾음
   logout | whoami
   tickets [--all] [--json]          내 티켓 목록 (--all: 프로젝트 전체)
-  show <KEY>                        티켓 상세 (예: cplane show PRJ-12)
+  show <KEY>                        티켓 상세 (예: baton show PRJ-12)
   sync <KEY>                        draft 브랜치를 내 PC로 가져오기·최신으로 맞추기
   changes <KEY>                     제출할 바뀐 파일
   status <KEY>                      main보다 뒤처졌는지, 겹치는 파일·같은 파일을 고치는 다른 티켓
@@ -136,6 +143,7 @@ ${DB_HELP}
 공통: --json (기계가 읽는 출력)`;
 
 export async function main(argv: string[], io: Io = { out: console.log, err: console.error, env: process.env }): Promise<number> {
+  io = { ...io, env: withLegacyEnv(io.env) };
   const { cmd, args, flags } = parse(argv);
   const store = io.store ?? new CredentialStore();
   const json = flags.json === true;
@@ -143,12 +151,12 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
 
   const session = async () => {
     const login = await store.load(io.env);
-    if (!login) throw new ApiError(401, "로그인이 필요합니다: cplane login --api <서버 주소>");
+    if (!login) throw new ApiError(401, "로그인이 필요합니다: baton login --api <서버 주소>");
     return new CpClient(login.apiUrl, login.token);
   };
   const keyArg = () => {
     const k = args[0];
-    if (!k) throw new ApiError(400, `티켓 키가 필요합니다. 예: cplane ${cmd} PRJ-12`);
+    if (!k) throw new ApiError(400, `티켓 키가 필요합니다. 예: baton ${cmd} PRJ-12`);
     return k;
   };
   /** 티켓·저장소 확인 (동기화·제출·경로 공통) */
@@ -169,7 +177,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         return 0;
 
       case "login": {
-        const given = flags.api ?? io.env.CPLANE_API_URL;
+        const given = flags.api ?? io.env.BATON_API_URL;
         const last = given ? undefined : await store.load(io.env).catch(() => null);
         const { url: apiUrl, mode } = await findApi(given ? [String(given)] : [...(last?.apiUrl ? [last.apiUrl] : []), ...DEFAULT_APIS]);
         let token: string;
@@ -178,18 +186,18 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
           const r = await fetch(`${apiUrl}/auth/dev/token`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ login: flags.as, name: `cplane on ${hostname()}` }),
+            body: JSON.stringify({ login: flags.as, name: `baton on ${hostname()}` }),
           });
           const j = (await r.json()) as { token?: string; message?: string };
           if (!j.token) throw new ApiError(r.status, j.message ?? "토큰을 받지 못했습니다");
           token = j.token;
         } else {
           io.err("기본 브라우저에서 GitHub 로그인을 마치세요…");
-          const qa = io.env.CPLANE_QA_LOGIN_AS; // 자동 테스트 전용: 브라우저 대신 리다이렉트를 따라간다
+          const qa = io.env.BATON_QA_LOGIN_AS; // 자동 테스트 전용: 브라우저 대신 리다이렉트를 따라간다
           const r = await desktopLogin({
             apiUrl,
             kind: "cli",
-            tokenName: `cplane on ${hostname()}`,
+            tokenName: `baton on ${hostname()}`,
             open:
               io.open ??
               (qa ? async (url) => void (await fetch(`${url}&login=${encodeURIComponent(qa)}`)) : openBrowser),
@@ -235,7 +243,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
             ? rows.map((r) => `${r.key.padEnd(8)} ${(STATUS_LABEL[r.status] ?? r.status).padEnd(5)} ${r.title}${r.branch ? `  [${r.branch}]` : ""}`).join("\n")
             : flags.all
               ? "티켓이 없습니다."
-              : "나에게 할당된 티켓이 없습니다. (프로젝트 전체: cplane tickets --all)",
+              : "나에게 할당된 티켓이 없습니다. (프로젝트 전체: baton tickets --all)",
           rows,
         );
         return 0;
@@ -303,7 +311,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
           r = { dir };
         }
         if (!existsSync(join(r.dir, ".claude", "kit.json")))
-          io.err("이 저장소에는 공통 키트(안전 훅·QA 스킬)가 없습니다. 넣으려면: cplane kit (또는 팀장이 설정 → Claude 공통 키트에서 PR)");
+          io.err("이 저장소에는 공통 키트(안전 훅·QA 스킬)가 없습니다. 넣으려면: baton kit (또는 팀장이 설정 → Claude 공통 키트에서 PR)");
         const ctxFile = writeContextFile(tg.ticket.key, ticketContext(tg.ticket, { repo: tg.fullName, dir: r.dir, spec: tg.spec }));
         if (flags["no-claude"]) {
           // 다른 도구(herdr 등)가 Claude를 직접 띄울 때: 작업 폴더와 맥락 파일만 알려 준다
@@ -369,7 +377,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
           s.draftFiles.length ? `이 티켓이 고친 파일: ${list(s.draftFiles)}` : "",
           s.overlap.length ? `충돌 주의: ${s.defaultBranch}와 같은 파일을 고침 — ${list(s.overlap)}` : "",
           ...s.others.map((o) => `같은 파일을 고치는 다른 티켓: ${o.key} ${o.title} (${list(o.files)})`),
-          s.behindBy && !s.overlap.length ? `→ cplane catchup ${tg.ticket.key} 로 합칠 수 있습니다` : "",
+          s.behindBy && !s.overlap.length ? `→ baton catchup ${tg.ticket.key} 로 합칠 수 있습니다` : "",
         ];
         print(lines.filter(Boolean).join("\n"), s);
         return 0;
@@ -381,7 +389,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
         const r = await c.catchUp(tg.project.id, tg.ticket.id);
         print(
           r.result === "merged"
-            ? `${tg.ticket.key}: main 변경을 draft에 합쳤습니다 (커밋 ${r.sha.slice(0, 7)}). cplane sync ${tg.ticket.key} 로 내 PC에도 받으세요`
+            ? `${tg.ticket.key}: main 변경을 draft에 합쳤습니다 (커밋 ${r.sha.slice(0, 7)}). baton sync ${tg.ticket.key} 로 내 PC에도 받으세요`
             : `${tg.ticket.key}: 이미 main의 최신 변경이 들어 있습니다`,
           r,
         );
@@ -390,7 +398,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
 
       case "submit": {
         const message = typeof flags.m === "string" ? flags.m.trim() : "";
-        if (!message) throw new ApiError(400, '제출 설명이 필요합니다: cplane submit PRJ-12 -m "무엇을 바꿨는지"');
+        if (!message) throw new ApiError(400, '제출 설명이 필요합니다: baton submit PRJ-12 -m "무엇을 바꿨는지"');
         const c = await session();
         const tg = await target(c);
         const r = await collectChanges({ root: workspaceRoot(io.env), fullName: tg.fullName, branch: tg.branch });
@@ -405,7 +413,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
       }
 
       case "token": {
-        if (args[0] !== "create") throw new ApiError(400, "사용법: cplane token create --name ci-db [--days 90] [--print]");
+        if (args[0] !== "create") throw new ApiError(400, "사용법: baton token create --name ci-db [--days 90] [--print]");
         const name = typeof flags.name === "string" ? flags.name : "ci";
         const days = typeof flags.days === "string" ? Number(flags.days) : 90;
         const c = await session();
@@ -417,7 +425,7 @@ export async function main(argv: string[], io: Io = { out: console.log, err: con
           const copied = await (io.copy ?? copyToClipboard)(t.token);
           io.out(
             copied
-              ? `새 토큰 "${name}"을 클립보드에 복사했습니다 (${t.token.slice(0, 9)}…, ${new Date(t.expiresAt).toLocaleDateString()}까지). 바로 GitHub 비밀(CPLANE_TOKEN)에 붙여 넣으세요.`
+              ? `새 토큰 "${name}"을 클립보드에 복사했습니다 (${t.token.slice(0, 9)}…, ${new Date(t.expiresAt).toLocaleDateString()}까지). 바로 GitHub 비밀(BATON_TOKEN)에 붙여 넣으세요.`
               : `클립보드에 넣지 못했습니다. --print 로 다시 만들어 화면에서 복사하세요 (이번 토큰은 웹에서 폐기하세요).`,
           );
         }

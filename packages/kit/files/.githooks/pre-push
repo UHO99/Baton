@@ -1,3 +1,3 @@
 #!/bin/sh
-# Control Plane 키트: push 전 검사. 내용은 pre-push.mjs (Node 라서 Windows 에서도 같게 돈다)
+# Baton 키트: push 전 검사. 내용은 pre-push.mjs (Node 라서 Windows 에서도 같게 돈다)
 exec node "$(dirname "$0")/pre-push.mjs" "$@"

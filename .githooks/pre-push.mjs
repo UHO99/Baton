@@ -1,4 +1,4 @@
-// push 전 검사 (Control Plane 키트)
+// push 전 검사 (Baton 키트)
 // 1) 보호 브랜치로 push 막기  2) 코드가 바뀌었으면 검사·린트(동시에) → 시험(혼자)
 // 설정: .claude/kit.json 의 protectedBranches · checkCommand · lintCommand · testCommand
 // 급할 때: SKIP_VERIFY=1 git push (검사만 건너뜀. 보호 브랜치 막기는 그대로) - --no-verify 보다 이쪽을 씁니다.

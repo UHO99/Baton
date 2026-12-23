@@ -1,6 +1,0 @@
-{
-  "place": "none",
-  "palette": [
-    { "title": "Control Plane: 내 티켓", "command": "mod.open", "args": { "name": "control-plane" }, "words": "tickets 티켓 cplane control plane" }
-  ]
-}

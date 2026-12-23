@@ -1,5 +1,5 @@
 /**
- * 내려받기 (로그인 없이): CI에서 쓰는 cplane 한 파일과 DB 파이프라인 워크플로 예시.
+ * 내려받기 (로그인 없이): CI에서 쓰는 baton 한 파일과 DB 파이프라인 워크플로 예시.
  * 둘 다 비밀이 들어 있지 않다. 토큰·DB 주소는 고객 저장소의 Actions 비밀에만 둔다.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -9,19 +9,25 @@ import type { FastifyReply } from "fastify";
 import { DomainError } from "../domain/errors.js";
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-const bundlePath = () => process.env.CPLANE_BUNDLE_PATH ?? here("../../../cli/dist/cplane.cjs");
+const bundlePath = () => process.env.BATON_BUNDLE_PATH ?? here("../../../cli/dist/baton.cjs");
 const workflowPath = () => process.env.CP_DB_WORKFLOW_PATH ?? here("../../../../docs/db-pipeline-workflow.yml");
 const gitlabPath = () => process.env.CP_DB_GITLAB_PATH ?? here("../../../../docs/db-pipeline-gitlab.yml");
 
 @Controller("tools")
 export class ToolsController {
+  /** 이름을 바꾸기 전에 넣은 CI 는 /tools/cplane.cjs 를 받는다: 같은 파일을 그 이름으로도 내려준다 */
   @Get("cplane.cjs")
-  cplane(@Res() res: FastifyReply) {
+  legacy(@Res() res: FastifyReply) {
+    return this.baton(res);
+  }
+
+  @Get("baton.cjs")
+  baton(@Res() res: FastifyReply) {
     const p = bundlePath();
-    if (!existsSync(p)) throw new DomainError("not_found", "cplane 묶음 파일이 아직 없습니다 (pnpm --filter @cp/cli build)");
+    if (!existsSync(p)) throw new DomainError("not_found", "baton 묶음 파일이 아직 없습니다 (pnpm --filter @cp/cli build)");
     void res
       .header("content-type", "application/javascript; charset=utf-8")
-      .header("content-disposition", 'attachment; filename="cplane.cjs"')
+      .header("content-disposition", 'attachment; filename="baton.cjs"')
       .header("cache-control", "no-cache")
       .send(readFileSync(p));
   }

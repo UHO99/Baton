@@ -51,7 +51,7 @@ function fakeVscode(answers: { input?: string }) {
       setStatusBarMessage: () => ({ dispose() {} }),
       withProgress: (_o: unknown, fn: () => Promise<unknown>) => fn(),
     },
-    workspace: { getConfiguration: () => ({ get: (k: string, d: unknown) => (k === "apiUrl" ? API : d) }) },
+    workspace: { getConfiguration: () => ({ get: (k: string, d: unknown) => (k === "apiUrl" ? API : d), inspect: (k: string) => (k === "apiUrl" ? { globalValue: API } : undefined) }) },
     commands: {
       registerCommand: (id: string, fn: (...a: unknown[]) => unknown) => (commands.set(id, fn), { dispose() {} }),
       executeCommand: async () => {},
@@ -86,7 +86,7 @@ test("VS Code 확장: 활성화 → 로그인(개발 모드) → 내 티켓 트�
     // 로그인 전: 트리는 비어 있다 (환영 화면이 로그인 버튼을 보여 준다)
     expect(await fake.provider().getChildren()).toEqual([]);
 
-    await fake.commands.get("controlPlane.login")!();
+    await fake.commands.get("baton.login")!();
     expect(fake.messages.at(-1)).toContain("(@demo-lead) 로 로그인했습니다");
     expect([...fake.secrets.values()][0]).toMatch(/^cpat_/); // 토큰은 SecretStorage에
 
@@ -100,14 +100,14 @@ test("VS Code 확장: 활성화 → 로그인(개발 모드) → 내 티켓 트�
     expect(items[0]!.contextValue).toContain("ticket mine");
 
     // 전체 보기로 바꾸면 다른 사람 티켓도 보인다
-    fake.commands.get("controlPlane.toggleAll")!();
+    fake.commands.get("baton.toggleAll")!();
     const all = await fake.provider().getChildren();
     const count = (gs: unknown[]) => gs.reduce<number>((n, g) => n + Number(/\((\d+)\)$/.exec(fake.provider().getTreeItem(g).label)![1]), 0);
     expect(count(all)).toBeGreaterThan(count(groups));
 
     // 로그아웃하면 서버 토큰도 폐기된다
     const token = [...fake.secrets.values()][0]!;
-    await fake.commands.get("controlPlane.logout")!();
+    await fake.commands.get("baton.logout")!();
     expect(fake.secrets.size).toBe(0);
     expect((await fetch(`${API}/me`, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
   } finally {

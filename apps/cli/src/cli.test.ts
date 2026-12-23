@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CredentialStore } from "@cp/agent";
+import { CredentialStore, withLegacyEnv } from "@cp/agent";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DEFAULT_APIS, findApi, main } from "./cli";
@@ -14,11 +14,11 @@ function io() {
   return { out, err, io: { out: (s: string) => out.push(s), err: (s: string) => err.push(s), env: {}, store } };
 }
 
-describe("cplane 명령 해석", () => {
+describe("baton 명령 해석", () => {
   it("도움말과 모르는 명령", async () => {
     const a = io();
     expect(await main(["help"], a.io)).toBe(0);
-    expect(a.out[0]).toContain("cplane <명령>");
+    expect(a.out[0]).toContain("baton <명령>");
     const b = io();
     expect(await main(["fly"], b.io)).toBe(2);
     expect(b.err[0]).toContain("알 수 없는 명령: fly");
@@ -27,7 +27,7 @@ describe("cplane 명령 해석", () => {
   it("로그인 전에는 종료 코드 3과 로그인 안내", async () => {
     const a = io();
     expect(await main(["tickets"], a.io)).toBe(3);
-    expect(a.err[0]).toContain("cplane login");
+    expect(a.err[0]).toContain("baton login");
   });
 
   it("--json이면 오류도 JSON으로 낸다 (herdr 플러그인·스크립트용)", async () => {
@@ -60,18 +60,18 @@ describe("cplane 명령 해석", () => {
 });
 
 describe("토큰 저장소 (파일 방식)", () => {
-  it("저장·불러오기·지우기, 그리고 CPLANE_TOKEN 환경변수가 우선한다", async () => {
+  it("저장·불러오기·지우기, 그리고 BATON_TOKEN 환경변수가 우선한다", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cp-cred-"));
     const store = new CredentialStore(dir, "file");
     await store.save({ apiUrl: "http://x", token: "cpat_abc" });
     expect(await store.load({})).toEqual({ apiUrl: "http://x", token: "cpat_abc" });
-    expect(await store.load({ CPLANE_TOKEN: "cpat_env", CPLANE_API_URL: "http://y" })).toEqual({ apiUrl: "http://y", token: "cpat_env" });
+    expect(await store.load({ BATON_TOKEN: "cpat_env", BATON_API_URL: "http://y" })).toEqual({ apiUrl: "http://y", token: "cpat_env" });
     await store.clear();
     expect(await store.load({})).toBeNull();
   });
 });
 
-describe("cplane db", () => {
+describe("baton db", () => {
   it("사본은 이 PC의 DB에만 넣고, 접속 주소의 비밀번호는 화면에 내지 않는다", async () => {
     const a = io();
     expect(await main(["db", "restore", "--to", "postgres://app:Secret123@db.example.com:5432/app", "x.sql"], a.io)).toBe(1);
@@ -86,5 +86,18 @@ describe("cplane db", () => {
     const b = io();
     expect(await main(["db", "fly"], b.io)).toBe(1);
     expect(b.err[0]).toContain("dump·restore·copy·snapshot·drift");
+  });
+});
+
+describe("예전 환경변수 (CPLANE_*)", () => {
+  it("BATON_* 이 없으면 CPLANE_* 값을 쓰고, 둘 다 있으면 BATON_* 이 이긴다", () => {
+    const e = withLegacyEnv({ CPLANE_TOKEN: "old", CPLANE_API_URL: "http://a", BATON_API_URL: "http://b" });
+    expect(e.BATON_TOKEN).toBe("old");
+    expect(e.BATON_API_URL).toBe("http://b");
+  });
+
+  it("CI 에 예전 이름(CPLANE_TOKEN)만 넣어 둔 저장소에서도 로그인 정보를 읽는다", async () => {
+    const store = new CredentialStore(mkdtempSync(join(tmpdir(), "cp-legacy-")), "file");
+    expect(await store.load({ CPLANE_TOKEN: "t0k", CPLANE_API_URL: "http://ci:4310" })).toEqual({ apiUrl: "http://ci:4310", token: "t0k" });
   });
 });

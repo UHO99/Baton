@@ -1,4 +1,4 @@
-# Control Plane
+# Baton
 
 기획서를 티켓으로 바꾸고, 할당·작업·제출·검토·배포까지 한 보드에서 잇는 개발 협업 도구입니다.
 개발자와 기획자는 각자 PC 의 Claude Code 로 작업하고, 직접 commit·push 하지 않고 «제출»만 합니다.
@@ -14,7 +14,7 @@
 - **공통 Claude 키트**: 검증 규칙·QA 스킬·.env 출력 막기·보호 브랜치 push 막기 훅·CI 를 PR 로 저장소에 넣습니다.
 - **배포·DB**: 배포 대상과 승인, 개발 계정, 마스킹한 DB 사본과 구조 드리프트 감지, ERD·마인드맵·로그 뷰어.
 - **실시간·감사**: 바뀐 내용이 바로 반영되고 알림이 오며, 쓰기 작업은 감사 로그에 남습니다.
-- **도구**: Windows 데스크톱 앱(터미널·도우미 패널), 명령줄 도구 `cplane`, VS Code 확장, Herdr 연동.
+- **도구**: Windows 데스크톱 앱(터미널·도우미 패널), 명령줄 도구 `baton`, VS Code 확장, Herdr 연동.
 
 ## 쓰기 시작하기 (설치본)
 
@@ -23,7 +23,7 @@
 2. **팀장**: 앱을 실행하고 서버 주소 화면에서 **«이 PC를 팀 서버로 쓰기»** → 팀원이 붙을 사내 주소(예: `http://192.168.0.10:4320`) → **«팀 서버 켜기»**
    → **«브라우저에서 처음 설정 열기»** 에서 처음 설정 코드와 내 GitHub 아이디를 넣고 GitHub App 을 만듭니다 → **«이 팀 서버로 작업하기»** 로 로그인.
    처음 로그인한 팀장이 첫 프로젝트의 팀장이 됩니다. 설정 → 멤버에서 팀원을 GitHub 아이디로 초대합니다.
-3. **팀원**: 앱을 실행하고 서버 주소 화면에 팀장이 알려 준 주소를 넣고 **«연결»** → GitHub 으로 로그인. 초대 링크(`controlplane://…`)로 열면 주소가 채워져 있습니다.
+3. **팀원**: 앱을 실행하고 서버 주소 화면에 팀장이 알려 준 주소를 넣고 **«연결»** → GitHub 으로 로그인. 초대 링크(`baton://…`, 예전 `controlplane://` 도 됩니다)로 열면 주소가 채워져 있습니다.
 
 인터넷 어디서나 붙어야 하면 클라우드(Render)에 올립니다(`Dockerfile`, `render.yaml`).
 자세한 순서와 백업·주소 변경은 [`docs/team-server.md`](docs/team-server.md), 화면별 사용법은 [`docs/guide.md`](docs/guide.md) 를 보세요.
@@ -37,7 +37,7 @@ pnpm + turbo 모노레포입니다.
 | `apps/api` | NestJS(Fastify) + Drizzle + PostgreSQL(또는 내장 PGlite). 티켓·기획서·연동·배포 API, 비밀값 봉투 암호화. 팀 서버에서는 웹 화면도 내보냅니다 |
 | `apps/web` | React 19 + Vite 화면. 티켓 보드, 기획서, 설정, ERD·마인드맵 등 |
 | `apps/desktop` | Electron 앱. 서버 주소 화면, «이 PC를 팀 서버로», 작업 폴더·터미널·도우미 패널, 로컬 에이전트 |
-| `apps/cli` | 명령줄 도구 `cplane` (로그인, 티켓, 키트, DB 구조 올리기 등) |
+| `apps/cli` | 명령줄 도구 `baton` (로그인, 티켓, 키트, DB 구조 올리기 등) |
 | `apps/vscode` | VS Code 확장 (내 티켓 보기) |
 | `packages/shared` | 역할·권한 매트릭스, 티켓 템플릿·초안 스키마(zod → JSON Schema) |
 | `packages/agent` | 로컬 에이전트 (docker·git·claude 점검, 스킬 실행, Herdr 연동) |
@@ -68,7 +68,7 @@ pnpm + turbo 모노레포입니다.
 점검 시험은 `npx playwright test -c playwright.desktop.config.ts tests-desktop/packaged.spec.ts`.
 
 고른 서버는 앱 사용자 폴더의 `server.json` 에 남아 다음부터 바로 붙습니다. 바꾸려면 시작하기 → 데스크톱 앱 → **서버 주소 바꾸기**.
-초대 링크(`controlplane://open?project=…&api=…`)만으로 서버를 바꾸지는 않습니다. 서버의 웹 화면이 안 열리면 빈 창 대신 서버 주소 화면이 뜨고,
+초대 링크(`baton://open?project=…&api=…`)만으로 서버를 바꾸지는 않습니다. 서버의 웹 화면이 안 열리면 빈 창 대신 서버 주소 화면이 뜨고,
 서버가 다시 켜지면 저절로 다시 붙습니다.
 
 ## 가장 빠른 실행 (Docker 없이)
@@ -244,7 +244,7 @@ GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure Dev
 | 기본 브랜치 보호 | 보호 브랜치: 직접 push 금지(관리자 예외를 켜면 Maintainer 만), 머지는 Maintainer, 강제 push 금지. MR 승인 수는 GitLab Premium 이상에서만 |
 | draft 브랜치·제출 | GitHub 과 같다. 제출 수락은 커밋 API 한 번 (브랜치가 그 사이 움직였으면 거부). 심볼릭 링크는 못 올린다 |
 | MR → 티켓 | 브랜치 첫 푸시 → 진행 중, MR 열림 → 리뷰, 머지 → 완료(머지 커밋 기록), 닫힘 → 진행 중. 같은 전달(Idempotency-Key)은 한 번만 |
-| 읽기 토큰 | 데스크톱·`cplane` clone 용 배포 토큰(read_repository, 8시간, 1시간 넘게 남으면 다시 씀) |
+| 읽기 토큰 | 데스크톱·`baton` clone 용 배포 토큰(read_repository, 8시간, 1시간 넘게 남으면 다시 씀) |
 | 키트 | MR 로 넣는다. GitHub Actions 파일(`.github/`)은 넣지 않는다 |
 | 아직 안 됨 (다음 단계) | 티켓에서 main 합치기(MR 화면의 Rebase 를 쓴다), GitLab CI DB 파이프라인, 배포 승인, GitLab 로그인 |
 
@@ -260,12 +260,12 @@ GitHub App 없이도 됩니다. 한 프로젝트에는 GitHub·GitLab·Azure Dev
 
 | 기능 | 내용 |
 |---|---|
-| 기본 브랜치 보호 | 기본 브랜치에 필수 브랜치 정책. 승인 1~2명이면 최소 승인자 정책(작성자 투표 제외), 0명이면 병합 방식 정책으로 PR 만 거치게. 키트의 `azure-pipelines.yml` 이 기본 브랜치에 있으면 파이프라인을 `\Control Plane` 폴더에 등록하고 빌드 유효성 검사(PR 검사)로 건다. 예외는 저장소 보안의 'Bypass policies when pushing' 권한으로 직접 |
+| 기본 브랜치 보호 | 기본 브랜치에 필수 브랜치 정책. 승인 1~2명이면 최소 승인자 정책(작성자 투표 제외), 0명이면 병합 방식 정책으로 PR 만 거치게. 키트의 `azure-pipelines.yml` 이 기본 브랜치에 있으면 파이프라인을 `\Baton` 폴더에 등록하고 빌드 유효성 검사(PR 검사)로 건다. 예외는 저장소 보안의 'Bypass policies when pushing' 권한으로 직접 |
 | draft 브랜치·제출 | GitHub 과 같다. 제출 수락은 push API 한 번 (브랜치가 그 사이 움직였으면 거부). 심볼릭 링크는 못 올리고, 실행 권한은 Azure DevOps 가 따로 두지 않는다 |
 | PR → 티켓 | 브랜치 push → 진행 중, PR 열림(draft 가 아니면) → 리뷰, 완료 → 완료(머지 커밋 기록), 버림 → 진행 중. 같은 이벤트 id 는 한 번만 |
-| 작업 폴더 받기 | Azure DevOps 에는 읽기 전용 배포 토큰이 없어서, 데스크톱·`cplane`·VS Code 는 각자 PC 의 Git 로그인(Git Credential Manager)으로 clone 한다. 연결 토큰은 PC 로 내려가지 않는다 |
+| 작업 폴더 받기 | Azure DevOps 에는 읽기 전용 배포 토큰이 없어서, 데스크톱·`baton`·VS Code 는 각자 PC 의 Git 로그인(Git Credential Manager)으로 clone 한다. 연결 토큰은 PC 로 내려가지 않는다 |
 | 키트 | PR 로 넣는다. `azure-pipelines.yml`(Microsoft 호스팅 ubuntu 에이전트에서 언어 이미지를 `docker run`), `.azuredevops/pull_request_template.md`. Azure Repos 는 YAML `pr:` 트리거를 쓰지 않아 `trigger: none` 이고, PR 검사는 위 브랜치 정책으로 건다. CODEOWNERS 는 Azure DevOps 에 없어 넣지 않는다 |
-| DB 파이프라인 | 설정 → DB → 설치: `.azuredevops/control-plane-db.yml`(원본: `docs/db-pipeline-azure.yml`)을 PR 로 올린다. 머지한 뒤 **한 번 더 설치**하면 `\Control Plane` 폴더에 "저장소 - Control Plane DB" 파이프라인을 등록하고 그 파이프라인의 변수(`CPLANE_API_URL`·`CPLANE_PROJECT`)와 비밀 변수(`CPLANE_TOKEN`·`DEV_DB_URL`)를 넣는다 (Azure Pipelines 는 파일이 기본 브랜치에 있어야 등록된다). 매일 03:17 한국 시간(`schedules` cron 은 UTC 라 `17 18 * * *`, `always: true`)과 기본 브랜치의 마이그레이션 push 때 돈다. 자체 에이전트는 풀 이름을 넣으면 파일의 `pool:` 을 고치는 PR 이 열린다. 가린 덤프는 실행 아티팩트로 남고 보관 기간은 프로젝트의 실행 보존 정책을 따른다 |
+| DB 파이프라인 | 설정 → DB → 설치: `.azuredevops/control-plane-db.yml`(원본: `docs/db-pipeline-azure.yml`)을 PR 로 올린다. 머지한 뒤 **한 번 더 설치**하면 `\Baton` 폴더에 "저장소 - Baton DB" 파이프라인을 등록하고 그 파이프라인의 변수(`BATON_API_URL`·`BATON_PROJECT`)와 비밀 변수(`BATON_TOKEN`·`DEV_DB_URL`)를 넣는다 (Azure Pipelines 는 파일이 기본 브랜치에 있어야 등록된다). 매일 03:17 한국 시간(`schedules` cron 은 UTC 라 `17 18 * * *`, `always: true`)과 기본 브랜치의 마이그레이션 push 때 돈다. 자체 에이전트는 풀 이름을 넣으면 파일의 `pool:` 을 고치는 PR 이 열린다. 가린 덤프는 실행 아티팩트로 남고 보관 기간은 프로젝트의 실행 보존 정책을 따른다 |
 | 아직 안 됨 (다음 단계) | 티켓에서 main 합치기, 배포 승인, Azure DevOps 로그인 |
 
 주소는 https 만 받는다 (사내 서버가 http 면 `AZURE_ALLOW_HTTP=1`). 테스트는 가짜 Azure DevOps(`apps/api/src/dev/mock-azure.ts`)로 돌아간다.
@@ -285,9 +285,9 @@ GitHub App 없이도 됩니다. Bitbucket Cloud 만 다루고, 사내 설치판(
 | 기본 브랜치 보호 | 기본 브랜치에 브랜치 제한: 직접 push(예외 사용자·그룹 없음)·강제 push·삭제 금지, 승인 1~2명이면 승인 수, 키트의 `bitbucket-pipelines.yml` 이 기본 브랜치에 있으면 빌드 통과. 승인 수·빌드 통과를 머지 때 막는 것은 Bitbucket Premium 이다 (Standard 는 경고만). 예외는 저장소 설정 → 브랜치 제한에서 직접 |
 | draft 브랜치·제출 | GitHub 과 같다. 제출 수락은 `/src` 커밋 한 번 (브랜치가 그 사이 움직였으면 거부). 실행 권한·심볼릭 링크는 그대로 둔다 |
 | PR → 티켓 | 브랜치 push → 진행 중, PR 열림(draft 가 아니면) → 리뷰, 머지 → 완료(머지 커밋 기록, 짧은 해시는 늘림), 거절 → 진행 중. 같은 배달(`X-Request-UUID`)은 한 번만 |
-| 작업 폴더 받기 | 읽기 전용 토큰을 API 로 만들 수 없어서, 데스크톱·`cplane`·VS Code 는 각자 PC 의 Git 로그인으로 clone 한다 (처음이면 Atlassian API 토큰을 비밀번호로). 연결 토큰은 PC 로 내려가지 않는다 |
+| 작업 폴더 받기 | 읽기 전용 토큰을 API 로 만들 수 없어서, 데스크톱·`baton`·VS Code 는 각자 PC 의 Git 로그인으로 clone 한다 (처음이면 Atlassian API 토큰을 비밀번호로). 연결 토큰은 PC 로 내려가지 않는다 |
 | 키트 | PR 로 넣는다. `bitbucket-pipelines.yml`: `pull-requests: '**'` 에서 타입·린트·시험을 `parallel` 로, 단계마다 GitLab 판과 같은 언어 이미지. 저장소 설정에서 Pipelines 를 켜야 돈다. Bitbucket Cloud 에는 파일로 된 PR 틀·CODEOWNERS 가 없어 넣지 않는다 |
-| DB 파이프라인 | 설정 → DB → 설치: 저장소 변수(`CPLANE_API_URL`·`CPLANE_PROJECT`)와 Secured 변수(`CPLANE_TOKEN`·`DEV_DB_URL`)를 넣고, `bitbucket-pipelines.yml` 의 `pipelines:` 아래에 표시한 묶음(원본: `docs/db-pipeline-bitbucket.yml`. `custom: control-plane-db` 와 기본 브랜치의 마이그레이션 변경 push)을 PR 로 넣는다. Bitbucket 은 파이프라인 파일이 그 하나뿐이라, 키트가 그 파일을 다시 만들어도 묶음은 남긴다. 키트가 만들지 않은 파일이면 손대지 않고 묶음을 직접 더하라고 알린다. 머지한 뒤 **한 번 더 설치**하면 Pipelines 를 켜고 매일 03:17 한국 시간 일정(cron 은 UTC 7칸 `0 17 18 * * ? *`)을 만든다 (일정은 기본 브랜치 파일의 custom 파이프라인만 고를 수 있다). 자체 러너는 라벨을 넣으면 묶음의 `runs-on` 을 고치는 PR 이 열린다. 가린 덤프는 실행 아티팩트(기본 14일, 저장소를 읽을 수 있는 사람이 받음)로 남는다 |
+| DB 파이프라인 | 설정 → DB → 설치: 저장소 변수(`BATON_API_URL`·`BATON_PROJECT`)와 Secured 변수(`BATON_TOKEN`·`DEV_DB_URL`)를 넣고, `bitbucket-pipelines.yml` 의 `pipelines:` 아래에 표시한 묶음(원본: `docs/db-pipeline-bitbucket.yml`. `custom: control-plane-db` 와 기본 브랜치의 마이그레이션 변경 push)을 PR 로 넣는다. Bitbucket 은 파이프라인 파일이 그 하나뿐이라, 키트가 그 파일을 다시 만들어도 묶음은 남긴다. 키트가 만들지 않은 파일이면 손대지 않고 묶음을 직접 더하라고 알린다. 머지한 뒤 **한 번 더 설치**하면 Pipelines 를 켜고 매일 03:17 한국 시간 일정(cron 은 UTC 7칸 `0 17 18 * * ? *`)을 만든다 (일정은 기본 브랜치 파일의 custom 파이프라인만 고를 수 있다). 자체 러너는 라벨을 넣으면 묶음의 `runs-on` 을 고치는 PR 이 열린다. 가린 덤프는 실행 아티팩트(기본 14일, 저장소를 읽을 수 있는 사람이 받음)로 남는다 |
 | 아직 안 됨 (다음 단계) | 티켓에서 main 합치기, 배포 승인, Bitbucket 로그인 |
 
 테스트는 가짜 Bitbucket(`apps/api/src/dev/mock-bitbucket.ts`, API 주소는 `BITBUCKET_API_URL`)으로 돌아간다.
@@ -360,33 +360,33 @@ GitHub 환경(예: `production`)에 이 App을 **사용자 지정 배포 보호 
 ## DB 사본: 마스킹 덤프와 드리프트 감지 (8단계)
 
 고객 dev DB를 개인정보를 가린 사본으로 내 PC에 만들고, 팀 dev DB와 사본의 구조 차이를 웹의 **DB** 탭에서 봅니다.
-**데이터와 DB 접속 주소·비밀번호는 Control Plane 서버로 가지 않습니다.** 덤프·복원은 내 PC의 `cplane`이 직접 하고, 서버에는 마스킹 규칙과 구조(테이블·칸·인덱스·제약)만 오갑니다. 서버는 구조 형식 밖의 필드(예: 행 데이터)가 섞이면 거절합니다.
+**데이터와 DB 접속 주소·비밀번호는 Baton 서버로 가지 않습니다.** 덤프·복원은 내 PC의 `baton`이 직접 하고, 서버에는 마스킹 규칙과 구조(테이블·칸·인덱스·제약)만 오갑니다. 서버는 구조 형식 밖의 필드(예: 행 데이터)가 섞이면 거절합니다.
 
 ```bat
 :: 가린 사본 만들기 (원본 5433 → 사본 5434). --project 를 주면 팀장이 정한 마스킹 규칙을 받아 쓰고, 사본 구조를 올립니다
-cplane db copy --from postgres://app:비밀번호@localhost:5433/app --to postgres://app:비밀번호@localhost:5434/app --clean --project PRJ
+baton db copy --from postgres://app:비밀번호@localhost:5433/app --to postgres://app:비밀번호@localhost:5434/app --clean --project PRJ
 
 :: 파일로 나눠서
-cplane db dump --from postgres://…@localhost:5433/app --out dev-copy.sql --project PRJ
-cplane db restore --to postgres://…@localhost:5434/app dev-copy.sql --clean
+baton db dump --from postgres://…@localhost:5433/app --out dev-copy.sql --project PRJ
+baton db restore --to postgres://…@localhost:5434/app dev-copy.sql --clean
 
 :: 팀장: 팀 dev DB 구조 올리기 (구조만)  /  누구나: 차이 보기
-cplane db snapshot --url postgres://…@localhost:5433/app --project PRJ --source dev --label customer-pg
-cplane db drift --project PRJ
+baton db snapshot --url postgres://…@localhost:5433/app --project PRJ --source dev --label customer-pg
+baton db drift --project PRJ
 ```
 
 - 가리는 방법: 규칙이 없는 칸은 이름으로 판단합니다 (email → `user_xxxx@example.test`, phone·전화 → `010-xxxx-xxxx`, name·이름 → `사용자xxxx`, password·token → 해시, birth·주민 → NULL, 주소 → 고정 문구, 그 밖의 글자 칸은 글 속 이메일·전화번호·카드번호·토큰만 가림). 같은 값은 같은 가짜 값이 되어 조인·UNIQUE가 유지됩니다. 팀장은 DB 탭에서 `테이블.칸`(또는 `*.칸`)마다 바꿀 수 있고, `고정 값`으로 사본 로그인용 비밀번호 해시를 넣으면 개발 계정의 local-copy 계정과 맞출 수 있습니다.
 - 복원은 한 트랜잭션입니다. 중간에 실패하면 사본은 그대로입니다. 사본은 기본적으로 이 PC(localhost)의 DB에만 넣습니다 (`--force`로 해제).
 - **SQL Server**: 주소만 `mssql://사용자:비밀번호@호스트:1433/DB`(또는 `sqlserver://`). 구조(IDENTITY·계산 칸·클러스터 인덱스·INCLUDE·필터 인덱스 포함)를 같은 모양으로 읽고, 날짜·실수·money 는 설정과 상관없는 글로 덤프한다. 사본은 한 트랜잭션으로 넣고 `--clean` 이면 표를 지운 뒤 넣는다. 이 PC 밖 서버가 자체 서명 인증서면 주소에 `?trustServerCertificate=true`, 이름 있는 인스턴스는 `?instance=이름`.
 - 덤프에 쓰는 소금(`--salt`)을 같게 주면 덤프끼리 같은 가짜 값이 나옵니다. 주지 않으면 덤프마다 새로 정합니다.
-- **매일 자동으로 (고객 저장소의 GitHub Actions)**: DB 탭(팀장) → 사용 방법 → **워크플로 내려받기**로 `control-plane-db.yml`(원본: `docs/db-pipeline-workflow.yml`)을 받아 고객 저장소의 `.github/workflows/`에 넣는다. 매일·마이그레이션 머지 때마다 dev 구조를 올리고(데이터 없음), 가린 덤프는 그 저장소의 Actions 아티팩트로만 3일 남긴다. 러너는 API의 `/tools/cplane.cjs`(cplane 한 파일, `pnpm --filter @cp/cli build`가 만든다)를 받아 쓰고, 토큰은 `CPLANE_TOKEN` 환경변수로 준다. 러너가 dev DB와 Control Plane API에 닿아야 한다 (사내망이면 자체 호스팅 러너, 변수 `CP_RUNNER`).
+- **매일 자동으로 (고객 저장소의 GitHub Actions)**: DB 탭(팀장) → 사용 방법 → **워크플로 내려받기**로 `control-plane-db.yml`(원본: `docs/db-pipeline-workflow.yml`)을 받아 고객 저장소의 `.github/workflows/`에 넣는다. 매일·마이그레이션 머지 때마다 dev 구조를 올리고(데이터 없음), 가린 덤프는 그 저장소의 Actions 아티팩트로만 3일 남긴다. 러너는 API의 `/tools/baton.cjs`(baton 한 파일, `pnpm --filter @cp/cli build`가 만든다)를 받아 쓰고, 토큰은 `BATON_TOKEN` 환경변수로 준다. 러너가 dev DB와 Baton API에 닿아야 한다 (사내망이면 자체 호스팅 러너, 변수 `CP_RUNNER`).
 - **Bitbucket 저장소면**: 저장소 변수·Secured 변수를 넣고 `bitbucket-pipelines.yml` 에 DB 묶음을 넣는 PR 을 연다. 머지한 뒤 한 번 더 설치하면 Pipelines 를 켜고 일정을 만든다 (위 "Bitbucket 저장소" 절).
-- **GitLab 저장소면**: 같은 버튼이 CI/CD 변수(`CPLANE_TOKEN`·`DEV_DB_URL` 은 가림·보호), 파이프라인 일정 "Control Plane DB"(매일 03:17 한국 시간, `CP_DB_PIPELINE=1`)를 넣고, `.gitlab/control-plane-db.yml`(원본: `docs/db-pipeline-gitlab.yml`)과 `.gitlab-ci.yml` 의 `include` 를 MR 로 올린다. 연결 토큰은 Maintainer 여야 한다. 보호 변수라 기본 브랜치를 보호해 두어야 하고, 가린 덤프는 작업 아티팩트(3일, Developer 이상)로만 남는다. 자체 러너는 변수 `CP_RUNNER` 에 그 러너의 태그를 적는다.
+- **GitLab 저장소면**: 같은 버튼이 CI/CD 변수(`BATON_TOKEN`·`DEV_DB_URL` 은 가림·보호), 파이프라인 일정 "Baton DB"(매일 03:17 한국 시간, `CP_DB_PIPELINE=1`)를 넣고, `.gitlab/control-plane-db.yml`(원본: `docs/db-pipeline-gitlab.yml`)과 `.gitlab-ci.yml` 의 `include` 를 MR 로 올린다. 연결 토큰은 Maintainer 여야 한다. 보호 변수라 기본 브랜치를 보호해 두어야 하고, 가린 덤프는 작업 아티팩트(3일, Developer 이상)로만 남는다. 자체 러너는 변수 `CP_RUNNER` 에 그 러너의 태그를 적는다.
 - 시험용: `docker compose up -d customer-pg copy-pg` - 원본 5433, 빈 사본 5434 (사용자·비밀번호·DB 모두 app).
 
 ## 9단계: ERD · 마인드맵 · 티켓 타임라인 · 로그 뷰어
 
-- **ERD 탭**: `cplane db snapshot --source dev`로 올린 dev DB 구조(데이터 없음)를 테이블·칸·FK 그림으로 그린다. 바로 이전 버전(또는 고른 버전·사본)과 겹쳐 추가(초록)·변경(노랑)·삭제(빨강 점선)를 표시하고, 티켓을 고르면 그 티켓 글에 이름이 나온 테이블을 강조한다. 모든 역할이 본다.
+- **ERD 탭**: `baton db snapshot --source dev`로 올린 dev DB 구조(데이터 없음)를 테이블·칸·FK 그림으로 그린다. 바로 이전 버전(또는 고른 버전·사본)과 겹쳐 추가(초록)·변경(노랑)·삭제(빨강 점선)를 표시하고, 티켓을 고르면 그 티켓 글에 이름이 나온 테이블을 강조한다. 모든 역할이 본다.
 - **제출물 스키마 미리 보기**: 제출에 `.sql` 마이그레이션이 있으면, 최신 dev 구조를 빈 내장 DB(PGlite, 서버 메모리)에 만들고 그 SQL을 실행해 본 결과로 "칸 추가·테이블 추가·인덱스…"를 제출 검토 화면에 보여 준다. **ERD에서 보기**를 누르면 ERD 탭에서 그 결과를 dev 구조와 겹쳐 색으로 본다. 실제 DB에는 아무것도 하지 않는다. 수정된 SQL 파일은 추가된 줄만 반영한다.
 - **마인드맵 탭**: 토픽(계층) → 상위 티켓 → 하위 티켓 → PR·제출. 색은 상태, 담당자는 역할(팀장·개발·기획)로 표시. 노드를 누르면 티켓 상세가 열린다. **2차 편집**: 팀장은 티켓을 토픽이나 다른 상위 티켓 위로 끌어 놓아 토픽·상위 티켓을 바꾼다 (확인 후 반영, 두 단계 규칙·낙관적 잠금 적용, 티켓 이력에 "옮김"으로 남음). 개발자는 자기에게 맡겨진 상위 티켓들 사이에서 하위 티켓만 옮길 수 있고, 기획자는 보기만 한다.
 - **티켓 타임라인**: 티켓 상세의 이력이 기획서 제출 → AI 초안·결정 → 생성 → 하위 티켓 → 브랜치·제출·PR → 배포·배포 승인 → 로그 첨부까지 한 줄기로 묶인다 (묶음: 기획·작업·배포). 티켓 글에 나온 ERD 테이블도 함께 보인다.
@@ -406,16 +406,16 @@ GitHub의 "App 만들기" 화면이 미리 채워진 채 열리고, 만들기를
 - **시작하기 탭 (팀장)**: GitHub App → 저장소 → 보호 규칙 → 팀원 → 첫 티켓(필수)과 배포·승인·DB 파이프라인·마스킹(선택)이 어디까지 됐는지 보고, "가기"로 그 화면을 연다.
 - **배포 대상**: 플랫폼을 고르고 API 키(토큰)만 넣은 뒤 "서비스/프로젝트 불러오기" → 목록에서 고르면 이름이 채워진다. Vercel은 토큰이 볼 수 있는 팀이 하나면 자동으로 고른다. 연결한 대상은 "고치기"로 바꿀 수 있다(토큰을 비우면 그대로).
 - **Vercel 연결 (토큰 없이)**: 설정 → 배포 대상 → "Vercel 연결". 처음 한 번만 Vercel Integration Console에서 Integration을 만들고(Redirect URL `{API 주소}/vercel/callback`, 권한 Projects·Deployments 읽기) slug·Client ID·Client Secret을 넣는다(Secret은 봉인 저장, `.env`의 `VERCEL_INTEGRATION_SLUG/CLIENT_ID/CLIENT_SECRET`이 있으면 우선). 이후에는 버튼 → Vercel 화면에서 팀·프로젝트 선택 → 서버가 팀 범위 토큰을 받아 봉인. 배포 대상에서 "Vercel 연결: 팀 이름"을 고르면 토큰 없이 프로젝트를 불러와 만든다. 다시 연결하면 그 연결을 쓰는 대상의 토큰도 함께 바뀐다.
-- **DB 파이프라인 설치 (DB 탭, 팀장)**: 버튼 한 번으로 연결된 저장소에 변수 `CPLANE_API_URL`·`CPLANE_PROJECT`(·`CP_RUNNER`), 비밀 `CPLANE_TOKEN`(팀장 계정의 CI 전용 토큰을 새로 만들어 넣음)·`DEV_DB_URL`(저장소 공개 키로 봉인해 GitHub에만, Control Plane에는 저장하지 않음)을 넣고, 워크플로 파일을 PR로 올린다. PR을 머지하면 끝.
+- **DB 파이프라인 설치 (DB 탭, 팀장)**: 버튼 한 번으로 연결된 저장소에 변수 `BATON_API_URL`·`BATON_PROJECT`(·`CP_RUNNER`), 비밀 `BATON_TOKEN`(팀장 계정의 CI 전용 토큰을 새로 만들어 넣음)·`DEV_DB_URL`(저장소 공개 키로 봉인해 GitHub에만, Baton에는 저장하지 않음)을 넣고, 워크플로 파일을 PR로 올린다. PR을 머지하면 끝.
   - GitHub App에 **Secrets·Variables·Workflows (Read and write)** 권한이 있어야 한다. 새로 만든 App(설정 → GitHub App 만들기)에는 들어 있고, 예전에 손으로 만든 App은 App 설정 → Permissions에서 켠 뒤 설치 화면에서 새 권한을 수락한다.
 - **키트 CI 의 인프라 검사 (키트 v10)**: 저장소에 docker compose 파일(`compose.yaml`·`docker-compose.yml`, override 제외), Helm 차트(`Chart.yaml` 폴더, 하위 차트 제외), kustomize(`kustomization.yaml`, overlays 가 있으면 overlays 만), Kubernetes YAML 폴더(`k8s`·`kube`·`kubernetes`·`manifests`)가 있으면 키트가 `.claude/ci/infra-check.sh` 와 CI 작업을 넣는다. compose 는 `docker compose config --quiet --no-env-resolution`, 차트는 의존 차트 받기 → `helm lint` → `helm template`, kustomize 는 `kustomize build`, 그 결과와 YAML 은 `kubeconform -strict -ignore-missing-schemas`(CRD 처럼 스키마가 없는 종류는 건너뜀). GitHub·Azure 는 ubuntu 러너 한 작업, GitLab·Bitbucket 은 `alpine:3.20`(Kubernetes·Helm, 도구는 스크립트가 받음)과 `docker:cli`(compose) 두 작업. 루트·맨 위 폴더·그 아래, 인프라 폴더(`k8s`·`deploy`·`charts`·`helm`·`infra` 등)는 세 단계까지 본다. 대상은 `.claude/kit.json` 이 아니라 CI 파일에 적히니 바꾸려면 CI 파일을 고친다
 
-## Herdr 연동 (Control Plane이 Herdr를 조종)
+## Herdr 연동 (Baton이 Herdr를 조종)
 
 데스크톱 앱의 티켓 상세에서 **Herdr에서 작업 시작**을 누르면: 작업 폴더 동기화 → 티켓 맥락 파일 → Herdr 앱에 티켓 키 이름의 탭을 열고 작업 폴더에서 Claude Code 실행
 (이미 열려 있으면 그 탭으로 이동). 이후 데스크톱 앱이 5초마다 `herdr-app ls`로 탭 상태를 읽어 바뀔 때만 서버에 알리고,
 보드·티켓 상세에 "AI 작업 중 / AI 입력 대기 / AI 끝남" 배지가 보인다. 입력 대기·끝남은 티켓 이력과 담당자 알림으로 남는다.
-**여기서 보기**: Herdr 탭이 있는 티켓은 상세의 "여기서 보기"로 그 터미널을 Control Plane 안(xterm.js)에 띄워 답하거나 승인할 수 있다. 데스크톱 앱이 `hc attach <터미널>`을 node-pty로 돌리는 것이라, 닫아도 에이전트는 Herdr에서 계속 돈다.
+**여기서 보기**: Herdr 탭이 있는 티켓은 상세의 "여기서 보기"로 그 터미널을 Baton 안(xterm.js)에 띄워 답하거나 승인할 수 있다. 데스크톱 앱이 `hc attach <터미널>`을 node-pty로 돌리는 것이라, 닫아도 에이전트는 Herdr에서 계속 돈다.
 Herdr 위치는 `%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe` 또는 `HERDR_APP_BIN`. Herdr 자체는 함께 배포하지 않는다(각자 설치).
 
 ## 감사 로그 (8단계)
@@ -432,7 +432,7 @@ Herdr 위치는 `%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe` 또는 `HERDR_
 티켓 상세 → **내 PC로 가져오기**: 그 티켓의 draft 브랜치를 **티켓마다 따로** 받아 옵니다(`CP_WORKSPACE_DIR`로 위치 변경). 다시 누르면 최신 커밋으로 맞춥니다.
 
 ```
-문서\Control Plane\
+문서\Baton\
   .repos\<owner>__<repo>.git        저장소마다 하나 (git 기록 공유)
   <owner>__<repo>__PRJ-12\          티켓 PRJ-12의 작업 폴더 (git worktree)
   <owner>__<repo>__PRJ-13\          티켓 PRJ-13의 작업 폴더
@@ -442,7 +442,7 @@ Herdr 위치는 `%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe` 또는 `HERDR_
 - 같은 저장소의 받기·폴더 만들기는 저장소 잠금으로 차례대로 처리합니다 (동시에 눌러도 섞이지 않음).
 - 티켓 폴더의 브랜치를 손으로 바꾸면 제출·동기화가 멈춥니다. 한 폴더 = 한 티켓.
 - 예전 구조(`<owner>__<repo>` 하나)에서 넘어올 때, 그 폴더에 해당 티켓의 미제출 변경이 있으면 새 티켓 폴더로 옮겨 옵니다. 예전 폴더는 지우지 않습니다.
-- 완료·취소된 티켓 폴더 정리: `cplane clean` (`--dry-run`으로 미리 보기). 제출하지 않은 변경이 있는 폴더는 남깁니다.
+- 완료·취소된 티켓 폴더 정리: `baton clean` (`--dry-run`으로 미리 보기). 제출하지 않은 변경이 있는 폴더는 남깁니다.
 - Herdr mod는 이미 열린 티켓 탭이 있으면 새로 띄우지 않고 그 탭으로 갑니다 (목록에 "탭 열림" 표시).
 
 - 서버에서 읽기 전용 토큰(이 저장소 하나, 1시간)을 받아 git 실행 때 환경변수로만 넘깁니다. `.git/config`·원격 주소에는 남지 않습니다.
@@ -457,13 +457,13 @@ Herdr 위치는 `%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe` 또는 `HERDR_
 - **충돌 주의**: main과 이 티켓이 같은 파일을 고쳤으면 빨간 경고. 서로 다르게 고쳐 자동으로 합칠 수 없으면 합치지 않고, 개발자가 GitHub PR의 충돌 해결로 정리합니다.
 - **같은 파일을 고치는 다른 티켓**: 진행 중인 다른 티켓의 draft(검토 대기 제출 포함)와 겹치는 파일을 알려 줍니다. 먼저 머지된 쪽 뒤에 나머지가 main을 다시 합치면 됩니다.
 - 검토 대기 중인 제출이 있으면 합치지 않습니다 (그 제출의 기준 커밋이 바뀌므로). 수락·반려된 뒤에 합칩니다.
-- CLI: `cplane status PRJ-12`, `cplane catchup PRJ-12` (그다음 `cplane sync PRJ-12`). 기획자는 자기 티켓만, 개발자·팀장은 모든 티켓.
+- CLI: `baton status PRJ-12`, `baton catchup PRJ-12` (그다음 `baton sync PRJ-12`). 기획자는 자기 티켓만, 개발자·팀장은 모든 티켓.
 - 작업 폴더가 다른 저장소를 가리키거나, 작업 폴더 밖 경로·draft가 아닌 브랜치 이름이면 거부합니다.
 - 회사 프록시·SSH 변환처럼 git `insteadOf` 설정이 있어도 같은 저장소로 알아봅니다.
 
 ## 제출과 검토 (6단계)
 
-1. 티켓 담당자(기획자·개발자 누구나, 데스크톱 앱·`cplane`·VS Code): 작업 폴더에서 파일을 고친 뒤 티켓 상세 → **바뀐 파일 확인** → 설명 → **제출**.
+1. 티켓 담당자(기획자·개발자 누구나, 데스크톱 앱·`baton`·VS Code): 작업 폴더에서 파일을 고친 뒤 티켓 상세 → **바뀐 파일 확인** → 설명 → **제출**.
    직접 commit·push 하지 않습니다. 커밋은 검토를 거쳐 서버가 만듭니다.
    원격 draft 브랜치 대비 "지금 폴더에 보이는 내용"을 모은다(새 파일·삭제 포함, `.gitignore` 대상 제외). 티켓은 리뷰로 간다.
 2. 개발자·팀장: 티켓 상세의 제출 목록에서 **변경 보기**로 diff를 확인하고 **수락**하거나 **반려**(사유 필수)한다.
@@ -484,19 +484,19 @@ Herdr 위치는 `%LOCALAPPDATA%\Programs\herdr-app\herdr-app.exe` 또는 `HERDR_
 세 가지 모두 같은 공통 패키지(`packages/agent`)로 동기화·제출하므로 데스크톱 앱과 동작이 같습니다.
 로그인은 **개인 API 토큰**(`cpat_…`, 90일)입니다. GitHub 모드에서는 브라우저 로그인 후 토큰을 받고, 개발 모드에서는 아이디로 바로 받습니다.
 
-### 공통 CLI `cplane`
+### 공통 CLI `baton`
 
 ```bash
 pnpm --filter @cp/cli build
-pnpm cplane login                                  # 브라우저가 열림 (개발 모드: --as demo-planner)
+pnpm baton login                                  # 브라우저가 열림 (개발 모드: --as demo-planner)
                                                    # --api 가 없으면 지난 서버 → localhost:4310(start-desktop) → 4000(pnpm dev)
-pnpm cplane tickets                                # 내 티켓 (--all 전체, --json)
-pnpm cplane start PRJ-12                           # 동기화 후 작업 폴더에서 Claude Code 시작
-pnpm cplane changes PRJ-12
-pnpm cplane status PRJ-12                          # main보다 뒤처졌는지·겹치는 파일
-pnpm cplane catchup PRJ-12                         # main 변경을 draft에 합치기
-pnpm cplane submit PRJ-12 -m "결제 화면 문구 수정"
-pnpm cplane logout                                 # 서버의 토큰도 폐기
+pnpm baton tickets                                # 내 티켓 (--all 전체, --json)
+pnpm baton start PRJ-12                           # 동기화 후 작업 폴더에서 Claude Code 시작
+pnpm baton changes PRJ-12
+pnpm baton status PRJ-12                          # main보다 뒤처졌는지·겹치는 파일
+pnpm baton catchup PRJ-12                         # main 변경을 draft에 합치기
+pnpm baton submit PRJ-12 -m "결제 화면 문구 수정"
+pnpm baton logout                                 # 서버의 토큰도 폐기
 ```
 
 - 토큰은 OS 자격 증명 저장소에 둡니다: Windows DPAPI, macOS 키체인, Linux secret-tool (없으면 권한 0600 파일 + 경고).
@@ -506,30 +506,30 @@ pnpm cplane logout                                 # 서버의 토큰도 폐기
 ### VS Code 확장 (`apps/vscode`)
 
 ```bash
-pnpm --filter control-plane package     # apps/vscode/control-plane.vsix
-code --install-extension apps/vscode/control-plane.vsix
+pnpm --filter baton package     # apps/vscode/baton.vsix
+code --install-extension apps/vscode/baton.vsix
 ```
 
-사이드바 **Control Plane → 내 티켓**: 상태별 목록, 항목 버튼으로 동기화 · 작업 폴더 열기 · 제출(파일 선택) · 제출 기록(diff) · Claude로 작업 시작(터미널) · 맥락 복사.
-설정: `controlPlane.apiUrl`, `controlPlane.webUrl`, `controlPlane.workspaceDir`. 토큰은 VS Code SecretStorage에 저장합니다.
+사이드바 **Baton → 내 티켓**: 상태별 목록, 항목 버튼으로 동기화 · 작업 폴더 열기 · 제출(파일 선택) · 제출 기록(diff) · Claude로 작업 시작(터미널) · 맥락 복사.
+설정: `baton.apiUrl`, `baton.webUrl`, `baton.workspaceDir`. 토큰은 VS Code SecretStorage에 저장합니다.
 
 ### herdr 플러그인 (`plugins/herdr`)
 
 ```bash
-pnpm --filter @cp/cli build && pnpm cplane login --api http://localhost:4310
+pnpm --filter @cp/cli build && pnpm baton login --api http://localhost:4310
 herdr plugin link plugins/herdr
 ```
 
-- 명령 팔레트 **Control Plane: 내 티켓 열기** → 팝업 창에서 번호 선택 → 작업 시작 / 동기화 / 바뀐 파일 / 제출 / 상세.
+- 명령 팔레트 **Baton: 내 티켓 열기** → 팝업 창에서 번호 선택 → 작업 시작 / 동기화 / 바뀐 파일 / 제출 / 상세.
 - 작업 시작은 옆에 창을 하나 나눠(`herdr pane split --cwd <작업 폴더>`) Claude Code를 띄웁니다. herdr가 그 창의 에이전트 상태를 보여 줍니다.
-- **Control Plane: 마지막 티켓 이어서 작업**: 마지막에 고른 티켓으로 바로 시작.
-- 저장소 밖에 설치한 경우 `cplane` 위치를 `CPLANE_BIN` 또는 플러그인 설정 폴더의 `config.json` `{"cplane": "경로"}`로 알려 줍니다.
-- herdr 플러그인은 샌드박스가 없어 사용자 권한으로 실행됩니다. 이 플러그인은 `cplane`·`herdr`·`node` 외에는 실행하지 않습니다.
+- **Baton: 마지막 티켓 이어서 작업**: 마지막에 고른 티켓으로 바로 시작.
+- 저장소 밖에 설치한 경우 `baton` 위치를 `BATON_BIN` 또는 플러그인 설정 폴더의 `config.json` `{"baton": "경로"}`로 알려 줍니다.
+- herdr 플러그인은 샌드박스가 없어 사용자 권한으로 실행됩니다. 이 플러그인은 `baton`·`herdr`·`node` 외에는 실행하지 않습니다.
 
 ### Herdr 데스크톱 앱 mod (`plugins/herdr-app`)
 
 Herdr에는 터미널용 **herdr(TUI)** 와 **Herdr 데스크톱 앱(herdr-app)** 두 가지가 있고, 확장 방식이 다릅니다.
-TUI는 위의 `plugins/herdr`(herdr-plugin.toml)를, 데스크톱 앱은 이 mod(`~/.config/herdr-app/mods/control-plane`)를 씁니다.
+TUI는 위의 `plugins/herdr`(herdr-plugin.toml)를, 데스크톱 앱은 이 mod(`~/.config/herdr-app/mods/baton`)를 씁니다.
 
 ```bash
 herdr-setup.cmd                          # Windows: CLI 빌드 → mod 설치 → herdr-app check
@@ -537,9 +537,9 @@ herdr-setup.cmd                          # Windows: CLI 빌드 → mod 설치 �
 pnpm --filter "@cp/cli..." build && node plugins/herdr-app/install.mjs
 ```
 
-- Herdr 앱에서 Ctrl+Shift+P → **Control Plane: 내 티켓**.
+- Herdr 앱에서 Ctrl+Shift+P → **Baton: 내 티켓**.
 - 티켓을 누르면 **Claude로 작업 시작**(새 탭: 작업 폴더에서 `claude --append-system-prompt-file <맥락>`), 동기화, 바뀐 파일, 상세, 제출.
 - 로그인이 안 되어 있으면 mod 안에서 서버 주소(개발 모드면 아이디)를 넣고 로그인합니다.
-- `cplane` 위치·서버 주소는 `mods/control-plane/config.json` (`install.mjs`가 이 저장소 기준으로 만듭니다).
+- `baton` 위치·서버 주소는 `mods/baton/config.json` (`install.mjs`가 이 저장소 기준으로 만듭니다).
 - 작업 시작에는 draft 브랜치가 필요합니다. 개발 모드 서버에는 GitHub 저장소가 없으므로 목록·상세·로그인까지만 확인되고, 실제 작업 시작은 GitHub 모드에서 됩니다.
 - **데모(가짜 GitHub)**: `herdr-demo.cmd` 를 실행하면 GitHub 모드 서버(:4320)와 가짜 GitHub, 웹(:5176)이 뜨고, 기획자에게 draft 브랜치가 있는 티켓 2개가 맡겨집니다. 이 동안 Herdr mod는 데모 서버를 보고(창 머리에 "데모 서버" 표시), Ctrl+C로 끝내면 원래 설정으로 돌아갑니다. 데모의 로그인·작업 폴더는 `.demo/` 에 따로 둡니다.

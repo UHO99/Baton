@@ -1,5 +1,5 @@
 /**
- * cplane db: 고객 dev DB를 개인정보를 가린 사본으로 내 PC에 만든다. 데이터는 Control Plane 서버를 거치지 않는다.
+ * baton db: 고객 dev DB를 개인정보를 가린 사본으로 내 PC에 만든다. 데이터는 Baton 서버를 거치지 않는다.
  * 서버에는 마스킹 규칙을 받아 오고, 구조(스키마)만 올려 드리프트를 비교한다.
  */
 import { createWriteStream, readFileSync } from "node:fs";
@@ -23,7 +23,7 @@ export const DB_HELP = `DB 사본 (데이터는 서버를 거치지 않습니다
   MySQL·MariaDB: 사본은 옆 DB(<이름>__cp_restore)에 먼저 넣고 다 되면 옮깁니다 (사본 계정에 CREATE·DROP DATABASE 권한 필요)
   SQL Server: mssql://app:비밀번호@localhost:1433/app (sqlserver:// 도). 사본은 한 트랜잭션으로 넣어 실패하면 그대로. 이 PC 밖 서버의 자체 서명 인증서는 ?trustServerCertificate=true
   SQLite: sqlite:./dev.db · sqlite:C:/data/app.db 처럼 파일 경로 (Node 22.13 이상). 원본은 읽기 전용으로 엽니다
-  CI에서는 --url/--from 대신 환경변수 DEV_DB_URL, --project 대신 CPLANE_PROJECT 를 쓸 수 있습니다`;
+  CI에서는 --url/--from 대신 환경변수 DEV_DB_URL, --project 대신 BATON_PROJECT 를 쓸 수 있습니다`;
 
 type Flags = Record<string, string | true>;
 interface Ctx {
@@ -34,7 +34,7 @@ interface Ctx {
 
 const str = (f: Flags, k: string) => (typeof f[k] === "string" ? (f[k] as string) : undefined);
 /** CI에서 비밀이 명령 줄에 드러나지 않도록 환경변수로도 받는다 */
-const ENV_FALLBACK: Record<string, string> = { url: "DEV_DB_URL", from: "DEV_DB_URL", project: "CPLANE_PROJECT" };
+const ENV_FALLBACK: Record<string, string> = { url: "DEV_DB_URL", from: "DEV_DB_URL", project: "BATON_PROJECT" };
 let envNow: NodeJS.ProcessEnv = {};
 const need = (f: Flags, k: string, example: string) => {
   const v = str(f, k) ?? (ENV_FALLBACK[k] ? envNow[ENV_FALLBACK[k]!] : undefined);
@@ -87,7 +87,7 @@ function summary(report: { tables: { name: string; rows: number; masked: { colum
 
 export async function dbCommand(args: string[], flags: Flags, ctx: Ctx): Promise<number> {
   envNow = ctx.io.env;
-  if (flags.project === undefined && envNow.CPLANE_PROJECT) flags = { ...flags, project: envNow.CPLANE_PROJECT };
+  if (flags.project === undefined && envNow.BATON_PROJECT) flags = { ...flags, project: envNow.BATON_PROJECT };
   const sub = args[0];
   switch (sub) {
     case "dump": {
@@ -119,7 +119,7 @@ export async function dbCommand(args: string[], flags: Flags, ctx: Ctx): Promise
     case "restore": {
       const to = need(flags, "to", "--to postgres://app:…@localhost:5434/app");
       const file = args[1];
-      if (!file) throw new ApiError(400, "덤프 파일이 필요합니다: cplane db restore --to URL dev-copy.sql");
+      if (!file) throw new ApiError(400, "덤프 파일이 필요합니다: baton db restore --to URL dev-copy.sql");
       guardTarget(to, flags);
       const db = await connect(to);
       try {
@@ -195,7 +195,7 @@ export async function dbCommand(args: string[], flags: Flags, ctx: Ctx): Promise
       const p = await c.findProject(need(flags, "project", "--project PRJ"));
       const d = await c.dbDrift(p.id);
       const lines: string[] = [];
-      if (!d.dev) lines.push("아직 올라온 dev DB 구조가 없습니다 (팀장: cplane db snapshot --source dev)");
+      if (!d.dev) lines.push("아직 올라온 dev DB 구조가 없습니다 (팀장: baton db snapshot --source dev)");
       else {
         lines.push(`dev DB: ${d.dev.label || "dev"} · 테이블 ${d.dev.tables}개 · ${new Date(d.dev.createdAt).toLocaleString()}`);
         if (d.devChanges?.changes.length) lines.push("  지난번보다 바뀐 점:", ...d.devChanges.changes.map((x) => `    ${x.text}`));
@@ -204,7 +204,7 @@ export async function dbCommand(args: string[], flags: Flags, ctx: Ctx): Promise
         lines.push(`${cp.mine ? "내 사본" : `${cp.user}의 사본`} (${cp.label}): ${cp.changes.length ? `dev와 ${cp.changes.length}곳 다름` : "dev와 같음"}`);
         lines.push(...cp.changes.map((x) => `    ${x.text}`));
       }
-      if (d.copies.some((x) => x.mine && x.changes.length)) lines.push("→ cplane db copy --from <dev> --to <사본> --clean 으로 다시 맞출 수 있습니다");
+      if (d.copies.some((x) => x.mine && x.changes.length)) lines.push("→ baton db copy --from <dev> --to <사본> --clean 으로 다시 맞출 수 있습니다");
       ctx.print(lines.join("\n"), d);
       return 0;
     }

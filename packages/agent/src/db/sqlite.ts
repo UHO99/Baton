@@ -202,7 +202,7 @@ export async function* dumpSqlite(sql: Sql, opts: DumpOptions = {}): AsyncGenera
   const tables = rows.filter((r) => r.type === "table" && !shadow(r) && r.sql);
   const report: DumpReport = { tables: [], snapshot: snap };
 
-  yield `-- Control Plane 마스킹 덤프 (${new Date().toISOString()})\n${SQLITE_DIALECT_LINE}\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.`;
+  yield `-- Baton 마스킹 덤프 (${new Date().toISOString()})\n${SQLITE_DIALECT_LINE}\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.`;
   for (const t of tables) yield SEP + t.sql;
 
   for (const t of tables) {

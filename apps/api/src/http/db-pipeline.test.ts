@@ -116,9 +116,9 @@ describe("DB 파이프라인 원클릭 설치", () => {
     const r = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "http://localhost:4310/", devDbUrl: DB_URL, runner: "self-hosted" })).json;
     expect(r.ok).toBe(true);
     expect(r.pull).toMatchObject({ number: expect.any(Number), url: expect.stringContaining(REPO) });
-    expect(gh.state.variables[REPO]).toEqual({ CPLANE_API_URL: "http://localhost:4310", CPLANE_PROJECT: "PRJ", CP_RUNNER: "self-hosted" });
+    expect(gh.state.variables[REPO]).toEqual({ BATON_API_URL: "http://localhost:4310", BATON_PROJECT: "PRJ", CP_RUNNER: "self-hosted" });
     expect(gh.state.secrets[REPO]!.DEV_DB_URL).toBe(DB_URL);
-    const ci = gh.state.secrets[REPO]!.CPLANE_TOKEN!;
+    const ci = gh.state.secrets[REPO]!.BATON_TOKEN!;
     expect(ci).toMatch(/^cpat_/);
     // CI 토큰은 팀장 권한으로 동작한다
     const me = await app.getHttpAdapter().getInstance().inject({ method: "GET", url: "/me", headers: { authorization: `Bearer ${ci}` } });
@@ -127,7 +127,7 @@ describe("DB 파이프라인 원클릭 설치", () => {
     const branchHead = gh.state.refs[REPO]!["control-plane/db-pipeline"]!;
     const tree = gh.state.trees[gh.state.commits[branchHead]!.tree]!;
     const wf = Buffer.from(gh.state.blobs[tree[".github/workflows/control-plane-db.yml"]!]!, "base64").toString();
-    expect(wf).toContain("CPLANE_PROJECT : 프로젝트 키 (예: PRJ)");
+    expect(wf).toContain("BATON_PROJECT : 프로젝트 키 (예: PRJ)");
     expect(gh.state.pulls).toHaveLength(1);
     expect(JSON.stringify(r)).not.toContain("pa55word");
     await new Promise((res) => setTimeout(res, 50));
@@ -138,20 +138,20 @@ describe("DB 파이프라인 원클릭 설치", () => {
 
     const st = (await call(LEAD, "GET", `/projects/${P}/db/pipeline`)).json;
     expect(st).toMatchObject({ repo: REPO, project: "PRJ", workflow: "missing", pull: { number: r.pull.number }, problems: [] });
-    expect(st.secrets.sort()).toEqual(["CPLANE_TOKEN", "DEV_DB_URL"]);
+    expect(st.secrets.sort()).toEqual(["BATON_TOKEN", "DEV_DB_URL"]);
     expect(st.ciToken).not.toBeNull();
   });
 
   it("다시 누르면 같은 PR, 토큰은 그대로. '토큰 새로 만들기'면 바꾸고 예전 것은 폐기. 러너를 비우면 변수를 지운다", async () => {
-    const before = gh.state.secrets[REPO]!.CPLANE_TOKEN;
+    const before = gh.state.secrets[REPO]!.BATON_TOKEN;
     const again = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "http://localhost:4310" })).json;
     expect(again.ok).toBe(true);
     expect(gh.state.pulls).toHaveLength(1);
-    expect(gh.state.secrets[REPO]!.CPLANE_TOKEN).toBe(before);
+    expect(gh.state.secrets[REPO]!.BATON_TOKEN).toBe(before);
     expect(gh.state.variables[REPO]!.CP_RUNNER).toBe("self-hosted");
     const rot = (await call(LEAD, "POST", `/projects/${P}/db/pipeline/install`, { apiUrl: "http://localhost:4310", rotateToken: true, runner: "" })).json;
     expect(rot.ok).toBe(true);
-    expect(gh.state.secrets[REPO]!.CPLANE_TOKEN).not.toBe(before);
+    expect(gh.state.secrets[REPO]!.BATON_TOKEN).not.toBe(before);
     expect(gh.state.variables[REPO]!.CP_RUNNER).toBeUndefined();
     const old = await app.getHttpAdapter().getInstance().inject({ method: "GET", url: "/me", headers: { authorization: `Bearer ${before}` } });
     expect(old.statusCode).toBe(401);

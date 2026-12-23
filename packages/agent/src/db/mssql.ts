@@ -49,7 +49,7 @@ export async function connectMssql(url: string): Promise<MssqlConn> {
       // 이 PC 의 SQL Server(개발용)는 보통 자체 서명 인증서라 기본으로 믿는다. 다른 곳은 주소에 ?trustServerCertificate=true 를 줘야 한다
       trustServerCertificate: flag("trustServerCertificate") ?? LOCAL.has(host),
       ...(u.searchParams.get("instance") ? { instanceName: u.searchParams.get("instance")! } : {}),
-      appName: "control-plane-agent",
+      appName: "baton-agent",
     },
   });
   await pool.connect();
@@ -249,7 +249,7 @@ export async function* dumpMssql(sql: Sql, opts: DumpOptions = {}): AsyncGenerat
   const ddl = toDDLMssql(snap);
   const report: DumpReport = { tables: [], snapshot: snap };
 
-  yield `-- Control Plane 마스킹 덤프 (${new Date().toISOString()})\n${MSSQL_DIALECT_LINE}\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.`;
+  yield `-- Baton 마스킹 덤프 (${new Date().toISOString()})\n${MSSQL_DIALECT_LINE}\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.`;
   for (const s of ddl.before) yield SEP + s;
 
   for (const t of snap.tables) {

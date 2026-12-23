@@ -119,9 +119,9 @@ export class SetupController {
     for (const [k, v] of states) if (Date.now() - v.at > STATE_TTL) states.delete(k);
     states.set(state, { at: Date.now(), webhookProxyUrl, owner: b.data.owner || null, adminLogin: b.data.adminLogin });
     const manifest = {
-      name: `Control Plane ${randomBytes(3).toString("hex")}`,
+      name: `Baton ${randomBytes(3).toString("hex")}`,
       url: this.cfg.webOrigins[0] ?? api,
-      description: "Control Plane: 티켓·제출·배포를 GitHub 저장소와 이어 줍니다",
+      description: "Baton: 티켓·제출·배포를 GitHub 저장소와 이어 줍니다",
       hook_attributes: { url: hookUrl, active: true },
       redirect_url: `${api}/setup/github/done`,
       // 첫 주소는 설치를 마친 뒤 돌아올 곳, 둘째는 로그인 (같은 App으로 로그인하므로 OAuth App이 따로 필요 없다)

@@ -32,7 +32,7 @@ goto :err
 timeout /t 2 /nobreak >nul
 echo.
 echo [4/5] 가린 사본 만들기
-call node apps\cli\bin\cplane.js db copy --from postgres://app:app@localhost:5433/app --to postgres://app:app@localhost:5434/app --clean || goto :err
+call node apps\cli\bin\baton.js db copy --from postgres://app:app@localhost:5433/app --to postgres://app:app@localhost:5434/app --clean || goto :err
 echo.
 echo [5/5] 비교: 원본 / 사본
 echo --- 원본 (customer-pg) ---

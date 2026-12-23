@@ -161,7 +161,7 @@ export async function* dumpMysql(sql: Sql, opts: DumpOptions = {}): AsyncGenerat
   const ddl = toDDLMysql(snap);
   const report: DumpReport = { tables: [], snapshot: snap };
 
-  yield `-- Control Plane 마스킹 덤프 (${new Date().toISOString()})\n${MYSQL_DIALECT_LINE}\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.\nSET NAMES utf8mb4`;
+  yield `-- Baton 마스킹 덤프 (${new Date().toISOString()})\n${MYSQL_DIALECT_LINE}\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.\nSET NAMES utf8mb4`;
   for (const s of ddl.before) yield SEP + s;
 
   for (const t of snap.tables) {

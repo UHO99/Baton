@@ -1,6 +1,6 @@
 # 팀 서버 안내서
 
-팀이 함께 쓰는 Control Plane 서버는 **한 팀에 한 대**입니다. 두 가지 방법 중 하나를 고릅니다.
+팀이 함께 쓰는 Baton 서버는 **한 팀에 한 대**입니다. 두 가지 방법 중 하나를 고릅니다.
 
 | | B. 사무실 PC (팀장 PC 포함) | A. 클라우드 (Render) |
 |---|---|---|
@@ -53,7 +53,7 @@ Render 는 GitHub 저장소에서 이미지를 만듭니다. 이 저장소(또�
 4. 첫 배포는 DB 가 비어 있어 멈춥니다. 로그에 "DB 에 마이그레이션이 다 적용되지 않았습니다"가 보이면 정상입니다. 다음 단계로 갑니다.
 
 ### 3. DB 준비 (마이그레이션은 사람이)
-Control Plane 은 Postgres 의 구조 바꾸기(마이그레이션)를 저절로 하지 않습니다. 배포하는 판과 **같은 판의 저장소**에서 직접 한 번 실행합니다.
+Baton 은 Postgres 의 구조 바꾸기(마이그레이션)를 저절로 하지 않습니다. 배포하는 판과 **같은 판의 저장소**에서 직접 한 번 실행합니다.
 1. Render 대시보드 → `control-plane-db` → **Connections** → **External Database URL** 을 복사합니다.
 2. 저장소 폴더에서 (`pnpm install` 을 한 뒤):
    - PowerShell: `$env:DATABASE_URL="<복사한 주소>?sslmode=require"; pnpm db:migrate`

@@ -5,6 +5,10 @@
  */
 import { HostError } from "./errors.js";
 
+/** MR 승인 규칙 이름 */
+export const APPROVAL_RULE = "Baton";
+export const isOurApprovalRule = (name: string) => name === APPROVAL_RULE || name === "Control Plane";
+
 export class GitlabError extends HostError {
   constructor(status: number, message: string) {
     super(status, message, "GitLab");
@@ -76,7 +80,7 @@ export class GitlabClient {
         method,
         headers: {
           "private-token": this.token,
-          "user-agent": "control-plane",
+          "user-agent": "baton",
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -312,9 +316,10 @@ export class GitlabClient {
   }
 
   async setApprovals(pid: number, protectedBranchId: number, n: number) {
-    const name = "Control Plane";
+    const name = APPROVAL_RULE;
     const rules = await this.approvalsRequired(pid);
-    const mine = rules.find((r) => r.name === name);
+    // 이름을 바꾸기 전에 만든 규칙(Control Plane)도 우리 것: 고치면서 새 이름으로 바뀐다
+    const mine = rules.find((r) => isOurApprovalRule(r.name));
     const body = { name, approvals_required: n, protected_branch_ids: [protectedBranchId] };
     if (mine) await this.req("PUT", `${this.p(pid)}/approval_rules/${mine.id}`, body);
     else await this.req("POST", `${this.p(pid)}/approval_rules`, body);
@@ -339,7 +344,7 @@ export class GitlabClient {
   /** clone 용 읽기 전용 배포 토큰 (read_repository, 만료 시각을 건다) */
   async createReadToken(pid: number, expiresAt: Date) {
     return this.req<{ id: number; username: string; token: string; expires_at: string }>("POST", `${this.p(pid)}/deploy_tokens`, {
-      name: `control-plane-read-${expiresAt.toISOString().slice(0, 13)}`,
+      name: `baton-read-${expiresAt.toISOString().slice(0, 13)}`,
       scopes: ["read_repository"],
       expires_at: expiresAt.toISOString(),
     });

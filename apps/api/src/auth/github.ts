@@ -37,7 +37,7 @@ export async function exchangeCode(cfg: AuthConfig, code: string): Promise<strin
 
 export async function fetchGithubUser(cfg: AuthConfig, token: string): Promise<GithubUser> {
   const res = await fetch(`${cfg.github.apiBase}/user`, {
-    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "control-plane" },
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "baton" },
   });
   if (!res.ok) throw new Error(`GitHub 사용자 정보를 받을 수 없습니다 (${res.status})`);
   const u = (await res.json()) as GithubUser;

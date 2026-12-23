@@ -72,7 +72,7 @@ export function toSlack(md: string, link?: string) {
     const text = [p.heading ? `*${slackEsc(p.heading)}*` : "", ...p.lines.map(slackLine)].filter(Boolean).join("\n");
     blocks.push({ type: "section", text: { type: "mrkdwn", text: cut(text, 2900) } });
   }
-  if (link) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `<${link}|Control Plane 에서 보기>` }] });
+  if (link) blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: `<${link}|Baton 에서 보기>` }] });
   return { text: title || "보고서", blocks };
 }
 

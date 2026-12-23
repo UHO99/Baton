@@ -10,7 +10,7 @@ if (process.env.PORT) put("API_PORT", process.env.PORT);
 if (process.env.RENDER_EXTERNAL_URL) put("API_PUBLIC_URL", process.env.RENDER_EXTERNAL_URL);
 put("CP_MIGRATIONS_DIR", join(here, "drizzle"));
 put("CP_WEB_DIR", join(here, "web"));
-put("CPLANE_BUNDLE_PATH", join(here, "cplane.cjs"));
+put("BATON_BUNDLE_PATH", join(here, "baton.cjs"));
 put("CP_DB_WORKFLOW_PATH", join(here, "docs", "db-pipeline-workflow.yml"));
 put("CP_DB_GITLAB_PATH", join(here, "docs", "db-pipeline-gitlab.yml"));
 put("CP_DB_AZURE_PATH", join(here, "docs", "db-pipeline-azure.yml"));

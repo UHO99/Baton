@@ -95,7 +95,7 @@ test("Azure DevOps 연결 → 브랜치 정책 → 키트 PR 버튼 → 티켓 d
   await expect(state).toContainText("파이프라인 파일: 아직 없음");
   await expect(state).toContainText("파이프라인: 아직 등록 안 됨");
   await expect(pipe).toContainText("Azure Pipelines 에이전트에서 닿는 주소");
-  await pipe.getByLabel("Control Plane 주소").fill("https://cp.example.test");
+  await pipe.getByLabel("Baton 주소").fill("https://cp.example.test");
   await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eAzurePw@db.internal:5432/app");
   await pipe.getByRole("button", { name: "설치", exact: true }).click();
   const result = pipe.getByRole("list", { name: "설치 결과" });
@@ -110,14 +110,14 @@ test("Azure DevOps 연결 → 브랜치 정책 → 키트 PR 버튼 → 티켓 d
   await expect(state).toContainText("파이프라인 파일: 설치됨");
   await pipe.getByLabel("dev DB 주소").fill("postgres://ro:E2eAzurePw@db.internal:5432/app");
   await pipe.getByRole("button", { name: /설치/ }).click();
-  await expect(result).toContainText("파이프라인 등록: \"\\Control Plane\" 폴더에");
+  await expect(result).toContainText("파이프라인 등록: \"\\Baton\" 폴더에");
   await expect(result).toContainText("DEV_DB_URL 비밀 변수를 넣었습니다");
-  await expect(state.getByRole("link", { name: "shop - Control Plane DB" })).toBeVisible();
+  await expect(state.getByRole("link", { name: "shop - Baton DB" })).toBeVisible();
   await expect(state).toContainText("17 18 * * * (UTC, 한국 03:17)");
   await expect(state).toContainText("dev DB 주소: 있음");
   await expect(page.locator("body")).not.toContainText("E2eAzurePw");
-  const pl = az.state.pipelines.find((p) => p.name === "shop - Control Plane DB")!;
-  expect(pl.variables).toMatchObject({ DEV_DB_URL: { isSecret: true }, CPLANE_TOKEN: { isSecret: true }, CPLANE_PROJECT: { value: key } });
+  const pl = az.state.pipelines.find((p) => p.name === "shop - Baton DB")!;
+  expect(pl.variables).toMatchObject({ DEV_DB_URL: { isSecret: true }, BATON_TOKEN: { isSecret: true }, BATON_PROJECT: { value: key } });
   if (process.env.SHOT_DIR) {
     await pipe.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${process.env.SHOT_DIR}/azure-db-pipeline.png`, fullPage: false });

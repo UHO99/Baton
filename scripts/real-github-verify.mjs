@@ -13,7 +13,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
 const { CredentialStore, CpClient } = require(join(root, "packages", "agent", "dist", "index.js"));
 const API = "http://localhost:4310";
-const CLI = join(root, "apps", "cli", "bin", "cplane.js");
+const CLI = join(root, "apps", "cli", "bin", "baton.js");
 const log = join(root, "real-github-log.txt");
 writeFileSync(log, "");
 const say = (...a) => { const s = a.join(" "); console.log(s); appendFileSync(log, s + "\n"); };
@@ -21,7 +21,7 @@ const cp = (...a) => new Promise((ok) => execFile(process.execPath, [CLI, ...a],
 const gh = async (path) => { const r = await fetch(`https://api.github.com${path}`, { headers: { accept: "application/vnd.github+json", "user-agent": "control-plane-verify" } }); return { status: r.status, json: await r.json().catch(() => null) }; };
 
 try {
-  say("== 1) cplane 로그인 (브라우저가 열리고, 이미 승인한 GitHub OAuth App이면 바로 돌아온다)");
+  say("== 1) baton 로그인 (브라우저가 열리고, 이미 승인한 GitHub OAuth App이면 바로 돌아온다)");
   let who = await cp("whoami");
   if (!who.ok || !/UHO99/i.test(who.out)) {
     const l = await cp("login", "--api", API);
@@ -51,7 +51,7 @@ try {
   say(s.out || s.err);
   const dir = (await cp("path", t.key)).out;
   mkdirSync(join(dir, "docs"), { recursive: true });
-  writeFileSync(join(dir, "docs", "verify.md"), `# 실제 GitHub 연동 검증\n\n- 티켓: ${t.key}\n- 이 파일은 Control Plane 제출·수락으로 draft 브랜치에 커밋된다.\n`);
+  writeFileSync(join(dir, "docs", "verify.md"), `# 실제 GitHub 연동 검증\n\n- 티켓: ${t.key}\n- 이 파일은 Baton 제출·수락으로 draft 브랜치에 커밋된다.\n`);
   say("바뀐 파일:", (await cp("changes", t.key)).out.replace(/\n/g, " | "));
 
   say("== 4) 제출");

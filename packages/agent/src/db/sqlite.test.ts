@@ -164,7 +164,7 @@ describe("SQLite: 구조 읽기 · 마스킹 덤프 · 사본에 넣기 (실제 
       await expect(restore(dst, `${text}\n-- @@\nINSERT INTO nowhere VALUES (1)`, { clean: true })).rejects.toThrow(/nowhere/);
       expect(Number((await dst.query("SELECT COUNT(*) AS n FROM users")).rows[0].n)).toBe(n);
       expect((await dst.query("SELECT COUNT(*) AS n FROM sqlite_master")).rows[0].n).toBe(tables);
-      await expect(restore(dst, "-- Control Plane 마스킹 덤프\nSET client_encoding = 'UTF8'\n-- @@\nCREATE TABLE x (id int)")).rejects.toThrow("Postgres 덤프는");
+      await expect(restore(dst, "-- Baton 마스킹 덤프\nSET client_encoding = 'UTF8'\n-- @@\nCREATE TABLE x (id int)")).rejects.toThrow("Postgres 덤프는");
       await expect(restore(dst, "-- dialect: mysql\n-- @@\nCREATE TABLE x (id int)")).rejects.toThrow("MySQL 덤프는");
     } finally {
       await dst.close();

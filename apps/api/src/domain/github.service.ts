@@ -336,7 +336,7 @@ export class GithubService {
   }
 
   /**
-   * 기본 브랜치에 Control Plane 규칙 말고 이미 걸린 보호 (다른 규칙·조직 규칙·예전 방식 브랜치 보호).
+   * 기본 브랜치에 Baton 규칙 말고 이미 걸린 보호 (다른 규칙·조직 규칙·예전 방식 브랜치 보호).
    * 함께 걸리면 더 엄격한 쪽이 적용되므로 화면에서 알린다. 읽지 못하면 빈 목록.
    */
   async otherProtection(actor: Actor): Promise<string[]> {

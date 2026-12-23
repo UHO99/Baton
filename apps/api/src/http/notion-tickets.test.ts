@@ -343,7 +343,7 @@ describe("Notion 읽기 (순수 함수)", () => {
   });
 });
 
-describe("Notion → Control Plane", () => {
+describe("Notion → Baton", () => {
   let dbId: string;
   let ticketId: string;
   let pageId: string;
@@ -387,7 +387,7 @@ describe("Notion → Control Plane", () => {
     expect((await call(DEV, "GET", `/projects/${P}/tickets/${ticketId}/notion`)).json.note).toBeNull();
   });
 
-  it("양쪽이 다 바뀌면 나중에 바꾼 쪽: Control Plane 이 나중이면 Notion 을 고친다", async () => {
+  it("양쪽이 다 바뀌면 나중에 바꾼 쪽: Baton 이 나중이면 Notion 을 고친다", async () => {
     userEdit(pageId, { 상태: { select: { name: "완료" } } }, 4 * 60_000);
     const cur = (await ticket(ticketId)).ticket;
     await call(LEAD, "PATCH", `/projects/${P}/tickets/${ticketId}/status`, { status: "in_progress", version: cur.version });

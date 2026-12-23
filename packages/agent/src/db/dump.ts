@@ -46,7 +46,7 @@ export async function* dump(sql: Sql, opts: DumpOptions = {}): AsyncGenerator<st
   const ddl = toDDL(snap);
   const report: DumpReport = { tables: [], snapshot: snap };
 
-  yield `-- Control Plane 마스킹 덤프 (${new Date().toISOString()})\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.\nSET client_encoding = 'UTF8'`;
+  yield `-- Baton 마스킹 덤프 (${new Date().toISOString()})\n-- 개인정보로 보이는 칸은 가렸습니다. 운영 데이터를 넣지 마세요.\nSET client_encoding = 'UTF8'`;
   for (const s of ddl.before) yield STATEMENT_SEP + s;
 
   for (const t of snap.tables) {

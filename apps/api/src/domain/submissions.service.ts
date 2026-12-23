@@ -287,7 +287,7 @@ export class SubmissionsService {
         branch: s.branch,
         baseSha: s.baseSha,
         base,
-        message: `${t.key}: ${s.message}\n\n제출 #${s.number} (Control Plane), 검토: ${actor.userId}`,
+        message: `${t.key}: ${s.message}\n\n제출 #${s.number} (Baton), 검토: ${actor.userId}`,
         author: { name: author!.name, email },
         // 모드: 제출에 적힌 것, 없으면(예전 제출) 원본 모드를 지킨다 (실행 파일이 일반 파일이 되지 않게)
         changes: fileRows.map((f) => ({

@@ -168,16 +168,16 @@ export class KitService {
         branch: KIT_BRANCH,
         baseSha: branchHead,
         base,
-        message: `Control Plane 공통 키트 v${KIT_VERSION} 넣기 (${input.modules.join(", ")})`,
-        author: { name: "Control Plane", email: "control-plane@users.noreply.github.com" },
+        message: `Baton 공통 키트 v${KIT_VERSION} 넣기 (${input.modules.join(", ")})`,
+        author: { name: "Baton", email: "baton@users.noreply.github.com" },
         changes: todo.map((f) => ({ path: f.path, contentBase64: Buffer.from(f.text, "utf8").toString("base64"), ...(f.executable ? { mode: "100755" } : {}) })),
       });
       const pull = await gh.openPull({
         head: KIT_BRANCH,
         base: link.defaultBranch,
-        title: `Control Plane 공통 키트 v${KIT_VERSION}`,
+        title: `Baton 공통 키트 v${KIT_VERSION}`,
         body: [
-          `Control Plane 이 만든 ${link.pr} 입니다. 머지하면 이 저장소에서 Claude Code 를 쓸 때 공통 규칙·스킬·안전 훅이 켜집니다.`,
+          `Baton 이 만든 ${link.pr} 입니다. 머지하면 이 저장소에서 Claude Code 를 쓸 때 공통 규칙·스킬·안전 훅이 켜집니다.`,
           "",
           ...input.modules.map((m) => `- **${modulesFor(link.kind)[m].label}**: ${modulesFor(link.kind)[m].detail}`),
           "",
@@ -190,16 +190,16 @@ export class KitService {
             : []),
           `검사 명령: 타입 \`${options.checkCommand || "없음"}\` · 린트 \`${options.lintCommand || "없음"}\` · 시험 \`${options.testCommand || "없음"}\` (\`.claude/kit.json\` 에서 고칠 수 있습니다)`,
           ...(usesHooksPath(options)
-            ? ["", "push 전 검사를 켜려면 각자 한 번: `git config core.hooksPath .githooks` (또는 `cplane kit`)"]
+            ? ["", "push 전 검사를 켜려면 각자 한 번: `git config core.hooksPath .githooks` (또는 `baton kit`)"]
             : input.modules.includes("githooks") && options.hookManager
               ? ["", `git 훅은 ${options.hookManager} 가 맡고 있어 hooksPath 는 바꾸지 않습니다. ${options.hookManager} 의 pre-push 에서 키트 검사를 부릅니다`]
               : []),
           "",
           ...(link.kind === "bitbucket" && input.modules.includes("ci")
-            ? ["머지하면 Bitbucket 저장소 설정에서 **Pipelines 를 켜야** 돕니다. 그 뒤 Control Plane 설정 → Bitbucket 저장소에서 **기본 브랜치 보호**를 (다시) 적용하면 '빌드 통과' 조건이 걸립니다.", ""]
+            ? ["머지하면 Bitbucket 저장소 설정에서 **Pipelines 를 켜야** 돕니다. 그 뒤 Baton 설정 → Bitbucket 저장소에서 **기본 브랜치 보호**를 (다시) 적용하면 '빌드 통과' 조건이 걸립니다.", ""]
             : []),
           ...(link.kind === "azure" && input.modules.includes("ci")
-            ? ["Azure Repos 는 YAML 로 PR 트리거를 걸 수 없습니다. 머지한 뒤 Control Plane 설정 → Azure DevOps 저장소에서 **기본 브랜치 보호**를 (다시) 적용하면 `azure-pipelines.yml` 을 PR 검사로 등록합니다.", ""]
+            ? ["Azure Repos 는 YAML 로 PR 트리거를 걸 수 없습니다. 머지한 뒤 Baton 설정 → Azure DevOps 저장소에서 **기본 브랜치 보호**를 (다시) 적용하면 `azure-pipelines.yml` 을 PR 검사로 등록합니다.", ""]
             : []),
           "훅은 Node 로 돌아 Windows·macOS·Linux 에서 같게 동작합니다. 머지 전에 내용을 확인하세요.",
         ].join("\n"),

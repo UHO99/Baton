@@ -1,8 +1,8 @@
-// Control Plane: 내 티켓을 보고, 고른 티켓을 새 탭의 Claude Code로 시작한다. 동기화·바뀐 파일·제출도 여기서.
+// Baton: 내 티켓을 보고, 고른 티켓을 새 탭의 Claude Code로 시작한다. 동기화·바뀐 파일·제출도 여기서.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { run, theme, checking, props, closeOverlay, notify, spaces } from "herdr";
-import { cplane, config, STATUS, needsLogin, startPlan, findTicketTab } from "./cp.js";
+import { baton, config, STATUS, needsLogin, startPlan, findTicketTab } from "./cp.js";
 
 export default class ControlPlane extends View {
   init(_props, cx) {
@@ -40,9 +40,9 @@ export default class ControlPlane extends View {
 
   load(cx) {
     return this.task(cx, "불러오는 중…", async () => {
-      const me = await cplane(["whoami", "--json"]);
+      const me = await baton(["whoami", "--json"]);
       this.who = me.data?.user ? `${me.data.user.name} (@${me.data.user.login})${(await config()).demo ? " · 데모 서버(가짜 GitHub)" : ""}` : "";
-      this.rows = (await cplane(["tickets", "--json", ...(this.all ? ["--all"] : [])])).data;
+      this.rows = (await baton(["tickets", "--json", ...(this.all ? ["--all"] : [])])).data;
       this.login = false;
     });
   }
@@ -67,16 +67,16 @@ export default class ControlPlane extends View {
           if (o) closeOverlay(o);
         });
       } else if (kind === "sync") {
-        await this.task(cx, `${t.key} 동기화 중…`, async () => { this.out = (await cplane(["sync", t.key])).out; });
+        await this.task(cx, `${t.key} 동기화 중…`, async () => { this.out = (await baton(["sync", t.key])).out; });
       } else if (kind === "changes") {
-        await this.task(cx, "바뀐 파일 확인 중…", async () => { this.out = (await cplane(["changes", t.key])).out; });
+        await this.task(cx, "바뀐 파일 확인 중…", async () => { this.out = (await baton(["changes", t.key])).out; });
       } else if (kind === "show") {
-        await this.task(cx, "불러오는 중…", async () => { this.out = (await cplane(["show", t.key])).out; });
+        await this.task(cx, "불러오는 중…", async () => { this.out = (await baton(["show", t.key])).out; });
       } else if (kind === "submit") {
         const m = this.msg.value().trim();
         if (!m) { this.err = "제출 설명을 적어 주세요"; cx.notify(); return; }
         await this.task(cx, `${t.key} 제출 중…`, async () => {
-          this.out = (await cplane(["submit", t.key, "-m", m])).out;
+          this.out = (await baton(["submit", t.key, "-m", m])).out;
           this.msg.set_value("");
           await this.load(cx);
         });
@@ -89,7 +89,7 @@ export default class ControlPlane extends View {
       const api = (this.api.value() || this.apiDefault || "").trim();
       const as = this.as.value().trim();
       await this.task(cx, "로그인 중… (GitHub 모드면 브라우저에서 마치세요)", async () => {
-        const r = await cplane(["login", "--api", api, ...(as ? ["--as", as] : [])], 300000);
+        const r = await baton(["login", "--api", api, ...(as ? ["--as", as] : [])], 300000);
         this.out = r.out;
       });
       if (!this.err) await this.load(cx);
@@ -107,7 +107,7 @@ export default class ControlPlane extends View {
 
     const header = v_flex().gap(6).pb(8)
       .child(h_flex().items_center().gap(6)
-        .child(div().flex_1().truncate().text_size(14.5).font_semibold().child(this.all ? "Control Plane · 전체" : "Control Plane · 내 티켓"))
+        .child(div().flex_1().truncate().text_size(14.5).font_semibold().child(this.all ? "Baton · 전체" : "Baton · 내 티켓"))
         .child(btn("cp-all", this.all ? "내 티켓" : "전체", false, (_e, cx) => { this.all = !this.all; cx.spawn((cx) => this.load(cx)); }))
         .child(btn("cp-refresh", "새로 고침", false, (_e, cx) => cx.spawn((cx) => this.load(cx)))))
       .when(Boolean(this.who), (el) => el.child(div().text_size(11).text_color(t.dim).child(this.who)));
@@ -121,7 +121,7 @@ export default class ControlPlane extends View {
       return v_flex().id("cp-root").track_focus(this.handle).min_h(0).p(16).bg(t.popover).text_color(t.foreground).gap(8)
         .when(Boolean(props()?.overlay), (el) => el.w_full()).when(!props()?.overlay, (el) => el.size_full())
         .child(header)
-        .child(div().text_size(12.5).child("cplane 로그인이 필요합니다. 서버 주소를 확인하고 로그인하세요."))
+        .child(div().text_size(12.5).child("baton 로그인이 필요합니다. 서버 주소를 확인하고 로그인하세요."))
         .child(div().text_size(11.5).text_color(t.dim).child("서버 주소"))
         .child(field(this.api))
         .child(div().text_size(11.5).text_color(t.dim).child("개발 모드 서버만: 사용할 아이디 (예: demo-planner). GitHub 모드면 비워 두세요."))

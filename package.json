@@ -1,5 +1,5 @@
 {
-  "name": "control-plane",
+  "name": "baton",
   "private": true,
   "packageManager": "pnpm@10.28.0",
   "engines": {
@@ -15,13 +15,13 @@
     "db:migrate": "pnpm --filter @cp/api db:migrate",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
-    "e2e": "pnpm --filter @cp/shared build && pnpm --filter control-plane build && pnpm --filter @cp/e2e e2e",
+    "e2e": "pnpm --filter @cp/shared build && pnpm --filter baton build && pnpm --filter @cp/e2e e2e",
     "e2e:install": "pnpm --filter @cp/e2e e2e:install",
     "dev:lite": "turbo run dev:lite --filter=@cp/api --filter=@cp/web",
     "e2e:desktop": "pnpm --filter \"@cp/desktop...\" build && pnpm --filter @cp/e2e e2e:desktop",
     "e2e:auth": "pnpm --filter \"@cp/cli...\" build && pnpm --filter @cp/e2e e2e:auth",
     "e2e:desktop-auth": "pnpm --filter \"@cp/desktop...\" build && pnpm --filter @cp/e2e e2e:desktop-auth",
-    "cplane": "node apps/cli/bin/cplane.js"
+    "baton": "node apps/cli/bin/baton.js"
   },
   "devDependencies": {
     "turbo": "^2.5.0",

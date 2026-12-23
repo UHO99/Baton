@@ -18,7 +18,7 @@ export interface TeamScreenModel {
   publicNets?: string[];
 }
 
-export const TEAM_SCREEN = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Control Plane</title><style>
+export const TEAM_SCREEN = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>Baton</title><style>
 html{color-scheme:dark} ::-webkit-scrollbar{width:10px} ::-webkit-scrollbar-thumb{background:#2a2c31;border-radius:5px;border:2px solid #0d0e10} ::-webkit-scrollbar-track{background:transparent}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#e6e7ea;font:14px/1.6 system-ui,"Malgun Gothic",sans-serif}
 html::before{content:"";position:fixed;inset:0 0 auto 0;height:48px;-webkit-app-region:drag}

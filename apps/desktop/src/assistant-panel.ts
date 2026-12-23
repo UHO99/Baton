@@ -52,7 +52,7 @@ interface ChatProc {
  */
 const PANEL = { width: 560, wide: 760, height: 520, margin: 16, bottom: 84, top: 56, shadow: 14 };
 const clampDim = (n: unknown, lo: number, hi: number, d: number) => (typeof n === "number" && Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.floor(n))) : d);
-const promptDir = () => join(tmpdir(), "control-plane-assistant");
+const promptDir = () => join(tmpdir(), "baton-assistant");
 
 export function setupAssistant(deps: AssistantDeps) {
   let view: WebContentsView | null = null;

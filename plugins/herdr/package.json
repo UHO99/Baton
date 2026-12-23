@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Control Plane herdr 플러그인 (herdr plugin link plugins/herdr)",
+  "description": "Baton herdr 플러그인 (herdr plugin link plugins/herdr)",
   "scripts": {
     "test": "vitest run"
   },

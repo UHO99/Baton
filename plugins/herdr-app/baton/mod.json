@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "palette": [
+    { "title": "Baton: 내 티켓", "command": "mod.open", "args": { "name": "baton" }, "words": "tickets 티켓 baton control plane" }
+  ]
+}

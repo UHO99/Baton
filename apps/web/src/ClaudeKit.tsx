@@ -7,7 +7,7 @@ const ORDER: KitModule[] = ["claude", "githooks", "ci", "pr"];
 
 /**
  * 설정 → Claude 공통 키트. 어느 프로젝트에나 도움이 되는 규칙·스킬·에이전트·안전 훅과 push 전 검사·CI·PR 틀을
- * 연결된 저장소에 PR 로 넣는다. 머지는 사람이 한다. 로컬에서는 cplane kit 으로 같은 것을 넣을 수 있다.
+ * 연결된 저장소에 PR 로 넣는다. 머지는 사람이 한다. 로컬에서는 baton kit 으로 같은 것을 넣을 수 있다.
  */
 const STACK_LABEL: Record<string, string> = { node: "Node", python: "Python", go: "Go", rust: "Rust", java: "Java", dotnet: ".NET", ruby: "Ruby", php: "PHP", cpp: "C/C++", dart: "Dart/Flutter", swift: "Swift", deno: "Deno", terraform: "Terraform" };
 
@@ -81,7 +81,7 @@ export function ClaudeKit({ project, me }: { project: Project; me: Member }) {
       <h3>Claude 공통 키트</h3>
       <p className="hint">
         Claude Code 로 일할 때 어느 프로젝트에나 도움이 되는 것들을 저장소에 넣습니다. 검증은 실행한 증거로만 하는 규칙, QA·기획 스킬과 에이전트, .env 출력·보호 브랜치 push·DB 쓰기·민감 정보
-        로그를 막는 훅, push 전 검사와 CI 가 들어 있습니다. PR(GitLab 은 MR)로 열리므로 머지 전에 확인할 수 있습니다. 내 PC 폴더에 바로 넣으려면 <code>cplane kit</code>.
+        로그를 막는 훅, push 전 검사와 CI 가 들어 있습니다. PR(GitLab 은 MR)로 열리므로 머지 전에 확인할 수 있습니다. 내 PC 폴더에 바로 넣으려면 <code>baton kit</code>.
       </p>
       {noRepo && <p className="hint">먼저 위에서 GitHub·GitLab·Azure DevOps·Bitbucket 저장소 중 하나를 연결하세요</p>}
       {q.error && <p className="hint">{(q.error as Error).message}</p>}

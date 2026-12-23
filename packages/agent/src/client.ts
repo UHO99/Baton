@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 /**
- * Control Plane API 클라이언트 (CLI·VS Code 확장·herdr 플러그인 공용).
+ * Baton API 클라이언트 (CLI·VS Code 확장·herdr 플러그인 공용).
  * 개인 API 토큰(cpat_)을 Authorization: Bearer 로 보낸다.
  */
 export interface Project {
@@ -103,7 +103,7 @@ export class CpClient {
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch {
-      throw new ApiError(0, `Control Plane 서버(${this.apiUrl})에 연결할 수 없습니다`);
+      throw new ApiError(0, `Baton 서버(${this.apiUrl})에 연결할 수 없습니다`);
     }
     const json = (await res.json().catch(() => ({}))) as { message?: string; details?: { path: string; message: string; where?: string }[] };
     if (!res.ok) {
@@ -213,7 +213,7 @@ export function ticketContext(
   extra: { repo?: string; dir?: string; spec?: TicketSpec | null } = {},
 ): string {
   const spec = extra.spec && !extra.spec.hidden ? extra.spec : null;
-  const body = spec ? (spec.body.length > SPEC_CONTEXT_LIMIT ? `${spec.body.slice(0, SPEC_CONTEXT_LIMIT)}\n\n…(길어서 여기까지. 나머지는 Control Plane 티켓 상세의 기획서에서 보세요)` : spec.body) : "";
+  const body = spec ? (spec.body.length > SPEC_CONTEXT_LIMIT ? `${spec.body.slice(0, SPEC_CONTEXT_LIMIT)}\n\n…(길어서 여기까지. 나머지는 Baton 티켓 상세의 기획서에서 보세요)` : spec.body) : "";
   return [
     `# 작업 중인 티켓: ${t.key} ${t.title}`,
     "",
@@ -233,7 +233,7 @@ export function ticketContext(
     "- 이 티켓의 완료 조건에 해당하는 변경만 한다.",
     spec ? "- 시작하기 전에 기획서 원문을 읽고, 무엇을 만들지 두세 줄로 요약해 사용자에게 확인받는다." : null,
     spec ? "- 기획서 원문이 기준이다. 완료 조건·배경과 원문이 다르거나 원문에 없는 결정이 필요하면, 추측하지 말고 먼저 묻는다." : null,
-    "- git commit·push는 하지 않는다. 변경은 Control Plane의 '제출'로 올리고, 검토를 거쳐 커밋된다.",
+    "- git commit·push는 하지 않는다. 변경은 Baton의 '제출'로 올리고, 검토를 거쳐 커밋된다.",
     "- 완료 조건을 다 채웠다고 판단되면 무엇을 바꿨는지 요약해 알려 준다.",
   ]
     .filter((l): l is string => l !== null)
@@ -246,7 +246,7 @@ export function ticketContext(
  * 티켓 맥락을 임시 파일로 쓴다. 작업 폴더(저장소) 밖에 두어 제출 대상에 섞이지 않게 한다.
  * Claude Code에는 --append-system-prompt-file 로 넘긴다. (여러 줄 인자는 Windows 셸에서 깨질 수 있다)
  */
-export function writeContextFile(key: string, text: string, dir = join(tmpdir(), "control-plane-context")): string {
+export function writeContextFile(key: string, text: string, dir = join(tmpdir(), "baton-context")): string {
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `${key.replace(/[^A-Za-z0-9-]/g, "_")}.md`);
   writeFileSync(file, text);
