@@ -69,7 +69,9 @@ it("처음 설정 코드가 있어야 시작하고, GitHub에서 돌아오면 Ap
   expect((await inject("POST", "/setup/github/start", { code: setupCode(), adminLogin: "boss", owner: "bad org!" })).statusCode).toBe(400);
   expect((await inject("POST", "/setup/github/start", { code: setupCode() })).statusCode).toBe(400);
 
-  const r = await inject("POST", "/setup/github/start", { code: setupCode().toLowerCase(), adminLogin: "boss" });
+  // 첫 프로젝트 키는 형식을 본다
+  expect((await inject("POST", "/setup/github/start", { code: setupCode(), adminLogin: "boss", projectKey: "1x" })).statusCode).toBe(400);
+  const r = await inject("POST", "/setup/github/start", { code: setupCode().toLowerCase(), adminLogin: "boss", projectKey: "shop", projectName: "쇼핑몰 리뉴얼" });
   expect(r.statusCode).toBe(201);
   const { action, manifest } = r.json() as { action: string; manifest: string };
   const m = JSON.parse(manifest);
@@ -110,7 +112,9 @@ it("처음 설정 코드가 있어야 시작하고, GitHub에서 돌아오면 Ap
   // 처음 설정한 사람은 첫 프로젝트 팀장으로 (프로젝트가 없으면 만든다), 한 번만
   const fresh = drizzle(new PGlite(), { schema });
   await migrate(fresh, { migrationsFolder: fileURLToPath(new URL("../../drizzle", import.meta.url)) });
-  expect(await applyAdmin(fresh as unknown as Db)).toBe("boss → PRJ 팀장");
+  // 처음 설정에서 고른 키·이름으로 만든다 (비우면 PRJ · 첫 프로젝트)
+  expect(await applyAdmin(fresh as unknown as Db)).toBe("boss → SHOP 팀장");
+  expect((await fresh.select().from(schema.projects)).map((p) => [p.key, p.name])).toEqual([["SHOP", "쇼핑몰 리뉴얼"]]);
   const ms = await fresh.select().from(schema.memberships);
   expect(ms.map((x) => x.role)).toEqual(["lead"]);
   expect(await applyAdmin(fresh as unknown as Db)).toBeNull();

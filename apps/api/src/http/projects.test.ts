@@ -92,4 +92,25 @@ describe("프로젝트", () => {
     expect(JSON.stringify((await call(LEAD, "GET", `/projects/${P}/audit?action=project`)).json)).toContain("project.create");
     expect(JSON.stringify((await call(LEAD, "GET", `/projects/${NEW}/audit?action=project`)).json)).toContain("project.rename");
   });
+
+  it("키 바꾸기: 티켓을 만들기 전에만, 형식·중복을 보고, 화면에 고정 여부를 알린다", async () => {
+    const made = await call(LEAD, "POST", `/projects/${P}/new-project`, { key: "TMP", name: "임시" });
+    const id = made.json.id;
+    const mine = async () => (await call(LEAD, "GET", `/dev/projects`)).json.find((x: any) => x.id === id);
+    expect((await mine()).keyFixed).toBe(false);
+    expect((await call(DEV, "PATCH", `/projects/${id}`, { name: "임시", key: "ABC" })).status).toBe(403);
+    expect((await call(LEAD, "PATCH", `/projects/${id}`, { name: "임시", key: "1A" })).status).toBe(400);
+    expect((await call(LEAD, "PATCH", `/projects/${id}`, { name: "임시", key: "shop" })).status).toBe(409);
+    const r = await call(LEAD, "PATCH", `/projects/${id}`, { name: "회원 앱", key: "member" });
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ key: "MEMBER", name: "회원 앱", keyFixed: false });
+    // 첫 티켓은 새 키로, 그 뒤에는 키가 고정된다
+    expect((await call(LEAD, "POST", `/projects/${id}/tickets`, { title: "첫 티켓", topics: [] })).json.key).toBe("MEMBER-1");
+    expect((await mine()).keyFixed).toBe(true);
+    const fixed = await call(LEAD, "PATCH", `/projects/${id}`, { name: "회원 앱", key: "OTHER" });
+    expect(fixed.status).toBe(409);
+    expect(fixed.json.message).toContain("티켓을 만든 뒤에는 키를 바꿀 수 없습니다");
+    // 이름만 바꾸는 것은 언제나 되고, 같은 키를 다시 보내도 된다
+    expect((await call(LEAD, "PATCH", `/projects/${id}`, { name: "회원 앱 2", key: "MEMBER" })).json).toMatchObject({ key: "MEMBER", name: "회원 앱 2", keyFixed: true });
+  });
 });

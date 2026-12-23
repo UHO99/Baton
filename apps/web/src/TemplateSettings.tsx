@@ -771,9 +771,12 @@ export function GithubAppSetup() {
   const [code, setCode] = useState("");
   const [admin, setAdmin] = useState("");
   const [owner, setOwner] = useState("");
+  const [projectKey, setProjectKey] = useState("");
+  const [projectName, setProjectName] = useState("");
   const [err, setErr] = useState(params.get("setup_error") ?? "");
   const go = useMutation({
-    mutationFn: () => setupGithubStart({ code, adminLogin: admin, owner: owner || undefined }),
+    mutationFn: () =>
+      setupGithubStart({ code, adminLogin: admin, owner: owner || undefined, projectKey: projectKey.trim() || undefined, projectName: projectName.trim() || undefined }),
     onSuccess: (r) => postManifest(r.action, r.manifest),
     onError: (e: Error) => setErr(e.message),
   });
@@ -808,6 +811,14 @@ export function GithubAppSetup() {
         <label className="field">
           <span>조직 이름 <small>개인 계정이면 비움</small></span>
           <input aria-label="조직 이름" value={owner} onChange={(e) => (setOwner(e.target.value), setErr(""))} />
+        </label>
+        <label className="field">
+          <span>첫 프로젝트 키 <small>비우면 PRJ</small></span>
+          <input aria-label="첫 프로젝트 키" placeholder="예: SHOP → 티켓 SHOP-1" title="티켓 번호 앞에 붙습니다. 첫 티켓을 만들기 전에는 설정에서 바꿀 수 있습니다" maxLength={10} value={projectKey} onChange={(e) => (setProjectKey(e.target.value.toUpperCase()), setErr(""))} />
+        </label>
+        <label className="field">
+          <span>첫 프로젝트 이름 <small>선택</small></span>
+          <input aria-label="첫 프로젝트 이름" placeholder="예: 쇼핑몰 리뉴얼" maxLength={60} value={projectName} onChange={(e) => (setProjectName(e.target.value), setErr(""))} />
         </label>
         <button className="primary" disabled={go.isPending}>
           {go.isPending ? "준비 중…" : "GitHub에서 만들기"}

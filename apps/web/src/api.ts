@@ -38,6 +38,8 @@ export interface Project {
   id: string;
   key: string;
   name: string;
+  /** 티켓을 한 번이라도 만들었으면 true: 키를 바꿀 수 없다 */
+  keyFixed?: boolean;
   members: Member[];
 }
 export interface Ticket {
@@ -758,7 +760,8 @@ export function client(userId: string) {
     dbSnapshot: (projectId: string, id: string) => call<SnapshotMeta & { snapshot: SchemaSnapshot }>("GET", `/projects/${projectId}/db/snapshots/${id}`),
     dbDrift: (projectId: string) => call<DbDrift>("GET", `/projects/${projectId}/db/drift`),
     createProject: (projectId: string, body: { key: string; name: string; topics?: string[] }) => call<{ id: string; key: string; name: string }>("POST", `/projects/${projectId}/new-project`, body),
-    renameProject: (projectId: string, name: string) => call<{ id: string; key: string; name: string }>("PATCH", `/projects/${projectId}`, { name }),
+    renameProject: (projectId: string, name: string, key?: string) =>
+      call<{ id: string; key: string; name: string; keyFixed: boolean }>("PATCH", `/projects/${projectId}`, key ? { name, key } : { name }),
     kit: (projectId: string) => call<KitStatus>("GET", `/projects/${projectId}/kit`),
     setupSuggest: (projectId: string) => call<SetupSuggestion>("GET", `/projects/${projectId}/github/setup`),
     setupApply: (projectId: string, body: { protection?: Protection | null; kit?: { modules: KitModule[] } | null }) =>
@@ -874,7 +877,7 @@ const unreachable = () =>
   );
 
 /** 처음 설정: GitHub App 자동 만들기 (로그인 없이, 처음 설정 코드로) */
-export async function setupGithubStart(body: { code: string; adminLogin: string; owner?: string }): Promise<{ action: string; manifest: string }> {
+export async function setupGithubStart(body: { code: string; adminLogin: string; owner?: string; projectKey?: string; projectName?: string }): Promise<{ action: string; manifest: string }> {
   let res: Response;
   try {
     res = await fetch(`${BASE}/setup/github/start`, { method: "POST", headers: { "content-type": "application/json", "x-cp-csrf": "1" }, body: JSON.stringify(body) });

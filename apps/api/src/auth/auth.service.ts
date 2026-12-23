@@ -185,7 +185,7 @@ export class AuthService {
       .where(eq(users.id, userId));
     if (!u) return null;
     const mine = await this.db
-      .select({ id: projects.id, key: projects.key, name: projects.name, role: memberships.role })
+      .select({ id: projects.id, key: projects.key, name: projects.name, role: memberships.role, ticketSeq: projects.ticketSeq })
       .from(memberships)
       .innerJoin(projects, eq(projects.id, memberships.projectId))
       .where(eq(memberships.userId, userId))
@@ -201,8 +201,10 @@ export class AuthService {
     const order = { lead: 0, developer: 1, planner: 2 } as const;
     return {
       user: u,
-      projects: mine.map((p) => ({
+      projects: mine.map(({ ticketSeq, ...p }) => ({
         ...p,
+        /** 티켓을 한 번이라도 만들었으면 키를 바꿀 수 없다 */
+        keyFixed: ticketSeq > 0,
         members: members
           .filter((m) => m.projectId === p.id)
           .map(({ projectId: _p, ...m }) => m)

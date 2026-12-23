@@ -155,6 +155,7 @@ class DevController {
       id: p.id,
       key: p.key,
       name: p.name,
+      keyFixed: p.ticketSeq > 0,
       members: ms
         .filter((m) => m.projectId === p.id)
         .sort((a, b) => order[a.role] - order[b.role] || a.name.localeCompare(b.name, "ko")),

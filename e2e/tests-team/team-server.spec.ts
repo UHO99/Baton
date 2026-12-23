@@ -21,9 +21,17 @@ test("처음 설정 전: 처음 설정 화면만 나오고 다른 API 는 막혀
   await expect(card.getByRole("form", { name: "GitHub App 자동 만들기" })).toBeVisible();
   await expect(page.getByLabel("개발용 사용자 전환")).toHaveCount(0);
 
-  // 틀린 코드 → 서버가 거절, 화면에 그 이유
+  // 첫 프로젝트 키는 고를 수 있고(비우면 PRJ), 형식이 틀리면 서버가 그 이유를 알려 준다
   await card.getByLabel("처음 설정 코드").fill("WRONG1");
   await card.getByLabel("내 GitHub 아이디").fill("team-boss");
+  await card.getByLabel("첫 프로젝트 키").fill("1shop");
+  await expect(card.getByLabel("첫 프로젝트 키")).toHaveValue("1SHOP");
+  await card.getByRole("button", { name: "GitHub에서 만들기" }).click();
+  await expect(card.getByRole("alert")).toContainText("키는 영문 대문자로 시작하는 2~10자");
+  await card.getByLabel("첫 프로젝트 키").fill("shop");
+  await card.getByLabel("첫 프로젝트 이름").fill("쇼핑몰 리뉴얼");
+
+  // 틀린 코드 → 서버가 거절, 화면에 그 이유
   await card.getByRole("button", { name: "GitHub에서 만들기" }).click();
   await expect(card.getByRole("alert")).toContainText("처음 설정 코드가 맞지 않습니다");
 

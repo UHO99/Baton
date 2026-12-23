@@ -30,6 +30,8 @@ export interface SetupFile {
   /** 처음 설정을 한 사람의 GitHub 아이디: 첫 로그인 전에 팀장으로 등록해 둔다 (한 번만) */
   adminLogin?: string;
   adminApplied?: boolean;
+  /** 처음 설정 때 고른 첫 프로젝트의 키·이름 (비우면 PRJ · 첫 프로젝트) */
+  firstProject?: { key?: string; name?: string };
   /** 로컬 실행용 웹훅 중계 채널 (https://smee.io/…). API가 직접 중계한다 */
   webhookProxyUrl?: string;
   /** Vercel Integration (팀장이 Vercel Integration Console에서 만든 것). Client Secret은 봉인 */
@@ -96,7 +98,7 @@ export async function writeSetup(s: SetupFile, env: NodeJS.ProcessEnv = process.
 
 export async function saveGithubApp(
   g: Omit<StoredGithubApp, "sealed" | "createdAt"> & { clientSecret: string; privateKey: string; webhookSecret: string },
-  extra: { webhookProxyUrl?: string; adminLogin?: string } = {},
+  extra: { webhookProxyUrl?: string; adminLogin?: string; firstProject?: { key?: string; name?: string } } = {},
   env: NodeJS.ProcessEnv = process.env,
 ) {
   const s = readSetup(env);
@@ -114,6 +116,7 @@ export async function saveGithubApp(
     s.adminLogin = extra.adminLogin;
     s.adminApplied = false;
   }
+  if (extra.firstProject) s.firstProject = extra.firstProject;
   await writeSetup(s, env);
   // 처음 설정을 마쳤으니 처음 설정 코드는 더 쓸 데가 없다 (데이터 폴더에 남기지 않는다)
   rmSync(setupCodeFile(env), { force: true });
@@ -167,13 +170,20 @@ export async function applyAdmin(db: import("../db/client.js").Db, env: NodeJS.P
   if (!s.adminLogin || s.adminApplied) return null;
   const { memberships, organizations, projects, users } = await import("../db/schema.js");
   const { and, eq, sql } = await import("drizzle-orm");
+  const key = s.firstProject?.key || "PRJ";
+  const name = s.firstProject?.name || "첫 프로젝트";
   let [p] = await db.select().from(projects).limit(1);
   if (!p) {
     const [org] = await db.insert(organizations).values({ name: "내 조직" }).returning();
     [p] = await db
       .insert(projects)
-      .values({ orgId: org!.id, key: "PRJ", name: "첫 프로젝트", ticketTemplate: { version: 1, topics: ["일반"], maxChildren: 10, requireAcceptanceCriteria: true } })
+      .values({ orgId: org!.id, key, name, ticketTemplate: { version: 1, topics: ["일반"], maxChildren: 10, requireAcceptanceCriteria: true } })
       .returning();
+  } else if (s.firstProject && p.ticketSeq === 0) {
+    // 이미 빈 프로젝트가 있으면(티켓 없음) 고른 키·이름으로 바꾼다. 같은 키가 다른 프로젝트에 있으면 키는 그대로
+    const [dup] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.orgId, p.orgId), eq(projects.key, key)));
+    const set = dup && dup.id !== p.id ? { name } : { name, key };
+    [p] = await db.update(projects).set(set).where(eq(projects.id, p.id)).returning();
   }
   let [u] = await db.select().from(users).where(sql`lower(${users.githubLogin}) = lower(${s.adminLogin})`);
   if (!u) [u] = await db.insert(users).values({ githubLogin: s.adminLogin, name: s.adminLogin }).returning();

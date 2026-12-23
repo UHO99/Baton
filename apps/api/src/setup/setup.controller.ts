@@ -13,12 +13,13 @@ import { Body, Controller, Get, Inject, Post, Query, Res } from "@nestjs/common"
 import type { FastifyReply } from "fastify";
 import { z } from "zod";
 import type { AuthConfig } from "../auth/config.js";
+import { ProjectKey } from "../domain/projects.service.js";
 import { DomainError } from "../domain/errors.js";
 import { AUTH_CONFIG } from "../http/auth.controller.js";
 import { readSetup, saveGithubApp, setupCode } from "./store.js";
 import { unreachableFromInternet } from "../infra/reachable.js";
 
-const states = new Map<string, { at: number; webhookProxyUrl?: string; owner: string | null; adminLogin: string }>();
+const states = new Map<string, { at: number; webhookProxyUrl?: string; owner: string | null; adminLogin: string; firstProject?: { key?: string; name?: string } }>();
 const STATE_TTL = 30 * 60_000;
 
 /** GitHub 이 직접 닿을 수 없는 주소(이 PC·사내망)면 웹훅은 중계 채널로 */
@@ -103,6 +104,9 @@ export class SetupController {
         code: z.string().min(4).max(40),
         adminLogin: z.string().trim().regex(/^[A-Za-z0-9-]{1,39}$/, "내 GitHub 아이디를 넣어 주세요 (팀장으로 등록됩니다)"),
         owner: z.string().trim().regex(/^[A-Za-z0-9-]{1,39}$/, "조직 이름 형식이 아닙니다").optional().or(z.literal("")),
+        /** 첫 프로젝트의 키·이름. 비우면 PRJ · 첫 프로젝트 */
+        projectKey: ProjectKey.optional().or(z.literal("")),
+        projectName: z.string().trim().max(60, "프로젝트 이름은 60자까지입니다").optional(),
       })
       .safeParse(body ?? {});
     if (!b.success) throw new DomainError("invalid", b.error.issues[0]?.message ?? "처음 설정 코드가 필요합니다");
@@ -117,7 +121,8 @@ export class SetupController {
     }
     const state = randomBytes(16).toString("hex");
     for (const [k, v] of states) if (Date.now() - v.at > STATE_TTL) states.delete(k);
-    states.set(state, { at: Date.now(), webhookProxyUrl, owner: b.data.owner || null, adminLogin: b.data.adminLogin });
+    const firstProject = b.data.projectKey || b.data.projectName ? { key: b.data.projectKey || undefined, name: b.data.projectName || undefined } : undefined;
+    states.set(state, { at: Date.now(), webhookProxyUrl, owner: b.data.owner || null, adminLogin: b.data.adminLogin, firstProject });
     const manifest = {
       name: `Baton ${randomBytes(3).toString("hex")}`,
       url: this.cfg.webOrigins[0] ?? api,
@@ -181,7 +186,7 @@ export class SetupController {
         privateKey: j.pem,
         webhookSecret: j.webhook_secret,
       },
-      { webhookProxyUrl: st.webhookProxyUrl, adminLogin: st.adminLogin },
+      { webhookProxyUrl: st.webhookProxyUrl, adminLogin: st.adminLogin, firstProject: st.firstProject },
     );
     this.deps.restart();
     return back({ setup: "github_app", slug: j.slug });
