@@ -12,7 +12,7 @@
 verify-windows.cmd text eol=crlf
 start-desktop.cmd text eol=crlf
 qa-desktop.cmd text eol=crlf
-
 # Baton 키트: 훅은 LF 여야 Windows 에서도 돈다
 .claude/hooks/* text eol=lf
 .githooks/* text eol=lf
+release/*.exe filter=lfs diff=lfs merge=lfs -text

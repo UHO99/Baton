@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 설치 프로그램 만들기 (Windows NSIS).
- *   pnpm --filter @cp/desktop package          → release/Control-Plane-Setup-<버전>.exe
+ *   pnpm --filter @cp/desktop package          → release/Baton-Setup-<버전>.exe
  *   pnpm --filter @cp/desktop package --dir    → 설치 없이 release/win-unpacked 만 (점검용)
  *
  * pnpm 작업 공간은 링크로 엮여 있어 그대로 묶기 어렵다. 그래서

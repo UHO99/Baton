@@ -18,7 +18,7 @@
 
 ## 쓰기 시작하기 (설치본)
 
-1. 설치 프로그램을 만듭니다: `pnpm --filter @cp/desktop package` → `apps/desktop/release/Control-Plane-Setup-<버전>.exe`.
+1. 설치 프로그램: 저장소의 [`release/Baton-Setup-0.1.0.exe`](release/Baton-Setup-0.1.0.exe) (Git LFS 로 올려 두었습니다). 직접 만들려면 `pnpm --filter @cp/desktop package` → `apps/desktop/release/Baton-Setup-<버전>.exe`.
    팀원은 이 파일만 받아 설치하면 됩니다(저장소·pnpm 불필요). 코드 서명을 하지 않아 처음 실행 때 SmartScreen 이 "추가 정보 → 실행"을 묻습니다.
 2. **팀장**: 앱을 실행하고 서버 주소 화면에서 **«이 PC를 팀 서버로 쓰기»** → 팀원이 붙을 사내 주소(예: `http://192.168.0.10:4320`) → **«팀 서버 켜기»**
    → **«브라우저에서 처음 설정 열기»** 에서 처음 설정 코드와 내 GitHub 아이디를 넣고 GitHub App 을 만듭니다 → **«이 팀 서버로 작업하기»** 로 로그인.
