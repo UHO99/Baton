@@ -36,3 +36,4 @@ packages/kit/src/files.generated.ts
 # 데스크톱 설치 프로그램 만들기 (apps/desktop/scripts/package.mjs)
 apps/desktop/pack/
 apps/desktop/release/
+/release/

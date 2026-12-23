@@ -1,8 +1,26 @@
-# Baton
+<p align="center">
+  <img src="apps/desktop/assets/icon.png" alt="Baton 아이콘" width="112" />
+</p>
 
-기획서를 티켓으로 바꾸고, 할당·작업·제출·검토·배포까지 한 보드에서 잇는 개발 협업 도구입니다.
+<h1 align="center">Baton</h1>
+
+<p align="center">
+  기획서를 티켓으로 바꾸고, 할당·작업·제출·검토·배포까지 한 보드에서 잇는 개발 협업 도구<br/>
+  <a href="https://github.com/UHO99/Baton/releases/latest"><b>Windows 설치 프로그램 받기</b></a>
+</p>
+
 개발자와 기획자는 각자 PC 의 Claude Code 로 작업하고, 직접 commit·push 하지 않고 «제출»만 합니다.
 팀장 PC 하나를 팀 서버로 켜면 별도 서버 비용 없이 팀이 함께 쓸 수 있습니다.
+
+## 화면
+
+| 티켓 보드 | 티켓 상세 |
+| --- | --- |
+| ![티켓 보드: 백로그·할당됨·진행 중·리뷰·완료 칸](docs/images/board.png) | ![티켓 상세: 작업 안내, 담당자, 상태, 하위 티켓, 타임라인](docs/images/ticket.png) |
+
+![마인드맵: 프로젝트 → 토픽 → 티켓을 한눈에](docs/images/mindmap.png)
+
+<sub>스크린샷은 시험용 데모 데이터입니다.</sub>
 
 ## 할 수 있는 것
 
@@ -18,7 +36,7 @@
 
 ## 쓰기 시작하기 (설치본)
 
-1. 설치 프로그램: 저장소의 [`release/Baton-Setup-0.1.0.exe`](release/Baton-Setup-0.1.0.exe) (Git LFS 로 올려 두었습니다). 직접 만들려면 `pnpm --filter @cp/desktop package` → `apps/desktop/release/Baton-Setup-<버전>.exe`.
+1. 설치 프로그램: [Releases](https://github.com/UHO99/Baton/releases/latest) 에서 `Baton-Setup-<버전>.exe` 를 받습니다. 직접 만들려면 `pnpm --filter @cp/desktop package` → `apps/desktop/release/Baton-Setup-<버전>.exe`.
    팀원은 이 파일만 받아 설치하면 됩니다(저장소·pnpm 불필요). 코드 서명을 하지 않아 처음 실행 때 SmartScreen 이 "추가 정보 → 실행"을 묻습니다.
 2. **팀장**: 앱을 실행하고 서버 주소 화면에서 **«이 PC를 팀 서버로 쓰기»** → 팀원이 붙을 사내 주소(예: `http://192.168.0.10:4320`) → **«팀 서버 켜기»**
    → **«브라우저에서 처음 설정 열기»** 에서 처음 설정 코드와 내 GitHub 아이디를 넣고 GitHub App 을 만듭니다 → **«이 팀 서버로 작업하기»** 로 로그인.
