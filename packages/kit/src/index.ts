@@ -18,12 +18,12 @@
 import { createHash } from "node:crypto";
 import { FILES } from "./files.generated.js";
 
-export const KIT_VERSION = "10";
+export const KIT_VERSION = "11";
 
 export const MODULES = {
   claude: { label: "Claude Code (규칙·스킬·에이전트·훅)", detail: "KIT.md 규칙, /lesson, qa-review·screen-qa·spec·build-team·db-migration 스킬, 에이전트 6개, 안전 훅 6개" },
   githooks: { label: "git push 전 검사", detail: ".githooks/pre-push: 보호 브랜치 막기 + 타입·린트·시험 (core.hooksPath 설정 필요)" },
-  ci: { label: "GitHub Actions CI", detail: ".github/workflows/ci.yml: PR 마다 타입·린트·시험을 따로, Dockerfile·docker compose·Kubernetes·Helm 파일이 있으면 그 검사도" },
+  ci: { label: "GitHub Actions CI", detail: ".github/workflows/ci.yml: PR 마다(보호 브랜치 push 도) 타입·린트·시험을 따로, Dockerfile·docker compose·Kubernetes·Helm 파일이 있으면 그 검사도" },
   pr: { label: "PR 틀", detail: "PR 템플릿과 CODEOWNERS 틀" },
 } as const;
 export type KitModule = keyof typeof MODULES;
@@ -847,11 +847,12 @@ export function ciWorkflow(o: KitOptions): string {
     : [];
   const jobs = [...three(o), ...(o.parts ?? []).flatMap((p) => three(p, p.dir)), ...docker, ...infra];
   return [
-    "# Baton 키트가 넣은 CI. PR 마다 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).",
+    "# Baton 키트가 넣은 CI. PR 마다, 그리고 보호 브랜치에 바로 push 했을 때도 타입 검사·린트·시험을 따로 돌린다 (하나가 느려도 다른 결과는 먼저 본다).",
     "# 명령은 .claude/kit.json 과 같게 두세요. 시험이 느리면 matrix 로 나눌 수 있습니다 (vitest --shard=${{ matrix.shard }}/4).",
     "name: ci",
     "on:",
     "  pull_request:",
+    ...(o.protectedBranches.length ? ["  push:", `    branches: ${JSON.stringify(o.protectedBranches)}`] : []),
     "  workflow_dispatch: {}",
     "permissions:",
     "  contents: read",

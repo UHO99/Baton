@@ -48,13 +48,13 @@ Render 는 GitHub 저장소에서 이미지를 만듭니다. 이 저장소(또�
 
 ### 2. Blueprint 로 만들기
 1. Render 대시보드 → **New → Blueprint** → 저장소를 고릅니다.
-2. `render.yaml` 대로 두 개가 만들어집니다: 웹 서비스 `control-plane`(Docker, 무료) + Postgres `control-plane-db`(무료).
+2. `render.yaml` 대로 두 개가 만들어집니다: 웹 서비스 `baton`(Docker, 무료) + Postgres `baton-db`(무료).
 3. `CP_MASTER_KEY` 는 Render 가 만들어 넣습니다. **대시보드의 Environment 에서 값을 보고 안전한 곳에 적어 두세요.** 이 값을 잃으면 저장된 비밀값(GitHub App 키 등)을 열 수 없습니다.
 4. 첫 배포는 DB 가 비어 있어 멈춥니다. 로그에 "DB 에 마이그레이션이 다 적용되지 않았습니다"가 보이면 정상입니다. 다음 단계로 갑니다.
 
 ### 3. DB 준비 (마이그레이션은 사람이)
 Baton 은 Postgres 의 구조 바꾸기(마이그레이션)를 저절로 하지 않습니다. 배포하는 판과 **같은 판의 저장소**에서 직접 한 번 실행합니다.
-1. Render 대시보드 → `control-plane-db` → **Connections** → **External Database URL** 을 복사합니다.
+1. Render 대시보드 → `baton-db` → **Connections** → **External Database URL** 을 복사합니다.
 2. 저장소 폴더에서 (`pnpm install` 을 한 뒤):
    - PowerShell: `$env:DATABASE_URL="<복사한 주소>?sslmode=require"; pnpm db:migrate`
    - bash: `DATABASE_URL="<복사한 주소>?sslmode=require" pnpm db:migrate`

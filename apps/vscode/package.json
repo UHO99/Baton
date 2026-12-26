@@ -6,7 +6,7 @@
   "publisher": "baton-local",
   "icon": "media/icon.png",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Other"],
   "main": "./dist/extension.js",

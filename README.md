@@ -221,8 +221,8 @@ GitHub은 내 PC의 localhost로 직접 보낼 수 없어서 smee.io 채널을 �
 2. `.env`에 `WEBHOOK_PROXY_URL=<채널 주소>`
 3. GitHub App 설정 → **Webhook: Active** 체크, **Webhook URL**에 채널 주소, **Webhook secret**은 `.env`의 `GITHUB_WEBHOOK_SECRET`과 같은 값 →
    **Permissions & events → Subscribe to events**에서 **Pull request**, **Push** 체크 (권한이 바뀌면 설치 화면에서 승인)
-4. `start-desktop.cmd`가 API를 새로 띄울 때 "control-plane webhook" 창이 함께 뜹니다. 따로 띄우려면 `webhook-relay.cmd`.
-5. 설정 화면의 **웹훅: N분 전에 마지막으로 받음**으로 들어오는지 확인합니다. 중계 창에도 `pull_request.opened → 201 pr_opened`처럼 한 줄씩 찍힙니다.
+4. `start-desktop.cmd` 로 켠 데스크톱 앱이 API 와 함께 웹훅 중계도 켭니다 (창은 따로 뜨지 않고, 기록은 `apps\desktop\.dev\servers.log`). 따로 띄우려면 `webhook-relay.cmd`.
+5. 설정 화면의 **웹훅: N분 전에 마지막으로 받음**으로 들어오는지 확인합니다. `servers.log` 에도 `[relay] pull_request.opened → 201 pr_opened` 처럼 한 줄씩 남습니다 (`webhook-relay.cmd` 로 띄웠으면 그 창에).
 
 받으면 일어나는 일:
 - draft 브랜치(또는 제목에 티켓 키)로 **PR을 열면 → 리뷰**, **머지하면 → 완료**, 머지 없이 닫으면 리뷰 → 진행 중
@@ -561,3 +561,7 @@ pnpm --filter "@cp/cli..." build && node plugins/herdr-app/install.mjs
 - `baton` 위치·서버 주소는 `mods/baton/config.json` (`install.mjs`가 이 저장소 기준으로 만듭니다).
 - 작업 시작에는 draft 브랜치가 필요합니다. 개발 모드 서버에는 GitHub 저장소가 없으므로 목록·상세·로그인까지만 확인되고, 실제 작업 시작은 GitHub 모드에서 됩니다.
 - **데모(가짜 GitHub)**: `scripts/windows/herdr-demo.cmd` 를 실행하면 GitHub 모드 서버(:4320)와 가짜 GitHub, 웹(:5176)이 뜨고, 기획자에게 draft 브랜치가 있는 티켓 2개가 맡겨집니다. 이 동안 Herdr mod는 데모 서버를 보고(창 머리에 "데모 서버" 표시), Ctrl+C로 끝내면 원래 설정으로 돌아갑니다. 데모의 로그인·작업 폴더는 `.demo/` 에 따로 둡니다.
+
+## 라이선스
+
+[MIT](LICENSE)

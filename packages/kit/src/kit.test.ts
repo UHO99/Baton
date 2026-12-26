@@ -40,7 +40,7 @@ describe("짐작과 계획", () => {
     expect(first.find((f) => f.path === ".githooks/pre-push")!.executable).toBe(true);
     const repo = Object.fromEntries(first.map((f) => [f.path, f.text]));
     expect(changes(plan(o, reader(repo)))).toEqual([]);
-    expect(installedVersion(reader(repo))).toBe("10");
+    expect(installedVersion(reader(repo))).toBe("11");
   });
 
   it("기존 파일: settings.json·CLAUDE.md 는 합치고, kit.json·남의 ci.yml 은 그대로 둔다", () => {
@@ -57,7 +57,7 @@ describe("짐작과 계획", () => {
     expect(files.find((f) => f.path === "CLAUDE.md")).toMatchObject({ action: "merge", text: expect.stringMatching(/^# 우리 규칙\n[\s\S]*@\.claude\/KIT\.md\n$/) });
     const cfg = files.find((f) => f.path === ".claude/kit.json")!;
     expect(cfg.action).toBe("merge"); // 고친 검사 명령은 두고 버전·설치 기록만
-    expect(JSON.parse(cfg.text)).toMatchObject({ version: "10", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
+    expect(JSON.parse(cfg.text)).toMatchObject({ version: "11", checkCommand: "make check", installed: expect.objectContaining({ ".claude/KIT.md": expect.any(String) }) });
     expect(files.find((f) => f.path === ".github/workflows/ci.yml")!.action).toBe("skip");
     expect(files.some((f) => f.path.startsWith(".githooks/"))).toBe(false);
   });
@@ -119,6 +119,13 @@ describe("짐작과 계획", () => {
     expect(o.modules).not.toContain("ci");
     const f = plan({ ...o, modules: ["ci"], testCommand: "npm test" }, reader({}), list).find((x) => x.path === ".github/workflows/ci.yml")!;
     expect(f.note).toContain("test.yml, release.yaml");
+  });
+
+  it("CI 는 PR 과 보호 브랜치에 바로 push 한 것 모두에서 돈다", () => {
+    const o = detect(reader({ "package.json": "{}" }));
+    const yml = ciWorkflow({ ...o, protectedBranches: ["main", "release"] });
+    expect(yml).toContain('on:\n  pull_request:\n  push:\n    branches: ["main","release"]\n  workflow_dispatch: {}');
+    expect(ciWorkflow({ ...o, protectedBranches: [] })).not.toContain("  push:");
   });
 
   it("Node 가 아닌 저장소와 모노레포의 검사 명령을 짐작한다", () => {
@@ -212,7 +219,7 @@ describe("짐작과 계획", () => {
     expect(y).toContain("java-version: \"17\"");
     const cfg = JSON.parse(plan(o, reader({})).find((f) => f.path === ".claude/kit.json")!.text);
     expect(cfg.parts.map((x: { dir: string }) => x.dir)).toEqual(["backend", "services/billing", "web"]);
-    expect(cfg.version).toBe("10");
+    expect(cfg.version).toBe("11");
 
     // Rails + 화면 폴더: 루트는 Ruby, frontend 는 Node 로 따로
     const rails = detect(...tree({ Gemfile: "gem 'rspec-rails'\n", "frontend/package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "frontend/pnpm-lock.yaml": "" }));
@@ -233,7 +240,7 @@ describe("짐작과 계획", () => {
     const [read, list] = tree({ "api/go.mod": "module a\n", "web/package.json": JSON.stringify({ scripts: { test: "x" } }) });
     const o = detect(read, list);
     const add = JSON.parse(plan(o, reader({ ".claude/kit.json": '{"version":"3","checkCommand":"make"}' })).find((f) => f.path === ".claude/kit.json")!.text);
-    expect(add).toMatchObject({ checkCommand: "make", version: "10", parts: [{ dir: "api" }, { dir: "web" }] });
+    expect(add).toMatchObject({ checkCommand: "make", version: "11", parts: [{ dir: "api" }, { dir: "web" }] });
     const mine = '{"version":"3","parts":[{"dir":"api","testCommand":"make test"}]}';
     const keep = JSON.parse(plan(o, reader({ ".claude/kit.json": mine })).find((f) => f.path === ".claude/kit.json")!.text);
     expect(keep.parts).toEqual([{ dir: "api", testCommand: "make test" }]);

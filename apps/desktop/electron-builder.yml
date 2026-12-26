@@ -1,7 +1,7 @@
 # 데스크톱 설치 프로그램 (scripts/package.mjs 가 pack/ 을 채운 뒤 부른다)
 appId: dev.baton.desktop
 productName: Baton
-copyright: Baton
+copyright: Copyright (c) 2026 UHO99
 directories:
   app: pack
   output: release
