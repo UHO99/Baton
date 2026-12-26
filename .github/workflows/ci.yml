@@ -39,6 +39,7 @@ jobs:
           node-version: "22"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run test
+      # 한 묶음이 실패해도 나머지 묶음 시험을 끝까지 돌려 실패를 한 번에 본다
+      - run: pnpm run test --continue
         env:
           TZ: Asia/Seoul

@@ -1,6 +1,8 @@
 /**
  * MySQL 판 (실제 mysqld). 이 PC 의 MySQL 서버와 상관없이, 임시 폴더에 빈 서버를 따로 띄워 쓰고 지운다.
  * mysqld 가 없으면 건너뛴다 (CP_MYSQLD 로 경로를 줄 수 있다).
+ * CI(GitHub Actions 등)에서는 CP_MYSQLD 를 준 때만 돈다: 러너에 깔린 배포판 mysqld 는 AppArmor 가
+ * /var/lib/mysql 밖의 데이터 폴더를 막아 임시 폴더 서버가 뜨지 않는다.
  */
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -22,6 +24,7 @@ function findMysqld(): string | null {
     }
     return null;
   }
+  if (process.env.CI) return null;
   const w = spawnSync("which", ["mysqld"], { encoding: "utf8" });
   return w.status === 0 ? w.stdout.trim() : null;
 }
@@ -47,7 +50,12 @@ describe.skipIf(!MYSQLD)("MySQL: 구조 읽기 · 마스킹 덤프 · 사본에 
     const init = spawnSync(MYSQLD!, ["--no-defaults", "--initialize-insecure", `--datadir=${data}`], { encoding: "utf8" });
     if (init.status !== 0) throw new Error(`mysqld 초기화 실패: ${init.stderr}`);
     const port = await freePort();
-    server = spawn(MYSQLD!, ["--no-defaults", `--datadir=${data}`, `--port=${port}`, "--bind-address=127.0.0.1", "--mysqlx=OFF", "--skip-log-bin", "--console"], { stdio: "ignore", windowsHide: true });
+    server = spawn(MYSQLD!, ["--no-defaults", `--datadir=${data}`, `--port=${port}`, "--bind-address=127.0.0.1", "--mysqlx=OFF", "--skip-log-bin", "--console"], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+    // 서버가 바로 죽으면 30초를 기다리지 않고 그 까닭(마지막 로그)을 보여 준다
+    let log = "";
+    server.stderr!.on("data", (b: Buffer) => (log = (log + b.toString()).slice(-2000)));
+    let exited: number | null = null;
+    server.on("exit", (code) => (exited = code ?? -1));
     root = `mysql://root@127.0.0.1:${port}`;
     for (let i = 0; ; i++) {
       try {
@@ -57,6 +65,7 @@ describe.skipIf(!MYSQLD)("MySQL: 구조 읽기 · 마스킹 덤프 · 사본에 
         await c.close();
         break;
       } catch (e) {
+        if (exited !== null) throw new Error(`mysqld 가 시작하자마자 끝났습니다 (코드 ${exited}):\n${log}`);
         if (i > 120) throw e;
         await new Promise((r) => setTimeout(r, 250));
       }
