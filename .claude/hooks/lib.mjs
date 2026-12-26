@@ -62,7 +62,8 @@ const GIT_OPTS = String.raw`(?:\s+(?:-C\s+\S+|-c\s+\S+|--[a-z-]+(?:=\S+)?|-[a-zA
 export const isGit = (cmd, sub) => new RegExp(String.raw`(^|[\s|&;(])git${GIT_OPTS}\s+${sub}(\s|$)`).test(cmd);
 
 export function run(cmd, args, cwd, timeout = 55_000) {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, shell: process.platform === "win32" && !/^git$/.test(cmd) });
+  // 인자 없이 받은 것은 kit.json 의 명령 한 줄이라 셸로 돌린다 (Windows 는 git 말고는 늘 셸)
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, shell: process.platform === "win32" ? !/^git$/.test(cmd) : args.length === 0 });
   return { code: r.status ?? (r.error ? 127 : 1), out: `${r.stdout ?? ""}${r.stderr ?? ""}`, error: r.error };
 }
 

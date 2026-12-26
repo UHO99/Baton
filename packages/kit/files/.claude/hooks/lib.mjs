@@ -64,7 +64,9 @@ export const isGit = (cmd, sub) => new RegExp(String.raw`(^|[\s|&;(])git${GIT_OP
 /** Windows 의 cmd 는 ./mvnw·vendor/bin/phpunit 같은 경로를 못 읽는다: .\mvnw·vendor\bin\phpunit 로 바꾼다 (.cmd·.bat 를 찾는다) */
 export const forShell = (cmd) => (process.platform === "win32" ? cmd.replace(/(^|&&\s*|\|\|\s*|;\s*)((?:\.\/|vendor\/bin\/)\S*)/g, (_, p, t) => p + t.replace(/^\.\//, ".\\").replace(/\//g, "\\")) : cmd);
 export function run(cmd, args, cwd, timeout = 55_000) {
-  const r = spawnSync(process.platform === "win32" ? forShell(cmd) : cmd, args, { cwd, encoding: "utf8", timeout, shell: process.platform === "win32" && !/^git$/.test(cmd) });
+  // 인자 없이 받은 것은 kit.json 의 명령 한 줄(예: "pnpm run typecheck")이라 셸로 돌린다. Windows 는 git 말고는 늘 셸 (.cmd 를 찾으려고)
+  const shell = process.platform === "win32" ? !/^git$/.test(cmd) : args.length === 0;
+  const r = spawnSync(process.platform === "win32" ? forShell(cmd) : cmd, args, { cwd, encoding: "utf8", timeout, shell });
   return { code: r.status ?? (r.error ? 127 : 1), out: `${r.stdout ?? ""}${r.stderr ?? ""}`, error: r.error };
 }
 
